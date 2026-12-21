@@ -28,6 +28,8 @@
                     <SolidColorBrush x:Key="DangerButtonBackgroundPressed" Color="#A8261A" />
                     <SolidColorBrush x:Key="DangerButtonForeground" Color="#FFFFFF" />
                     <SolidColorBrush x:Key="DangerButtonForegroundPressed" Color="#E6FFFFFF" />
+                    <SolidColorBrush x:Key="SearchHighlightBackground" Color="{ThemeResource SystemAccentColorDark2}" />
+                    <SolidColorBrush x:Key="SearchHighlightForeground" Color="{ThemeResource TextFillColorPrimary}" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Light">
                     <SolidColorBrush x:Key="DangerButtonBackground" Color="#C42B1C" />
@@ -35,6 +37,8 @@
                     <SolidColorBrush x:Key="DangerButtonBackgroundPressed" Color="#9E2316" />
                     <SolidColorBrush x:Key="DangerButtonForeground" Color="#FFFFFF" />
                     <SolidColorBrush x:Key="DangerButtonForegroundPressed" Color="#E6FFFFFF" />
+                    <SolidColorBrush x:Key="SearchHighlightBackground" Color="{ThemeResource SystemAccentColorLight3}" />
+                    <SolidColorBrush x:Key="SearchHighlightForeground" Color="{ThemeResource TextFillColorPrimary}" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="HighContrast">
                     <SolidColorBrush x:Key="DangerButtonBackground" Color="{ThemeResource SystemColorHighlightColor}" />
@@ -42,6 +46,8 @@
                     <SolidColorBrush x:Key="DangerButtonBackgroundPressed" Color="{ThemeResource SystemColorHighlightColor}" />
                     <SolidColorBrush x:Key="DangerButtonForeground" Color="{ThemeResource SystemColorHighlightTextColor}" />
                     <SolidColorBrush x:Key="DangerButtonForegroundPressed" Color="{ThemeResource SystemColorHighlightTextColor}" />
+                    <SolidColorBrush x:Key="SearchHighlightBackground" Color="{ThemeResource SystemColorHighlightColor}" />
+                    <SolidColorBrush x:Key="SearchHighlightForeground" Color="{ThemeResource SystemColorHighlightTextColor}" />
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
 
@@ -345,6 +351,55 @@
                                     AutomationProperties.AccessibilityView="Raw"
                                     Content="{TemplateBinding Content}"
                                     FontFamily="{TemplateBinding FontFamily}"
+                                    FontSize="{TemplateBinding FontSize}"
+                                    Foreground="{TemplateBinding Foreground}" />
+                            </Border>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
+            <Style x:Key="CardStripButtonStyle" TargetType="Button">
+                <Setter Property="MinWidth" Value="22" />
+                <Setter Property="Height" Value="20" />
+                <Setter Property="Padding" Value="6,0,6,0" />
+                <Setter Property="CornerRadius" Value="4" />
+                <Setter Property="FontSize" Value="12" />
+                <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="IsTabStop" Value="False" />
+                <Setter Property="AllowFocusOnInteraction" Value="False" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Button">
+                            <Border
+                                x:Name="Chrome"
+                                Padding="{TemplateBinding Padding}"
+                                Background="{TemplateBinding Background}"
+                                CornerRadius="{TemplateBinding CornerRadius}">
+                                <VisualStateManager.VisualStateGroups>
+                                    <VisualStateGroup x:Name="CommonStates">
+                                        <VisualState x:Name="Normal" />
+                                        <VisualState x:Name="PointerOver">
+                                            <VisualState.Setters>
+                                                <Setter Target="Chrome.Background" Value="{ThemeResource SubtleFillColorSecondaryBrush}" />
+                                                <Setter Target="Label.Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Pressed">
+                                            <VisualState.Setters>
+                                                <Setter Target="Chrome.Background" Value="{ThemeResource SubtleFillColorTertiaryBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Disabled" />
+                                    </VisualStateGroup>
+                                </VisualStateManager.VisualStateGroups>
+                                <ContentPresenter
+                                    x:Name="Label"
+                                    HorizontalAlignment="Center"
+                                    VerticalAlignment="Center"
+                                    AutomationProperties.AccessibilityView="Raw"
+                                    Content="{TemplateBinding Content}"
                                     FontSize="{TemplateBinding FontSize}"
                                     Foreground="{TemplateBinding Foreground}" />
                             </Border>
@@ -1027,7 +1082,7 @@
                                     Foreground="{ThemeResource TextControlPlaceholderForeground}"
                                     IsHitTestVisible="False"
                                     IsTabStop="False" />
-                                <Button
+                                <controls:ArrowCursorButton
                                     x:Name="DeleteButton"
                                     Grid.Row="1"
                                     Grid.Column="1"
@@ -1051,8 +1106,7 @@
                                     x:Name="DescriptionPresenter"
                                     Grid.Row="1"
                                     Grid.Column="2"
-                                    Margin="2,0,0,0"
-                                    VerticalAlignment="Center"
+                                    VerticalAlignment="Stretch"
                                     AutomationProperties.AccessibilityView="Raw"
                                     Content="{TemplateBinding Description}" />
                                 <Button

@@ -7,6 +7,7 @@ using BetterClipboard.App.ViewModels;
 using BetterClipboard.Core.Content;
 using BetterClipboard.Core.Diagnostics;
 using BetterClipboard.Core.Everything;
+using BetterClipboard.Core.Input;
 using BetterClipboard.Core.Model;
 using BetterClipboard.Core.Presentation;
 using BetterClipboard.Core.Services;
@@ -245,6 +246,8 @@ public sealed partial class ClipboardFlyout : Window
 
         // The selected card's formats are read ahead, so Enter pastes without waiting for the store: ClipboardFlyout.Paste.cs.
         InitializePaste();
+
+        InitializeCards();
         ViewModel.PropertyChanged += (_, e) =>
         {
             // Any route to another view (icon click with or without Ctrl/Shift, the icon menu, reset on show, a deleted
@@ -914,9 +917,6 @@ public sealed partial class ClipboardFlyout : Window
         bool ctrl = IsKeyDown(VirtualKey.Control);
         bool shift = IsKeyDown(VirtualKey.Shift);
 
-        // Alt alone: AltGr arrives as Ctrl+Alt, and on many layouts AltGr+C/E types a letter (Polish ć, ę, ...).
-        bool altOnly = IsKeyDown(VirtualKey.Menu) && !ctrl;
-
         // A tab clicked last is the one the Menu key opens the menu of, as while a click gave it the focus; any other key
         // but Left and Right ends that (ClipboardFlyout.SearchFocus.cs). Read before the switch, which acts on the key.
         var clickedTabForMenu = TakeClickedTabForKey(e.Key, shift);
@@ -924,49 +924,44 @@ public sealed partial class ClipboardFlyout : Window
         // A key that repeats because it is held down stops at an edge (the top row, the last tab); only a new press
         // crosses it (PanelNavigation).
         bool repeat = e.KeyStatus.WasKeyDown;
-        switch (e.Key)
+
+        var held = HeldModifiers();
+        string? action = Shortcuts.Find(held, (uint)e.Key);
+        if (action is not null && PanelKeyRules.Decide(action, held, (uint)e.Key, KeyContext()) == PanelKeyOutcome.LeaveToText)
         {
-            case VirtualKey.Tab when !IsAltOrWindowsKeyDown():
+            NoteKeyLeftToText(e);
+            return;
+        }
+
+        switch (action)
+        {
+            case null when e.Key == VirtualKey.Tab && !IsAltOrWindowsKeyDown():
                 // The search box keeps the keyboard (ClipboardFlyout.SearchFocus.cs): Tab and Shift+Tab would only try to move
                 // it on to the next control, which the focus guard refuses anyway. Taken here, so WinUI does not even try. Tab
                 // inside a popup (a menu, a name box) never comes here (IsPopupKey above), and keeps moving between its parts.
                 break;
-            case VirtualKey.Down:
-                MoveVertical(1, repeat);
-                break;
-            case VirtualKey.Up:
-                MoveVertical(-1, repeat);
-                break;
-            case VirtualKey.PageDown:
-                MoveVertical(PanelNavigation.PageStep, repeat);
-                break;
-            case VirtualKey.PageUp:
-                MoveVertical(-PanelNavigation.PageStep, repeat);
-                break;
-            case VirtualKey.Left:
-            case VirtualKey.Right:
-                // With Ctrl, Shift, Alt or Win held these are text-editing keys (word jumps, selections) or someone
-                // else's shortcut; without, they switch tabs unless the search text is being edited.
-                bool modified = ctrl || shift || IsKeyDown(VirtualKey.Menu) || IsKeyDown(VirtualKey.LeftWindows) || IsKeyDown(VirtualKey.RightWindows);
-                if (!MoveHorizontal(e.Key == VirtualKey.Right, repeat, modified, typedIntoText: e.OriginalSource is TextBox))
+            case PanelShortcuts.ArrowLeft:
+            case PanelShortcuts.ArrowRight:
+                // Bare arrows only: they switch tabs unless the search text is being edited.
+                if (!MoveHorizontal(action == PanelShortcuts.ArrowRight, repeat, hasModifier: false, typedIntoText: e.OriginalSource is TextBox))
                 {
                     NoteKeyLeftToText(e);
                     return; // the search box's: its caret moves
                 }
 
                 break;
-            case VirtualKey.Enter:
+            case PanelShortcuts.Paste:
                 // While the arrow keys walk the groups column, a plain Enter is the groups': it keeps the group the keys
                 // are on and goes back to the list, or — while several groups are merged — adds that group to the view or
                 // takes it out (ClipboardFlyout.Navigation.cs). So are the repeats of such a press while the key stays
                 // down. Everywhere else, and with Ctrl or Shift, Enter pastes or runs.
                 if (!PickGroupByKey(enter: true, ctrl, shift, IsAltOrWindowsKeyDown(), repeat))
                 {
-                    _ = PasteBestMatchAsync(ctrl, shift, Stopwatch.GetTimestamp());
+                    _ = PasteBestOrMarkedAsync(ctrl, shift, Stopwatch.GetTimestamp());
                 }
 
                 break;
-            case VirtualKey.Space:
+            case null when e.Key == VirtualKey.Space:
                 // The same from Space. Marked handled below, it is not typed into the search box. Everywhere else Space is
                 // the search box's: a space is typed.
                 if (!PickGroupByKey(enter: false, ctrl, shift, IsAltOrWindowsKeyDown(), repeat))
@@ -976,106 +971,10 @@ public sealed partial class ClipboardFlyout : Window
                 }
 
                 break;
-            case VirtualKey.Escape when drag is { IsMoving: true } moving:
-                // Mid-drag, Esc cancels the move like it does for a title-bar drag — and only that; the
-                // flyout stays open and the search is kept.
-                AppWindow.Move(new PointInt32(moving.WindowStart.X, moving.WindowStart.Y));
-                EndDrag();
-                break;
-            case VirtualKey.Escape when UpdateTip.IsOpen:
-                // The update tip takes the first Esc, as a viewer does: "Later", like its X; the search and the panel stay
-                // (ClipboardFlyout.UpdateReminder.cs).
-                LaterUpdateTip("Esc");
-                break;
-            case VirtualKey.Escape when KeepOpenTip.IsOpen:
-                // The pin's tip takes the first Esc, as a viewer does: closed for good, like with its X; the search and the
-                // panel stay (ClipboardFlyout.KeepOpenTip.cs).
-                DismissKeepOpenTip("Esc");
-                break;
-            case VirtualKey.Escape:
-                if (!string.IsNullOrEmpty(ViewModel.SearchText))
-                {
-                    // At once, not 0.4 s later: ending the search is no typing (ClipboardFlyout.SearchDelay.cs).
-                    ViewModel.ClearSearch();
-                }
-                else
-                {
-                    // The user closes the panel: also a pinned one (it opens pinned again at the next summon).
-                    CloseByUser(restoreFocus: true);
-                }
-
-                break;
-            case VirtualKey.Delete when shift || string.IsNullOrEmpty(ViewModel.SearchText):
-                if (Selected is { } toDelete)
-                {
-                    DeleteItem(toDelete);
-                }
-
-                break;
-            case VirtualKey.P when ctrl:
-                if (Selected is { } toPin)
-                {
-                    _ = TogglePinAsync(toPin);
-                }
-
-                break;
-            case VirtualKey.F when ctrl:
+            case PanelShortcuts.FocusSearch:
                 SearchBox.Focus(FocusState.Keyboard);
                 break;
-            case VirtualKey.G when ctrl:
-                SetGroupsPane(!groupsPaneOpen);
-                break;
-            case VirtualKey.F3:
-                // View: the selected card in the text or image viewer (the card menu's View).
-                if (Selected is { } toView)
-                {
-                    ViewCard(toView);
-                }
-
-                break;
-            case VirtualKey.F2:
-                // Edit: the selected card in the editor (the card menu's Edit; ClipboardFlyout.Edit.cs).
-                if (Selected is { } toEdit)
-                {
-                    EditCard(toEdit);
-                }
-
-                break;
-            case VirtualKey.T when ctrl:
-                // Title: the selected card's title dialog (the card menu's Title…; ClipboardFlyout.Title.cs).
-                TitleSelectedCard();
-                break;
-
-            // The search box's toggles, with Visual Studio's keys. They never take focus, so this is their keyboard
-            // route. Not VS Code's Alt+R for the pattern: GPU overlays (NVIDIA, AMD) own Alt+R globally (see the XAML).
-            // Alt+F walks FUZZ's three states like a click (CLAUDE.md §2.78); "Aa" is grayed out under FUZZ, and its key
-            // does nothing then, as a click would not (still handled: nothing else should act on it).
-            case VirtualKey.C when altOnly:
-                if (ViewModel.MatchCaseEnabled)
-                {
-                    ViewModel.MatchCase = !ViewModel.MatchCase;
-                }
-
-                break;
-            case VirtualKey.W when altOnly:
-                ViewModel.WholeWord = !ViewModel.WholeWord;
-                break;
-            case VirtualKey.E when altOnly:
-                ViewModel.UseRegex = !ViewModel.UseRegex;
-                break;
-            case VirtualKey.F when altOnly:
-                ViewModel.CycleFuzzy();
-                break;
-            case >= VirtualKey.Number1 and <= VirtualKey.Number9 when ctrl:
-                int index = e.Key - VirtualKey.Number1;
-                if (index < ViewModel.Items.Count)
-                {
-                    _ = PasteItemAsync(ViewModel.Items[index], plainText: shift);
-                }
-
-                break;
-            case VirtualKey.Application:
-            case VirtualKey.F10 when shift:
+            case PanelShortcuts.Menu:
                 if ((FindTab(e.OriginalSource as DependencyObject) ?? clickedTabForMenu) is { } focusedTab)
                 {
                     // A tab was just clicked (clickedTab; the focus itself stays in the search box since 2026-11-21,
@@ -1108,10 +1007,15 @@ public sealed partial class ClipboardFlyout : Window
 
                 break;
             default:
-                // Not ours: let the search box handle typing. A key that edits its text also hands Left and Right back to
-                // the text (ClipboardFlyout.Navigation.cs).
-                NoteKeyLeftToText(e);
-                return;
+                if (!RunShortcut(action, repeat, shift, (uint)e.Key))
+                {
+                    // Not ours: let the search box handle typing. A key that edits its text also hands Left and Right back to
+                    // the text (ClipboardFlyout.Navigation.cs).
+                    NoteKeyLeftToText(e);
+                    return;
+                }
+
+                break;
         }
 
         e.Handled = true;
@@ -1316,7 +1220,7 @@ public sealed partial class ClipboardFlyout : Window
     /// <param name="e">Click data.</param>
     private void ItemsList_ItemClick(object sender, ItemClickEventArgs e)
     {
-        if (e.ClickedItem is ClipItemViewModel item)
+        if (e.ClickedItem is ClipItemViewModel item && !TryMarkByClick(item))
         {
             _ = PasteItemAsync(item, plainText: IsKeyDown(VirtualKey.Shift));
         }
@@ -1329,7 +1233,11 @@ public sealed partial class ClipboardFlyout : Window
     {
         if ((e.OriginalSource as FrameworkElement)?.DataContext is ClipItemViewModel item)
         {
-            ItemsList.SelectedItem = item;
+            if (!selection.Contains(item.Id))
+            {
+                ItemsList.SelectedItem = item;
+            }
+
             ShowItemMenu(item, ItemsList, e.GetPosition(ItemsList));
             e.Handled = true;
         }
@@ -1345,12 +1253,21 @@ public sealed partial class ClipboardFlyout : Window
     {
         // Also for a row on its way into the recycle queue: it is marked once, whichever call comes first.
         WatchCardPointer(args.ItemContainer);
+        if (args.InRecycleQueue)
+        {
+            SearchHighlight.ClearUnder(args.ItemContainer);
+        }
+
         if (!args.InRecycleQueue && args.Item is ClipItemViewModel item)
         {
             item.EnsureThumbnail();
 
             // Cards are made in many places (every tab's loader); a row being shown is the one moment they all pass.
             MarkDraft(item);
+        }
+        else if (args.InRecycleQueue && (args.Item ?? args.ItemContainer.Content) is ClipItemViewModel scrolledOut)
+        {
+            scrolledOut.ReleaseThumbnail();
         }
     }
 
@@ -1441,6 +1358,21 @@ public sealed partial class ClipboardFlyout : Window
         var paused = !controller.Settings.Current.IsCapturePaused;
         controller.Settings.Update(s => s with { IsCapturePaused = paused });
         ViewModel.IsPaused = paused;
+    }
+
+    private async void ClearFlyout_Opening(object? sender, object e)
+    {
+        try
+        {
+            ClearRecycleNote.Visibility = Visibility.Collapsed;
+            var note = DeleteListed.ClearNote(await controller.History.CountScreenshotFilesAsync(includePinned: false));
+            ClearRecycleNote.Text = note;
+            ClearRecycleNote.Visibility = note.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn($"Counting the screenshot files for the clear confirmation failed: {ex.Message}");
+        }
     }
 
     /// <summary>Confirmed "clear history" (unpinned only).</summary>
@@ -1557,6 +1489,11 @@ public sealed partial class ClipboardFlyout : Window
     /// <returns>The menu, already opening (for callers that must act when it closes).</returns>
     private MenuFlyout ShowItemMenu(ClipItemViewModel item, FrameworkElement target, global::Windows.Foundation.Point position, IReadOnlyList<MenuFlyoutItemBase>? leading = null)
     {
+        if (selection.Contains(item.Id) && selection.IsMultiple)
+        {
+            return ShowMarkedMenu(target, position);
+        }
+
         if (item.Pick is { } pick)
         {
             return ShowPickMenu(item, pick, target, position);
@@ -1581,8 +1518,10 @@ public sealed partial class ClipboardFlyout : Window
                 () => _ = PasteItemAsync(item, plainText: true)));
         }
 
-        menu.Items.Add(MenuItem(UiText.Translate("Copy only"), "\uE8C8", null, () => _ = PasteItemAsync(item, plainText: false, paste: false)));
+        AddPasteAsItems(menu, item);
+        AddCopyItems(menu, item);
         AddViewItem(menu, item);
+        AddFloatItem(menu, item);
         AddTitleItem(menu, item);
         AddEditItem(menu, item);
         menu.Items.Add(MenuItem(item.IsPinned ? UiText.Translate("Unpin") : UiText.Translate("Pin"), item.IsPinned ? "\uE77A" : "\uE718", "Ctrl+P",
@@ -1628,6 +1567,7 @@ public sealed partial class ClipboardFlyout : Window
         menu.Items.Add(BuildGroupsSubMenu(item));
         menu.Items.Add(new MenuFlyoutSeparator());
         menu.Items.Add(MenuItem(UiText.Translate("Delete"), "\uE74D", "Del", () => DeleteItem(item)));
+        menu.Items.Add(new MenuFlyoutSeparator());
 
         // Queued like the group menu's follow-ups: the confirmation opens after this menu has closed.
         menu.Items.Add(MenuItem(UiText.Translate("Forget forever…"), "\uE733", null, () => DispatcherQueue.TryEnqueueGuarded(() => ShowForgetFlyout(item))));
@@ -1720,10 +1660,10 @@ public sealed partial class ClipboardFlyout : Window
     /// is deleted from the prompt archive until it is sent again (the agent's own history is never changed).
     /// </summary>
     /// <param name="item">The card.</param>
-    private void DeleteItem(ClipItemViewModel item)
+    private void DeleteItem(ClipItemViewModel item, bool moveSelection = true)
     {
         int index = ViewModel.Items.IndexOf(item);
-        if (index >= 0 && ViewModel.Items.Count > 1)
+        if (moveSelection && index >= 0 && ViewModel.Items.Count > 1)
         {
             SelectIndex(Math.Min(index + 1, ViewModel.Items.Count - 1) == index ? index - 1 : index + 1);
         }
@@ -2108,6 +2048,7 @@ public sealed partial class ClipboardFlyout : Window
         menu.Items.Add(MenuItem(UiText.Translate("Copy only"), "\uE8C8", null, () => _ = PasteItemAsync(item, plainText: false, paste: false)));
 
         // Its path, edited, becomes a file card of its own: nothing in Everything changes (ClipboardFlyout.Edit.cs).
+        AddFloatItem(menu, item);
         AddTitleItem(menu, item);
         AddEditItem(menu, item);
         menu.Items.Add(MenuItem(UiText.Translate("Pin (keep in history)"), "\uE718", "Ctrl+P", () => _ = TogglePinAsync(item)));

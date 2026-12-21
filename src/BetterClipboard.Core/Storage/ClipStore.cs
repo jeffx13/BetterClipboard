@@ -202,7 +202,7 @@ public sealed partial class ClipStore
         "(SELECT group_concat(cg.group_id) FROM clip_groups cg WHERE cg.clip_id = c.id) AS group_ids, " +
         "coalesce(c.path_count, 0) AS path_count, c.run_last_utc, c.source_title, c.edited_utc, " +
         "c.file_path, c.file_size, c.file_created_utc, c.file_modified_utc, c.file_format, " +
-        "c.title, c.title_place, c.title_hides_source";
+        "c.title, c.title_place, c.title_hides_source, c.picture_text";
 
     /// <summary>
     /// <c>meta</c> flag of the path verdicts' rules (see <see cref="BackfillPathCounts"/>): a new
@@ -228,6 +228,8 @@ public sealed partial class ClipStore
     /// (see <see cref="Query(ClipQuery, CancellationToken)"/>). Prefixed so it can never shadow a SQLite built-in.
     /// </summary>
     private const string SearchMatchFunction = "bc_search_match";
+
+    private const string SearchDirectFunction = "bc_search_direct";
 
     private readonly string connectionString;
 
@@ -449,6 +451,7 @@ public sealed partial class ClipStore
         EnsureTrackedDocumentsSchema(connection);
         EnsureSourceFileColumns(connection);
         EnsureTitleColumns(connection);
+        EnsurePictureTextColumn(connection);
         transaction.Commit();
         ApplyDataFixups(connection);
         BackfillPathCounts(connection);
@@ -939,7 +942,8 @@ public sealed partial class ClipStore
             using var update = Command(connection,
                 """
                 UPDATE clips SET
-                    kind = $kind, preview = $preview, search_text = $search, path_count = $paths,
+                    kind = $kind, preview = $preview, path_count = $paths,
+                    search_text = CASE WHEN $kind = 4 AND kind = 4 THEN search_text ELSE $search END,
                     last_used_utc = max(last_used_utc, $when), use_count = use_count + 1,
                     is_pinned = max(is_pinned, $pinned),
                     pinned_utc = CASE WHEN $pinned = 1 THEN coalesce(pinned_utc, $when) ELSE pinned_utc END,
@@ -1110,6 +1114,20 @@ public sealed partial class ClipStore
                     throw;
                 }
             });
+
+            connection.CreateFunction<string?, bool>(TitleDirectFunction, title =>
+            {
+                try
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    return titleMatcher.IsDirectMatch(title);
+                }
+                catch (Exception ex) when (ex is OperationCanceledException or SearchTooSlowException)
+                {
+                    matchFailure = ex;
+                    throw;
+                }
+            });
         }
 
         // The panel's rule (ClipQuery.TitleMatchesOnly): the cards found by their title, alone, while the slice has any.
@@ -1154,6 +1172,15 @@ public sealed partial class ClipStore
                 command.Parameters.AddWithValue($"$like{i}", likes[i]);
             }
 
+            if (SearchQueryBuilder.BuildPinyinPrefilter(query.SearchText, query.SearchOptions, "c.search_text", "c.id", "clips_fts", "$pinyin") is { } pinyin)
+            {
+                textChecks.Add(pinyin.Sql);
+                foreach (var (name, value) in pinyin.Parameters)
+                {
+                    command.Parameters.AddWithValue(name, value);
+                }
+            }
+
             AddSliceConditions(command, query, predicates);
 
             // Last, so every cheaper predicate above has narrowed the rows before a text is tested.
@@ -1195,10 +1222,19 @@ public sealed partial class ClipStore
             sql.Append(" WHERE ").AppendJoin(" AND ", predicates);
         }
 
+        var directFirst = string.Empty;
+        if (!titlesOnly && matcher is { HasPinyinTerms: true })
+        {
+            connection.CreateFunction<string?, string?, bool>(
+                SearchDirectFunction,
+                (text, title) => matcher.IsDirectMatch(text) || (title is not null && matcher.IsDirectMatch(title)));
+            directFirst = $"{SearchDirectFunction}(c.search_text, c.title) DESC, ";
+        }
+
         sql.Append(
-            query.LargestFirst ? " ORDER BY c.size_bytes DESC, c.last_used_utc DESC, c.id DESC"
-            : query.PinnedFirst ? " ORDER BY c.is_pinned DESC, c.last_used_utc DESC, c.id DESC"
-            : " ORDER BY c.last_used_utc DESC, c.id DESC");
+            query.LargestFirst ? $" ORDER BY {directFirst}c.size_bytes DESC, c.last_used_utc DESC, c.id DESC"
+            : query.PinnedFirst ? $" ORDER BY {directFirst}c.is_pinned DESC, c.last_used_utc DESC, c.id DESC"
+            : $" ORDER BY {directFirst}c.last_used_utc DESC, c.id DESC");
         sql.Append(" LIMIT $limit OFFSET $offset;");
         command.Parameters.AddWithValue("$limit", Math.Clamp(query.Limit, 1, 1000));
         command.Parameters.AddWithValue("$offset", Math.Max(0, query.Offset));
@@ -2796,7 +2832,7 @@ public sealed partial class ClipStore
         return removed;
     }
 
-    /// <summary>Deletes the oldest unprotected rows (by <see cref="RetentionKey"/>) until their total size fits <paramref name="maxBytes"/>.</summary>
+    /// <summary>Deletes the oldest unprotected rows (by <see cref="RetentionKey"/>), pictures and files first, until their total size fits <paramref name="maxBytes"/>.</summary>
     /// <param name="connection">Open connection inside the caller's transaction.</param>
     /// <param name="maxBytes">The size cap.</param>
     /// <param name="remaining">The unprotected payload left afterwards (what the size budget counts).</param>
@@ -2811,7 +2847,9 @@ public sealed partial class ClipStore
         }
 
         var victims = new List<long>();
-        using (var oldest = Command(connection, $"SELECT id, size_bytes FROM clips WHERE {Unprotected} ORDER BY {RetentionKey} ASC, id ASC;"))
+        using (var oldest = Command(connection,
+            $"SELECT id, size_bytes FROM clips WHERE {Unprotected} ORDER BY id = (SELECT id FROM clips WHERE {Unprotected} ORDER BY {RetentionKey} DESC, id DESC LIMIT 1) ASC, " +
+            $"kind IN ({(int)ClipKind.Image}, {(int)ClipKind.Files}) DESC, {RetentionKey} ASC, id ASC;"))
         using (var reader = oldest.ExecuteReader())
         {
             while (total > maxBytes && reader.Read())
@@ -2909,6 +2947,7 @@ public sealed partial class ClipStore
             reader.IsDBNull(26) ? null : reader.GetString(26),
             reader.IsDBNull(27) ? null : reader.GetInt64(27),
             reader.IsDBNull(28) ? null : reader.GetInt64(28)),
+        PictureText = reader.IsDBNull(29) ? null : reader.GetString(29),
         SearchQuality = searchQuality,
         FoundByTitle = foundByTitle,
     };

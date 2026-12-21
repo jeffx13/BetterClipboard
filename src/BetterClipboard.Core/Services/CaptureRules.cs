@@ -20,6 +20,8 @@ public sealed record CaptureRules
     /// <summary>Whether file-list clips are stored.</summary>
     public bool CaptureFiles { get; init; } = true;
 
+    public bool TrimCopiedText { get; init; }
+
     /// <summary>Captures whose total payload exceeds this many bytes are dropped.</summary>
     public long MaxItemBytes { get; init; } = 64L * 1024 * 1024;
 
@@ -43,6 +45,7 @@ public sealed record CaptureRules
             IsPaused = settings.IsCapturePaused,
             CaptureImages = settings.CaptureImages,
             CaptureFiles = settings.CaptureFiles,
+            TrimCopiedText = settings.TrimCopiedText,
             MaxItemBytes = settings.MaxItemSizeMB * 1024L * 1024L,
             IgnoredProcessNames = new HashSet<string>(
                 settings.IgnoredApps.Select(NormalizeProcessName).Where(n => n.Length > 0),

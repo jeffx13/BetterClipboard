@@ -32,6 +32,7 @@ public sealed partial class ClipItemViewModel : ObservableObject
     private readonly Func<long, Task<byte[]?>> thumbnailLoader;
     private Func<long, ClipGroup?> groupLookup;
     private bool thumbnailRequested;
+    private int thumbnailGeneration;
 
     /// <summary>
     /// A newer time than the entry's last use that the card's tab knows its content by (<see cref="ShowNewerTime"/>), or
@@ -257,6 +258,7 @@ public sealed partial class ClipItemViewModel : ObservableObject
 
         // The screen reader's name carries the title, which an update may have given, changed or taken away.
         OnPropertyChanged(nameof(AutomationName));
+        RefreshPictureMatch();
     }
 
     /// <summary>Re-formats the relative time in the caption.</summary>
@@ -323,6 +325,7 @@ public sealed partial class ClipItemViewModel : ObservableObject
         }
 
         thumbnailRequested = true;
+        int generation = thumbnailGeneration;
         try
         {
             var bytes = await thumbnailLoader(Id);
@@ -334,6 +337,11 @@ public sealed partial class ClipItemViewModel : ObservableObject
             using var stream = new InMemoryRandomAccessStream();
             await stream.WriteAsync(bytes.AsBuffer());
             stream.Seek(0);
+            if (generation != thumbnailGeneration)
+            {
+                return;
+            }
+
             var bitmap = new BitmapImage();
             Thumbnail = bitmap;
             await bitmap.SetSourceAsync(stream);
@@ -342,9 +350,20 @@ public sealed partial class ClipItemViewModel : ObservableObject
         {
             // async void: an escaping exception would crash the app; a missing thumbnail is harmless. A bitmap that never got
             // its picture must not stand in for one (the image peek falls back to the thumbnail).
-            Thumbnail = null;
+            if (generation == thumbnailGeneration)
+            {
+                Thumbnail = null;
+            }
+
             AppLog.Warn($"Thumbnail for entry {Id} failed: {ex.Message}");
         }
+    }
+
+    public void ReleaseThumbnail()
+    {
+        thumbnailGeneration++;
+        thumbnailRequested = false;
+        Thumbnail = null;
     }
 
     /// <summary>Builds the card's first row with the card's own title (<see cref="ClipEntry.Title"/>).</summary>

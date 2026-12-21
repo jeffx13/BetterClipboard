@@ -201,6 +201,7 @@ public sealed class RunMruReaderTests : IDisposable
 /// re-runs, runs made while the app was away, off and on again, pause, a list that does not exist yet, keeping
 /// more than Windows' 26, and runs started from the panel.
 /// </summary>
+[Collection(SqlitePoolsCollection.Name)]
 public sealed class RunHistoryIntegrationTests : IAsyncLifetime
 {
     private readonly string temp = Path.Combine(Path.GetTempPath(), "BetterClipboard.Tests", Guid.NewGuid().ToString("N"));

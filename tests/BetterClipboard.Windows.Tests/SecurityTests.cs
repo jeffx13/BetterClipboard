@@ -9,10 +9,17 @@ using Microsoft.Data.Sqlite;
 
 namespace BetterClipboard.Windows.Tests;
 
+[CollectionDefinition(Name, DisableParallelization = true)]
+public sealed class SqlitePoolsCollection
+{
+    public const string Name = "SQLite pools";
+}
+
 /// <summary>
 /// Tests the real OS half of the key hierarchy on this machine: MachineGuid/SID discovery, DPAPI sealing
 /// with the binding as entropy, and an end-to-end machine-bound store sealed by real DPAPI.
 /// </summary>
+[Collection(SqlitePoolsCollection.Name)]
 public sealed class SecurityTests : IDisposable
 {
     private readonly string root = Path.Combine(Path.GetTempPath(), "BetterClipboard.Tests", Guid.NewGuid().ToString("N"));

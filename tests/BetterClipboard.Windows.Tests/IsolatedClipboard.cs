@@ -35,6 +35,8 @@ internal sealed class IsolatedClipboard : IDisposable
     private const uint WINSTA_ALL_ACCESS = 0x37F;
     private const uint GENERIC_ALL = 0x10000000;
 
+    // Windows names the anonymous station after the logon session, so the test processes of one user share it.
+    private readonly Semaphore processLock = new(1, 1, @"Local\BetterClipboard.Tests.IsolatedClipboard");
     private readonly nint originalStation;
     private readonly nint station;
 
@@ -44,28 +46,43 @@ internal sealed class IsolatedClipboard : IDisposable
     /// <exception cref="Win32Exception">The objects could not be created or selected.</exception>
     public IsolatedClipboard()
     {
-        originalStation = GetProcessWindowStation();
-        station = CreateWindowStationW(null, 0, WINSTA_ALL_ACCESS, 0);
-        if (station == 0)
+        if (!processLock.WaitOne(TimeSpan.FromMinutes(5)))
         {
-            throw new Win32Exception(Marshal.GetLastPInvokeError(), "CreateWindowStation failed.");
+            processLock.Dispose();
+            throw new TimeoutException("Another test process kept the isolated clipboard for 5 minutes.");
         }
 
-        if (!SetProcessWindowStation(station))
+        try
         {
-            int error = Marshal.GetLastPInvokeError();
-            CloseWindowStation(station);
-            throw new Win32Exception(error, "SetProcessWindowStation failed.");
-        }
+            originalStation = GetProcessWindowStation();
+            station = CreateWindowStationW(null, 0, WINSTA_ALL_ACCESS, 0);
+            if (station == 0)
+            {
+                throw new Win32Exception(Marshal.GetLastPInvokeError(), "CreateWindowStation failed.");
+            }
 
-        // CreateDesktop creates the desktop inside the process's current window station, hence the order.
-        Desktop = CreateDesktopW("BetterClipboardTests", 0, 0, 0, GENERIC_ALL, 0);
-        if (Desktop == 0)
+            if (!SetProcessWindowStation(station))
+            {
+                int error = Marshal.GetLastPInvokeError();
+                CloseWindowStation(station);
+                throw new Win32Exception(error, "SetProcessWindowStation failed.");
+            }
+
+            // CreateDesktop creates the desktop inside the process's current window station, hence the order.
+            Desktop = CreateDesktopW("BetterClipboardTests", 0, 0, 0, GENERIC_ALL, 0);
+            if (Desktop == 0)
+            {
+                int error = Marshal.GetLastPInvokeError();
+                SetProcessWindowStation(originalStation);
+                CloseWindowStation(station);
+                throw new Win32Exception(error, "CreateDesktop failed.");
+            }
+        }
+        catch
         {
-            int error = Marshal.GetLastPInvokeError();
-            SetProcessWindowStation(originalStation);
-            CloseWindowStation(station);
-            throw new Win32Exception(error, "CreateDesktop failed.");
+            processLock.Release();
+            processLock.Dispose();
+            throw;
         }
     }
 
@@ -83,6 +100,8 @@ internal sealed class IsolatedClipboard : IDisposable
         SetProcessWindowStation(originalStation);
         CloseDesktop(Desktop);
         CloseWindowStation(station);
+        processLock.Release();
+        processLock.Dispose();
     }
 
     [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
@@ -291,6 +310,51 @@ internal sealed class ClipboardProducer : IDisposable
             {
                 GlobalUnlock(handle);
             }
+        }
+        finally
+        {
+            CloseClipboard();
+        }
+    });
+
+    public Task WriteFormatsAsync(params (string Name, byte[] Data)[] formats) => thread.InvokeAsync(() => WriteSession(() =>
+    {
+        foreach (var (name, data) in formats)
+        {
+            nint memory = GlobalAlloc(GMEM_MOVEABLE, (nuint)data.Length);
+            nint pointer = GlobalLock(memory);
+            Marshal.Copy(data, 0, pointer, data.Length);
+            GlobalUnlock(memory);
+            SetClipboardData(Clipboard.ClipboardFormatRegistry.GetOrRegisterId(name), memory);
+        }
+    }));
+
+    public Task<byte[]?> ReadFormatAsync(string name) => thread.InvokeAsync(() =>
+    {
+        var deadline = Environment.TickCount64 + 2000;
+        while (!OpenClipboard(thread.Handle))
+        {
+            if (Environment.TickCount64 > deadline)
+            {
+                throw new IOException("The isolated clipboard stayed locked.");
+            }
+
+            Thread.Yield();
+        }
+
+        try
+        {
+            nint handle = GetClipboardData(Clipboard.ClipboardFormatRegistry.GetOrRegisterId(name));
+            if (handle == 0)
+            {
+                return null;
+            }
+
+            var bytes = new byte[(int)GlobalSize(handle)];
+            nint pointer = GlobalLock(handle);
+            Marshal.Copy(pointer, bytes, 0, bytes.Length);
+            GlobalUnlock(handle);
+            return bytes;
         }
         finally
         {

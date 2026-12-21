@@ -166,7 +166,9 @@ open, to paste one item after another.
 |---|---|
 | <kbd>↑</kbd> <kbd>↓</kbd> · <kbd>←</kbd> <kbd>→</kbd> | Items · tabs |
 | <kbd>Enter</kbd> · <kbd>Shift</kbd>+<kbd>Enter</kbd> | Paste · paste as plain text |
-| <kbd>Ctrl</kbd>+<kbd>P</kbd> · <kbd>Del</kbd> | Pin · delete |
+| <kbd>Ctrl</kbd>+<kbd>P</kbd> · <kbd>Del</kbd> or <kbd>Ctrl</kbd>+<kbd>D</kbd> | Pin · delete (a screenshot's file goes to the Recycle Bin) |
+| <kbd>Ctrl</kbd>+<kbd>C</kbd> | Copy the item without pasting |
+| <kbd>Tab</kbd> · <kbd>Shift</kbd>+<kbd>Tab</kbd> | Next · previous tab (also <kbd>Ctrl</kbd>+<kbd>Tab</kbd>) |
 | <kbd>F2</kbd> · <kbd>F3</kbd> | Edit · view in full |
 | <kbd>Ctrl</kbd>+<kbd>G</kbd> | Groups |
 
@@ -175,12 +177,18 @@ open, to paste one item after another.
 
 | Key | Action |
 |---|---|
-| *type* | Search; <kbd>Alt</kbd>+<kbd>C</kbd> / <kbd>W</kbd> / <kbd>E</kbd> / <kbd>F</kbd> toggle match case, whole word, regular expression, FUZZ |
+| *type*, <kbd>/</kbd>, <kbd>Ctrl</kbd>+<kbd>V</kbd> | Search: <kbd>/</kbd> moves the keyboard into the empty box, <kbd>Ctrl</kbd>+<kbd>V</kbd> pastes into it; <kbd>Alt</kbd>+<kbd>C</kbd> / <kbd>W</kbd> / <kbd>E</kbd> / <kbd>P</kbd> / <kbd>F</kbd> toggle match case, whole word, regular expression, pinyin, FUZZ |
 | <kbd>↑</kbd> on the top item | Step into the groups column |
-| <kbd>Ctrl</kbd>+<kbd>1</kbd>…<kbd>9</kbd> | Paste the n-th item |
+| <kbd>Ctrl</kbd>+<kbd>Home</kbd> · <kbd>Ctrl</kbd>+<kbd>End</kbd> | First · last item |
+| <kbd>Ctrl</kbd>+<kbd>1</kbd>…<kbd>9</kbd> | Paste the n-th item (hold <kbd>Ctrl</kbd> to see the numbers) |
+| *Settings › Keyboard* | Change any of these keys |
 | <kbd>Ctrl</kbd>+<kbd>Enter</kbd> | Run a Win+R command again (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Enter</kbd>: as administrator) |
-| <kbd>Ctrl</kbd>+<kbd>T</kbd> | Give the item a title |
-| <kbd>Menu</kbd> or right-click | The item's menu; on a tab, the tab's (move, hide) |
+| <kbd>Ctrl</kbd>+<kbd>T</kbd> · <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>C</kbd> | Paste · copy the item tidied: wrapped lines joined, extra spaces gone (a picture: the text in it) |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd> | Give the item a title |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd> | Delete every listed item except pinned ones, without asking |
+| <kbd>Ctrl</kbd>+click · <kbd>Shift</kbd>+click · <kbd>Shift</kbd>+<kbd>↑</kbd>/<kbd>↓</kbd> | Select several items to paste, copy, tidy, pin or delete together |
+| <kbd>F4</kbd> | Float the item on screen |
+| <kbd>Menu</kbd> or <kbd>Shift</kbd>+<kbd>F10</kbd> or right-click | The item's menu; on a tab, the tab's (move, hide) |
 | Drag empty space / an edge | Move / resize the panel |
 | Rest the mouse on a picture or a long text | Peek at all of it |
 
@@ -384,6 +392,7 @@ it never opens the encrypted history itself — and starts BetterClipboard in th
 | `bclip wait [-t 60]` | Block until you copy something, then print it |
 | `bclip prompts [words…] [-a claude\|codex] [--all]` | Your archived Claude Code and Codex prompts, newest first, one row per text (`--all`: one row per send); words search them |
 | `bclip prompt ID [-o FILE]` | One archived prompt, exactly as you sent it |
+| `bclip export FILE` · `import FILE` | Save your pinned items to a password-encrypted file, or add them from one; the password is asked for, or read with `--password-stdin` |
 | `bclip status` | Version, item counts, archived prompts, capture statistics |
 
 With the `pwsh`, `cmd`, `claude`, `codex` and `everything` filters, `bclip list` shows what you pasted, copied or

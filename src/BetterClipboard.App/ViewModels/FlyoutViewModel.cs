@@ -59,6 +59,9 @@ public sealed partial class FlyoutViewModel : ObservableObject
     /// it awaits a load already searching that text instead of starting a second one (<see cref="SettleSearchAsync"/>).
     /// </summary>
     private string? searchingText;
+
+    private SearchOptions searchingOptions;
+
     private int loaded;
     private bool hasMore;
     private bool loadingMore;
@@ -116,6 +119,7 @@ public sealed partial class FlyoutViewModel : ObservableObject
         ApplyLinesPerCard(controller.Settings.Current.LinesPerCard);
         ApplyCardTitles(controller.Settings.Current.BoldCardTitles);
         ApplyTextFonts(controller.CopiedTextFonts);
+        Items.CollectionChanged += (_, _) => RefreshHeadings();
     }
 
     /// <summary>
@@ -175,6 +179,15 @@ public sealed partial class FlyoutViewModel : ObservableObject
         }
     }
 
+    private void ApplySearchHighlight(SearchMatcher? search)
+    {
+        ClipItemViewModel.DefaultSearchHighlight = search;
+        foreach (var item in Items)
+        {
+            item.ApplySearchHighlight(search);
+        }
+    }
+
     /// <summary>
     /// Draws every card's text in the cards' font (Settings › Panel › Text font, CLAUDE.md §2.79): the cards made from now on
     /// (<see cref="ClipItemViewModel.DefaultCardFont"/>) and the ones listed now, in place. UI thread only. Idempotent: fonts
@@ -226,11 +239,15 @@ public sealed partial class FlyoutViewModel : ObservableObject
     [ObservableProperty]
     public partial bool WholeWord { get; set; }
 
+    [ObservableProperty]
+    public partial bool Pinyin { get; set; }
+
     /// <summary>
     /// The search box's ".*" toggle (<see cref="SearchOptions.Regex"/>); remembered like <see cref="MatchCase"/>. Turning it on
     /// turns FUZZ off (<see cref="FuzzyState"/>): a pattern is no spelling to forgive.
     /// </summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PinyinEnabled), nameof(PinyinToolTip))]
     public partial bool UseRegex { get; set; }
 
     /// <summary>
@@ -251,7 +268,7 @@ public sealed partial class FlyoutViewModel : ObservableObject
     /// </para>
     /// </remarks>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(Fuzzy), nameof(FuzzyBlend), nameof(MatchCaseEnabled), nameof(FuzzyToolTip), nameof(FuzzyStatus))]
+    [NotifyPropertyChangedFor(nameof(Fuzzy), nameof(FuzzyBlend), nameof(MatchCaseEnabled), nameof(MatchCaseToolTip), nameof(FuzzyToolTip), nameof(FuzzyStatus))]
     public partial bool? FuzzyState { get; set; } = false;
 
     /// <summary>Whether FUZZ is on, in either of its states (<see cref="FuzzyState"/> is not <see langword="false"/>).</summary>
@@ -262,6 +279,16 @@ public sealed partial class FlyoutViewModel : ObservableObject
 
     /// <summary>Whether "Aa" can be used: not under FUZZ, which folds case anyway (the toggle is grayed out, its state kept).</summary>
     public bool MatchCaseEnabled => !Fuzzy;
+
+    public bool PinyinEnabled => !UseRegex;
+
+    public string MatchCaseToolTip => Fuzzy
+        ? UiText.Translate("Off while FUZZ is on")
+        : UiText.Translate("Match case (Alt+C)");
+
+    public string PinyinToolTip => UseRegex
+        ? UiText.Translate("Off while .* is on")
+        : UiText.Translate("Find Chinese by pinyin: zg or zhongguo finds 中国 (Alt+P)");
 
     /// <summary>
     /// FUZZ's tooltip for its current state: what it does, and what the next click (or Alt+F) does — the toggle has three
@@ -286,16 +313,18 @@ public sealed partial class FlyoutViewModel : ObservableObject
     };
 
     /// <summary>
-    /// The toggles as the store's <see cref="SearchOptions"/> (what <see cref="CreateQuery"/> sends). Under FUZZ only "W" goes
+    /// The toggles as the store's <see cref="SearchOptions"/> (what <see cref="CreateQuery"/> sends). Under FUZZ only "W" and "拼" go
     /// along ("Aa" and ".*" mean nothing there), so a change of "Aa" while FUZZ is on is no change of the view.
     /// </summary>
     public SearchOptions CurrentSearchOptions => Fuzzy
         ? SearchOptions.Fuzzy
           | (FuzzyBlend ? SearchOptions.FuzzyBlend : SearchOptions.None)
           | (WholeWord ? SearchOptions.WholeWord : SearchOptions.None)
+          | (Pinyin ? SearchOptions.Pinyin : SearchOptions.None)
         : (MatchCase ? SearchOptions.MatchCase : SearchOptions.None)
           | (WholeWord ? SearchOptions.WholeWord : SearchOptions.None)
-          | (UseRegex ? SearchOptions.Regex : SearchOptions.None);
+          | (UseRegex ? SearchOptions.Regex : SearchOptions.None)
+          | (Pinyin && !UseRegex ? SearchOptions.Pinyin : SearchOptions.None);
 
     /// <summary>
     /// The moment a FUZZ search's ages are measured from (<see cref="ClipQuery.RankedAt"/>): set when a load starts its search,
@@ -721,6 +750,7 @@ public sealed partial class FlyoutViewModel : ObservableObject
             // shows once it is in (RaiseReloaded). The view and the history version are taken at the same moment: a change
             // reported after this point marks the result stale.
             searchingText = SearchText;
+            searchingOptions = CurrentSearchOptions;
 
             // FUZZ's ages are measured from one moment per load (its pages included), so its order cannot shift between
             // pages while the clock moves (ClipQuery.RankedAt).
@@ -998,6 +1028,8 @@ public sealed partial class FlyoutViewModel : ObservableObject
         {
             item.RefreshCaption();
         }
+
+        RefreshHeadings();
     }
 
     /// <summary>
@@ -1030,6 +1062,8 @@ public sealed partial class FlyoutViewModel : ObservableObject
     private void RaiseReloaded()
     {
         loadedSearchText = searchingText;
+        ApplySearchHighlight(HighlightMatcherFor(searchingText, searchingOptions));
+        RefreshHeadings();
         Reloaded?.Invoke(this, EventArgs.Empty);
     }
 
@@ -1145,6 +1179,11 @@ public sealed partial class FlyoutViewModel : ObservableObject
             return UiText.Translate(walk == GroupWalkMode.Pick ? GroupsPickKeyHint : GroupsKeyHint);
         }
 
+        if (selectedCount > 1)
+        {
+            return UiText.Translate(MarkedKeyHint);
+        }
+
         // The Run tab is where Ctrl+Enter runs a command (it works on any card with a run time, but only the
         // Run tab has room to say so). In a shell tab Delete hides a command rather than deleting anything.
         return UiText.Translate(Filter == ClipFilter.Run ? RunKeyHint
@@ -1180,6 +1219,8 @@ public sealed partial class FlyoutViewModel : ObservableObject
     /// <summary>The "W" toggle changed (click, Alt+W).</summary>
     /// <param name="value">New state.</param>
     partial void OnWholeWordChanged(bool value) => OnSearchOptionChanged();
+
+    partial void OnPinyinChanged(bool value) => OnSearchOptionChanged();
 
     /// <summary>The ".*" toggle changed (click, Alt+E): turned on, it turns FUZZ off first (they exclude each other).</summary>
     /// <param name="value">New state.</param>
@@ -1258,6 +1299,7 @@ public sealed partial class FlyoutViewModel : ObservableObject
                 SearchUseRegex = UseRegex,
                 SearchFuzzy = Fuzzy,
                 SearchFuzzyBlend = FuzzyBlend,
+                SearchPinyin = Pinyin,
             });
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -1283,6 +1325,7 @@ public sealed partial class FlyoutViewModel : ObservableObject
         {
             MatchCase = settings.SearchMatchCase;
             WholeWord = settings.SearchWholeWord;
+            Pinyin = settings.SearchPinyin;
             UseRegex = settings.SearchUseRegex && !settings.SearchFuzzy;
             FuzzyState = !settings.SearchFuzzy ? false : settings.SearchFuzzyBlend ? null : true;
         });
@@ -1414,6 +1457,18 @@ public sealed partial class FlyoutViewModel : ObservableObject
         }
 
         return cards;
+    }
+
+    private static SearchMatcher? HighlightMatcherFor(string? text, SearchOptions options)
+    {
+        try
+        {
+            return string.IsNullOrWhiteSpace(text) ? null : SearchMatcher.Create(text, options);
+        }
+        catch (SearchPatternException)
+        {
+            return null;
+        }
     }
 
     /// <summary>Builds the query for a page.</summary>
@@ -1700,6 +1755,12 @@ public sealed partial class FlyoutViewModel : ObservableObject
     {
         try
         {
+            if (CurrentStatusNote() is { } note)
+            {
+                StatusText = note;
+                return;
+            }
+
             // A list of cards found by their title says so, in every view: it explains why a search lists so few cards.
             if (titleMatches is not null)
             {

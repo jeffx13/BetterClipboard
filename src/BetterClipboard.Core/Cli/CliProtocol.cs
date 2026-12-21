@@ -50,6 +50,10 @@ public static class CliCommands
 
     /// <summary>One archived prompt's full text, exactly (by the id <see cref="Prompts"/> shows).</summary>
     public const string Prompt = "prompt";
+
+    public const string Export = "export";
+
+    public const string Import = "import";
 }
 
 /// <summary>Machine-readable error categories in <see cref="CliResponse.ErrorCode"/> (stable across versions).</summary>
@@ -69,6 +73,8 @@ public static class CliErrorCodes
 
     /// <summary>Another application kept the clipboard locked.</summary>
     public const string ClipboardBusy = "clipboard_busy";
+
+    public const string TransferFailed = "transfer_failed";
 
     /// <summary>Unexpected server-side failure (details are in the app log).</summary>
     public const string Internal = "internal";
@@ -142,6 +148,10 @@ public sealed record CliRequest
 
     /// <summary><c>prompts</c>: one row per send (with its own time, session and folder) instead of one per distinct text.</summary>
     public bool AllSends { get; init; }
+
+    public string? Path { get; init; }
+
+    public string? Password { get; init; }
 }
 
 /// <summary>The server's answer to one <see cref="CliRequest"/>.</summary>

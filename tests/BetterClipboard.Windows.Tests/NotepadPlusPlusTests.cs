@@ -257,6 +257,7 @@ public sealed class NotepadPlusPlusTabWatcherTests : IDisposable
 /// activation imports the tabs, a restart catches up (a small change in place, a big one as a new copy), and off forgets the
 /// mappings while the entries stay.
 /// </summary>
+[Collection(SqlitePoolsCollection.Name)]
 public sealed class NotepadPlusPlusIntegrationTests : IAsyncLifetime
 {
     private readonly string root = Path.Combine(Path.GetTempPath(), "BetterClipboard.Tests", Guid.NewGuid().ToString("N"));

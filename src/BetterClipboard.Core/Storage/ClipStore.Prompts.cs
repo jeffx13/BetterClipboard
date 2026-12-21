@@ -170,6 +170,15 @@ public sealed partial class ClipStore
             command.Parameters.AddWithValue($"$like{i}", likes[i]);
         }
 
+        if (!fuzzy && SearchQueryBuilder.BuildPinyinPrefilter(query.SearchText, query.SearchOptions, "p.search_text", "p.id", "prompts_fts", "$pinyin") is { } pinyin)
+        {
+            predicates.Add(pinyin.Sql);
+            foreach (var (name, value) in pinyin.Parameters)
+            {
+                command.Parameters.AddWithValue(name, value);
+            }
+        }
+
         if (query.SentSince is { } since)
         {
             predicates.Add("p.sent_utc >= $since");

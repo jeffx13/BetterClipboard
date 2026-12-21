@@ -54,4 +54,6 @@ public enum SearchOptions
     /// (<see cref="Search.SearchRanking.Blend"/>). Means nothing without <see cref="Fuzzy"/>.
     /// </summary>
     FuzzyBlend = 16,
+
+    Pinyin = 32,
 }

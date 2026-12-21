@@ -64,15 +64,15 @@ public sealed partial class ClipStore
     private FuzzyMemo? promptMemo;
 
     /// <summary>
-    /// What identifies a FUZZ search for its memo: the text, the one toggle besides FUZZ that changes a quality (whole word),
-    /// and the alternates — not FUZZ's order, which only sorts.
+    /// What identifies a FUZZ search for its memo: the text, the toggles besides FUZZ that change a quality (whole word,
+    /// pinyin), and the alternates — not FUZZ's order, which only sorts.
     /// </summary>
     /// <param name="search">The search text.</param>
     /// <param name="options">The toggles.</param>
     /// <param name="alternates">The wrong-layout alternates, or <see langword="null"/>.</param>
     /// <returns>The key.</returns>
     internal static string FuzzySearchKey(string? search, SearchOptions options, IReadOnlyList<string>? alternates) =>
-        $"{(options.HasFlag(SearchOptions.WholeWord) ? 'W' : '-')}{search}\u0001{string.Join('\u0001', alternates ?? [])}";
+        $"{(options.HasFlag(SearchOptions.WholeWord) ? 'W' : '-')}{(options.HasFlag(SearchOptions.Pinyin) ? 'P' : '-')}{search}\u0001{string.Join('\u0001', alternates ?? [])}";
 
     /// <summary>
     /// The FUZZ path of <see cref="Query(ClipQuery, CancellationToken)"/>: every entry of the query's slice matched (with the
@@ -118,6 +118,19 @@ public sealed partial class ClipStore
             }
         });
 
+        connection.CreateFunction<string?, bool>(TitleDirectFunction, title =>
+        {
+            try
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                return matcher.IsDirectMatch(title);
+            }
+            catch (OperationCanceledException ex)
+            {
+                matchFailure = ex;
+                throw;
+            }
+        });
         bool titlesOnly = false;
         try
         {
@@ -182,8 +195,8 @@ public sealed partial class ClipStore
         // ask first, and no text to read.
         predicates.Add(titlesOnly
             ? $"{FuzzyMatchFunction}(c.id, c.content_hash, '', coalesce(c.title, '')) > 0"
-            : $"coalesce({FuzzyKnownFunction}(c.id, c.content_hash, coalesce(c.title, '')), "
-              + $"{FuzzyMatchFunction}(c.id, c.content_hash, c.search_text, coalesce(c.title, ''))) > 0");
+            : $"coalesce({FuzzyKnownFunction}(c.id, {TextStamp}, coalesce(c.title, '')), "
+              + $"{FuzzyMatchFunction}(c.id, {TextStamp}, c.search_text, coalesce(c.title, ''))) > 0");
 
         var sql = new StringBuilder($"SELECT {EntryColumns} FROM clips c WHERE ").AppendJoin(" AND ", predicates);
         sql.Append(

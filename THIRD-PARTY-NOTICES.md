@@ -9,14 +9,17 @@ redistribute the following components, each under its own license:
 | [C#/WinRT](https://github.com/microsoft/CsWinRT) (`WinRT.Runtime.dll`) | WinRT interop | MIT |
 | [CommunityToolkit.Mvvm](https://github.com/CommunityToolkit/dotnet) | MVVM source generators | MIT |
 | [Microsoft.Data.Sqlite](https://github.com/dotnet/efcore) | SQLite access | MIT |
+| [pinyin-data](https://github.com/mozillazg/pinyin-data) (Copyright (c) 2016 mozillazg) | Pinyin readings of Chinese characters, as the compressed table of the panel's pinyin search (built from its `kTGHZ2013`, `kXHC1983`, `kHanyuPinyin` and `kMandarin` files) | MIT |
 | [SQLite](https://sqlite.org/copyright.html) | Database engine (inside SQLite3 Multiple Ciphers) | Public domain |
 | [SQLite3 Multiple Ciphers](https://github.com/utelle/SQLite3MultipleCiphers) and its [SQLitePCLRaw bundle](https://github.com/utelle/SQLite3MultipleCiphers-NuGet) | Encrypted SQLite engine (ChaCha20-Poly1305) | MIT |
 | [SQLitePCLRaw](https://github.com/ericsink/SQLitePCL.raw) | SQLite native bindings | Apache-2.0 |
+| [Unihan](https://www.unicode.org/charts/unihan.html) (Copyright © Unicode, Inc.) | The Unicode Han character database that pinyin-data's readings come from, inside the same table | Unicode License v3 |
 | [WebView2 SDK](https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.3719.77/License) (`Microsoft.Web.WebView2.Core.dll`, `WebView2Loader.dll`) | A dependency of WinUI 3; BetterClipboard itself hosts no web content | BSD-3-Clause |
 | [Windows App SDK](https://github.com/microsoft/WindowsAppSDK) (Base, Foundation, InteractiveExperiences, WinUI, DWrite) | WinUI 3 user interface, DWriteCore text rendering | Windows App SDK license terms |
 | [Windows SDK](https://learn.microsoft.com/windows/apps/windows-sdk/) projection for .NET (`Microsoft.Windows.SDK.NET.dll`) | WinRT API definitions (Windows clipboard history import, imaging) | Windows SDK license terms |
 | [ZstdSharp](https://github.com/oleg-st/ZstdSharp) (`ZstdSharp.dll`, package ZstdSharp.Port) | zstd decompression of the Codex session files Codex compressed (`.jsonl.zst`) | MIT |
 
+The Unihan data is used under the [Unicode License v3](https://www.unicode.org/license.txt).
 The full license texts are available at the links above. Apache-2.0 components are redistributed
 unmodified. The Windows App SDK binaries come under Microsoft's license terms for the Windows App SDK (the
 `license.txt` in each package, e.g. [Microsoft.WindowsAppSDK.WinUI 2.3.9](https://www.nuget.org/packages/Microsoft.WindowsAppSDK.WinUI/2.3.9/License));

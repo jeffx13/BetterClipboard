@@ -20,6 +20,8 @@ public sealed record CliInvocation
     /// <summary><c>put</c>: read the text from standard input (no text argument, or <c>-</c>).</summary>
     public bool ReadStdin { get; init; }
 
+    public bool PasswordFromStdin { get; init; }
+
     /// <summary>Show help (optionally for <see cref="HelpTopic"/>).</summary>
     public bool ShowHelp { get; init; }
 
@@ -61,6 +63,8 @@ public static class CliArguments
         ["status"] = CliCommands.Status, ["stats"] = CliCommands.Status,
         ["prompts"] = CliCommands.Prompts,
         ["prompt"] = CliCommands.Prompt,
+        ["export"] = CliCommands.Export,
+        ["import"] = CliCommands.Import,
     };
 
     /// <summary>Options that take a value.</summary>
@@ -149,7 +153,12 @@ public static class CliArguments
                 return new CliInvocation { ShowHelp = true, HelpTopic = command };
             }
 
-            if (!ValueOptions.Contains(name) && name is not ("-i" or "--ignore-case" or "--full" or "--plain" or "--json" or "--all"))
+            if (name is "--password" or "-p")
+            {
+                return Fail("A password is never taken from an argument (it would stay in your shell's history and in the process list). Use --password-stdin, or type it at the prompt.");
+            }
+
+            if (!ValueOptions.Contains(name) && name is not ("-i" or "--ignore-case" or "--full" or "--plain" or "--json" or "--all" or "--password-stdin"))
             {
                 return Fail($"Unknown option '{name}' for {command}. Run 'bclip help {command}'.");
             }
@@ -229,7 +238,7 @@ public static class CliArguments
             bclip status [--json]
               Version, item count and size, whether capture is paused, and listener statistics.
               Also the history's limits and how full they are (JSON "budget"): the size budget used, in per cent
-              (once it is full the oldest items are removed to make room), the item limit, how long items are kept,
+              (once it is full the oldest pictures and files are removed first, then the oldest text), the item limit, how long items are kept,
               the largest item, and the history file's size on disk. Pinned items and items in groups are not counted.
               To free space: bclip list --sort size, then bclip delete the ids you no longer need.
             """,
@@ -244,6 +253,21 @@ public static class CliArguments
         CliCommands.Prompt => """
             bclip prompt <ID> [-o FILE] [--json]
               Prints one archived prompt's full text exactly (the id from bclip prompts).
+            """,
+        CliCommands.Export => """
+            bclip export <FILE> [--password-stdin]
+              Writes the pinned items (text, formats, pictures, titles, groups, pin order, times) into FILE, encrypted
+              with a password (AES-256-GCM, key from PBKDF2-HMAC-SHA256, 600,000 rounds). The password is asked at a
+              hidden prompt (twice), or read from the first line of standard input with --password-stdin
+              (echo "..." | bclip export pinned.bcpin --password-stdin); it is never taken from an argument.
+              Exit code 1 when nothing is pinned.
+            """,
+        CliCommands.Import => """
+            bclip import <FILE> [--password-stdin]
+              Adds the pinned items of a file written by bclip export or Settings › History › Export pinned...
+              Items whose content the history holds already are skipped; the others come in pinned, with their
+              titles and groups. A wrong password or a damaged file imports nothing. The password is asked at a
+              hidden prompt or read from the first line of standard input with --password-stdin.
             """,
         CliCommands.Grep => """
             bclip grep <regex> [-i] [-n N] [-f FILTER] [-s SINCE] [--full] [--json]
@@ -284,6 +308,8 @@ public static class CliArguments
               status                Version, item counts, how full the history's limits are, capture statistics
               prompts [WORDS...]    Prompts you sent to Claude Code and Codex (see: bclip help prompts)
               prompt <ID>           Print one of those prompts exactly
+              export <FILE>         Write the pinned items to a password-encrypted file (see: bclip help export)
+              import <FILE>         Add the pinned items of such a file (skips what the history holds)
 
             Freeing space when the history size budget fills up: bclip status, then bclip list --sort size,
             then bclip delete the ids you no longer need.
@@ -303,6 +329,7 @@ public static class CliArguments
               -t, --timeout S       wait: seconds to wait (default 60)
               -a, --agent A         prompts: claude | codex (default both)
                   --all             prompts: every send instead of one row per prompt text
+                  --password-stdin  export/import: read the password from standard input (never an argument)
                   --json            Machine-readable output (for scripts and AI agents)
 
             Exit codes: 0 ok · 1 nothing found / timeout · 2 bad usage · 3 BetterClipboard not
@@ -358,6 +385,15 @@ public static class CliArguments
                 }
 
                 request = request with { Id = promptId };
+                break;
+
+            case CliCommands.Export or CliCommands.Import:
+                if (positional.Count != 1)
+                {
+                    return Fail($"{command} needs the path of one file, e.g. bclip {command} pinned.bcpin");
+                }
+
+                request = request with { Path = positional[0] };
                 break;
 
             case CliCommands.Put:
@@ -481,7 +517,7 @@ public static class CliArguments
 
                     request = request with { Sort = sort };
                     break;
-                case "--out" or "--json":
+                case "--out" or "--json" or "--password-stdin":
                     break; // client-side only, handled below
                 default:
                     return Fail($"Invalid value '{value}' for {name}.");
@@ -499,6 +535,7 @@ public static class CliArguments
             Json = options.ContainsKey("--json"),
             OutputFile = options.GetValueOrDefault("--out"),
             ReadStdin = readStdin,
+            PasswordFromStdin = options.ContainsKey("--password-stdin"),
         };
     }
 

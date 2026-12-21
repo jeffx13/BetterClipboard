@@ -552,7 +552,7 @@ public sealed partial class ClipboardFlyout
     /// </summary>
     /// <returns>The surface.</returns>
     private TextPreviewPresenter CreateTextPresenter() =>
-        new(new FontFamily(controller.CopiedTextFonts.DefaultFamily), OverlayStyle("OverlayTertiaryTextStyle"));
+        new(new FontFamily(TextFonts.DefaultChain), OverlayStyle("OverlayTertiaryTextStyle"));
 
     /// <summary>
     /// One of App.xaml's overlay styles. Overlays take their colors from these, never from a brush looked up here: a

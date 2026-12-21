@@ -43,11 +43,28 @@ public sealed class ClipCapture
     /// </summary>
     public SourceFile? File { get; init; }
 
+    public bool PlainTextOnly { get; init; }
+
+    public uint? ClipboardSequence { get; init; }
+
     /// <summary>
     /// Request to pin the stored entry (used when importing items the user pinned in Win+V). Pinning is
     /// only ever added by a capture, never removed — an import cannot unpin something the user pinned here.
     /// </summary>
     public bool Pin { get; init; }
+
+    public ClipCapture WithFormats(IReadOnlyList<ClipFormatData> formats) => new()
+    {
+        Formats = formats,
+        CapturedAtUtc = CapturedAtUtc,
+        Source = Source,
+        Origin = Origin,
+        SourceTitle = SourceTitle,
+        File = File,
+        Pin = Pin,
+        PlainTextOnly = PlainTextOnly,
+        ClipboardSequence = ClipboardSequence,
+    };
 
     /// <summary>
     /// Finds a format by canonical name.

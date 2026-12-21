@@ -73,7 +73,7 @@ public sealed partial class ClipboardFlyout
             // would otherwise be replayed by that load.
             if (e.PropertyName is nameof(FlyoutViewModel.Filter) or nameof(FlyoutViewModel.GroupSelection)
                 or nameof(FlyoutViewModel.MatchCase) or nameof(FlyoutViewModel.WholeWord) or nameof(FlyoutViewModel.UseRegex)
-                or nameof(FlyoutViewModel.FuzzyState))
+                or nameof(FlyoutViewModel.Pinyin) or nameof(FlyoutViewModel.FuzzyState))
             {
                 movesForSearch.Clear();
             }

@@ -1214,7 +1214,7 @@ public sealed partial class ClipboardFlyout
     /// one of our menus or flyouts, the image viewer, a window drag, a card being dragged onto a group.
     /// </summary>
     /// <returns><see langword="true"/> when a row under the mouse may be selected.</returns>
-    private bool CanPointerSelect() => presented && openPopups == 0 && drag is null && draggedClipIds is null;
+    private bool CanPointerSelect() => presented && openPopups == 0 && drag is null && draggedClipIds is null && !selection.IsMultiple;
 
     /// <summary>
     /// Makes a list row report the pointer entering it (once per row: rows are reused for other cards as the list scrolls,

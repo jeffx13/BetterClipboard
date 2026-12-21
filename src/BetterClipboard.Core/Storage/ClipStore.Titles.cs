@@ -39,6 +39,9 @@ public sealed partial class ClipStore
     /// </summary>
     private const string TitleMatchFunction = "bc_title_match";
 
+    // Without pinyin: a title found only through it would hide, in the titles-only list, the cards found by their text.
+    private const string TitleDirectFunction = "bc_title_direct";
+
     /// <summary>The title columns and their types, in the order <see cref="EnsureTitleColumns"/> adds them.</summary>
     private static readonly (string Name, string Type)[] TitleColumns =
     [
@@ -63,18 +66,18 @@ public sealed partial class ClipStore
     /// <remarks>
     /// The titled cards' ids come from the partial index (<see cref="TitledSet"/>), each looked up by its row id for the
     /// slice's conditions, and the question stops at the first card that answers: it costs the few titled cards of the
-    /// history, however long the history is. The caller registered <see cref="TitleMatchFunction"/> on
+    /// history, however long the history is. The caller registered <see cref="TitleDirectFunction"/> on
     /// <paramref name="connection"/> with the search's matcher, and turns the error SQLite reports for a failing matcher
     /// back into the matcher's own exception.
     /// </remarks>
-    /// <param name="connection">The query's connection, with <see cref="TitleMatchFunction"/> registered.</param>
+    /// <param name="connection">The query's connection, with <see cref="TitleDirectFunction"/> registered.</param>
     /// <param name="query">The query, whose slice is asked about.</param>
     /// <returns><see langword="true"/> when at least one card of the slice has a title the search matches.</returns>
     /// <exception cref="SqliteException">The read failed, or the title matcher threw (its exception's message only).</exception>
     private static bool AnyTitleMatches(SqliteConnection connection, ClipQuery query)
     {
         using var probe = connection.CreateCommand();
-        var predicates = new List<string> { TitledSet };
+        var predicates = new List<string> { $"c.id IN (SELECT t.id FROM clips t WHERE t.title IS NOT NULL AND {TitleDirectFunction}(t.title))" };
         AddSliceConditions(probe, query, predicates);
         probe.CommandText = $"SELECT 1 FROM clips c WHERE {string.Join(" AND ", predicates)} LIMIT 1;";
         return probe.ExecuteScalar() is not null;

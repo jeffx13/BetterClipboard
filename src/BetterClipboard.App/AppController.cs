@@ -77,6 +77,7 @@ public sealed partial class AppController
     private SettingsStore? settings;
     private ClipHistoryService? history;
     private ClipboardMonitor? monitor;
+    private TrimWriteBack? trimWriteBack;
     private HotkeyService? hotkeys;
     private TrayIcon? tray;
     private ClipboardFlyout? flyout;
@@ -421,6 +422,15 @@ public sealed partial class AppController
         history.GroupsChanged += (_, _) => ui.TryEnqueueGuarded(() => GroupsChanged?.Invoke(this, EventArgs.Empty));
         history.ForgottenChanged += (_, _) => ui.TryEnqueueGuarded(() => ForgottenChanged?.Invoke(this, EventArgs.Empty));
 
+        history.FileRecycler = new ShellFileRecycler();
+        history.ScreenshotsRecycled += (_, result) => ui.TryEnqueueGuarded(() =>
+        {
+            if (result.Failed > 0)
+            {
+                flyout?.NoteRecycleFailure(result.Failed);
+            }
+        });
+
         // Before the start's prune below: the service keeps a warning's mark when it raises it, so a warning nobody listened
         // to would never come again. Queued to the UI thread, it runs once this start is done and the tray icon exists.
         history.BudgetWarning += (_, warning) => ui.TryEnqueueGuarded(() => ShowBudgetWarning(warning));
@@ -444,12 +454,14 @@ public sealed partial class AppController
         });
         history.Start();
         _ = history.PruneAsync();
+        StartPictureText();
 
         // The edits left unsaved before this start (the editor's drafts, AppController.Edit.cs): a read on the pool.
         _ = LoadEditDraftsAsync();
 
         monitor = new ClipboardMonitor(CreateCaptureOptions, new SourceAppResolver());
         monitor.Captured += (_, capture) => history.TryEnqueueCapture(capture);
+        trimWriteBack = new TrimWriteBack(history, monitor);
 
         // A silent restart hands over the old process's last clipboard state: a copy made while neither listened is read
         // now (CLAUDE.md §2.46). Any other start leaves what is on the clipboard alone, as always.
@@ -1374,12 +1386,16 @@ public sealed partial class AppController
         // The font watcher's window and thread too (AppController.Fonts.cs).
         DisposeFonts();
         tray?.Dispose();
+        trimWriteBack?.Dispose();
         monitor?.Dispose();
+        pictureText?.Dispose();
+        pictureText = null;
         if (history is not null)
         {
             await history.DisposeAsync();
         }
 
+        CloseFloats();
         flyout?.CloseForExit();
         settingsWindow?.Close();
 
@@ -1688,6 +1704,7 @@ public sealed partial class AppController
         ui.TryEnqueueGuarded(async () =>
         {
             tray?.SetTooltip(TrayTooltip(next));
+            ApplyThemeToFloats();
 
             // Only re-register when the shortcut inputs changed: re-registering drops and re-installs the
             // hook, which is cheap but would needlessly flicker the status text on unrelated edits.
@@ -1783,6 +1800,7 @@ public sealed partial class AppController
                 flyout?.ApplyHeaderButtons();
                 flyout?.ApplyCardLines();
                 flyout?.ApplyCardTitles();
+                ApplyPictureTextSettings(next);
                 flyout?.ApplyAlwaysOpenInAll();
                 flyout?.ApplyHoverPeekSettings();
                 ApplyTextFonts();
@@ -2069,6 +2087,11 @@ public sealed partial class AppController
             new TrayMenuItem(UiText.Format($"Open clipboard\t{current.OpenHotkey}"), () => ui.TryEnqueueGuarded(() => ShowFlyout(ForegroundContext.CursorOnly()))),
             new TrayMenuItem(UiText.Translate("Settings…"), () => ui.TryEnqueueGuarded(ShowSettings)),
         ];
+
+        if (Volatile.Read(ref openFloatCount) > 0)
+        {
+            items.Add(new TrayMenuItem(UiText.Translate("Close all floats"), () => ui.TryEnqueueGuarded(CloseFloats)));
+        }
 
         // Only while an update waits that the user did not skip: the same condition that highlights the panel's update
         // button, so the menu never nags about a version they chose to pass over. The snapshot is safe to read here.

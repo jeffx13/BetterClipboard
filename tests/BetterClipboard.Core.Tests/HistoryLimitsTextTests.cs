@@ -87,7 +87,7 @@ public sealed class HistoryLimitsTextTests
         Assert.Equal("Clipboard history is full", HistoryLimitsText.WarningTitle(100));
 
         Assert.Equal("Clipboard history 92 % full: the oldest items will be deleted", HistoryLimitsText.NotificationTitle(92));
-        Assert.Equal("Clipboard history is full: the oldest items are being deleted", HistoryLimitsText.NotificationTitle(100));
+        Assert.Equal("Clipboard history is full: pictures and files go first", HistoryLimitsText.NotificationTitle(100));
         Assert.Equal(
             "When it fills up, your history stops being permanent. Click for Settings, or let an AI assistant clean up with bclip.",
             HistoryLimitsText.NotificationText(new HistoryBudgetWarning(92, 15_783_867_597, 16 * GB)));

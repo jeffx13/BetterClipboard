@@ -10,17 +10,11 @@ namespace BetterClipboard.App.ViewModels;
 public sealed partial class ClipItemViewModel
 {
     /// <summary>
-    /// The default font's chain on the cards, as they had it since 2026-11-16: Cascadia Mono, else Cascadia Code (Windows
-    /// Terminal's), else Consolas. XAML falls back along it, so the cards draw in a monospace font on every Windows.
-    /// </summary>
-    private const string DefaultCardChain = "Cascadia Mono, Cascadia Code, Consolas";
-
-    /// <summary>
     /// The font every card made from now on draws its text in: set by the panel when it is made and whenever the fonts
     /// change (<see cref="UseCardFont"/>, through <see cref="FlyoutViewModel.ApplyTextFonts"/>, which also tells the cards that
     /// exist already). UI thread only, like every card; shared for the reason <see cref="DefaultCardLines"/> gives.
     /// </summary>
-    public static FontFamily DefaultCardFont { get; private set; } = new(DefaultCardChain);
+    public static FontFamily DefaultCardFont { get; private set; } = new(TextFonts.DefaultChain);
 
     /// <summary>This card's font: <see cref="DefaultCardFont"/> when the card was made, then whatever <see cref="ApplyCardFont"/> sets.</summary>
     private FontFamily cardFont = DefaultCardFont;
@@ -42,7 +36,7 @@ public sealed partial class ClipItemViewModel
     public static FontFamily UseCardFont(TextFontSet fonts)
     {
         ArgumentNullException.ThrowIfNull(fonts);
-        string source = string.Equals(fonts.Cards, fonts.DefaultFamily, StringComparison.OrdinalIgnoreCase) ? DefaultCardChain : fonts.Cards;
+        string source = string.Equals(fonts.Cards, fonts.DefaultFamily, StringComparison.OrdinalIgnoreCase) ? TextFonts.DefaultChain : fonts.Cards;
         if (!string.Equals(DefaultCardFont.Source, source, StringComparison.Ordinal))
         {
             DefaultCardFont = new FontFamily(source);

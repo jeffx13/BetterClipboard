@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using BetterClipboard.App.Interop;
 using BetterClipboard.Core.Diagnostics;
+using BetterClipboard.Core.Input;
 using BetterClipboard.Core.Presentation;
 using BetterClipboard.Windows.Input;
 using Microsoft.UI.Xaml;
@@ -355,7 +356,7 @@ public sealed partial class ClipboardFlyout
         for (var element = e.OriginalSource as DependencyObject; element is not null && !ReferenceEquals(element, SearchBox);
             element = VisualTreeHelper.GetParent(element))
         {
-            if (element is ButtonBase)
+            if (element is ButtonBase || ReferenceEquals(element, SearchOptionsHost))
             {
                 return;
             }
@@ -366,6 +367,8 @@ public sealed partial class ClipboardFlyout
         // The text box's own press handling ran already and placed the caret; with the window active now it shows.
         SearchBox.Focus(FocusState.Pointer);
     }
+
+    private void SearchOptionsHost_PointerPressed(object sender, PointerRoutedEventArgs e) => e.Handled = true;
 
     /// <summary>The hook took a key (hook thread): queued for the panel at high priority, never handled here.</summary>
     /// <param name="key">The key.</param>
@@ -425,8 +428,8 @@ public sealed partial class ClipboardFlyout
     /// end of the search); Backspace erases the last character and Ctrl+Backspace the last word; Delete acts on the card only
     /// (with Shift, or with an empty search); Ctrl+A selects the whole search (an empty search lets it through to the app, which
     /// the hook decides), and then a character replaces it while Backspace and Delete clear it (CLAUDE.md §2.74); other shortcuts
-    /// of a text box (Ctrl+C, Ctrl+V, Ctrl+Z), Tab, Home, End and the function keys do nothing — they are taken, so they never
-    /// reach the control the user wants to paste into.
+    /// of a text box (Ctrl+Z), Home, End and the function keys do nothing — they are taken, so they never reach the control the user
+    /// wants to paste into.
     /// </para>
     /// <para>
     /// While a menu, a flyout or the update dialog opened with the mouse shows, it has no keyboard either: Esc closes it, and
@@ -439,9 +442,6 @@ public sealed partial class ClipboardFlyout
         bool ctrl = (key.Modifiers & HotkeyModifiers.Control) != 0;
         bool shift = (key.Modifiers & HotkeyModifiers.Shift) != 0;
         bool alt = (key.Modifiers & HotkeyModifiers.Alt) != 0;
-
-        // Alt alone: AltGr arrives as Ctrl+Alt (as in Root_PreviewKeyDown).
-        bool altOnly = alt && !ctrl;
         bool repeat = key.IsRepeat;
 
         // A stray hover peek never swallows a keystroke (as in Root_PreviewKeyDown): closed first, which also frees its count.
@@ -460,34 +460,36 @@ public sealed partial class ClipboardFlyout
         // A tab clicked last is the one the Menu key opens the menu of, until another key but Left and Right
         // (ClipboardFlyout.SearchFocus.cs), as in Root_PreviewKeyDown.
         var clickedTabForMenu = TakeClickedTabForKey(virtualKey, shift);
-        switch (virtualKey)
+
+        string? action = Shortcuts.Find(key.Modifiers, key.VirtualKey);
+        switch (action is null ? PanelKeyOutcome.Act : PanelKeyRules.Decide(action, key.Modifiers, key.VirtualKey, KeyContext()))
         {
-            case VirtualKey.Down:
-                MoveVertical(1, repeat);
+            case PanelKeyOutcome.LeaveToText:
+                TypeIntoSearch(key);
+                return;
+            case PanelKeyOutcome.ClearSearch:
+                ViewModel.SearchText = string.Empty;
+                return;
+            case PanelKeyOutcome.CopySearchText:
+                CopySearchText();
+                return;
+        }
+
+        switch (action)
+        {
+            case PanelShortcuts.ArrowLeft:
+            case PanelShortcuts.ArrowRight:
+                // Not "typed into text": there is no caret, so the arrows are the tabs' (or the groups column's).
+                MoveHorizontal(action == PanelShortcuts.ArrowRight, repeat, hasModifier: false, typedIntoText: false);
                 break;
-            case VirtualKey.Up:
-                MoveVertical(-1, repeat);
-                break;
-            case VirtualKey.PageDown:
-                MoveVertical(PanelNavigation.PageStep, repeat);
-                break;
-            case VirtualKey.PageUp:
-                MoveVertical(-PanelNavigation.PageStep, repeat);
-                break;
-            case VirtualKey.Left:
-            case VirtualKey.Right:
-                // Not "typed into text": there is no caret, so the arrows are the tabs' (or the groups column's). With a
-                // modifier they would edit text, and nothing happens.
-                MoveHorizontal(virtualKey == VirtualKey.Right, repeat, hasModifier: ctrl || shift || alt, typedIntoText: false);
-                break;
-            case VirtualKey.Enter:
+            case PanelShortcuts.Paste:
                 if (!PickGroupByKey(enter: true, ctrl, shift, alt, repeat))
                 {
-                    _ = PasteBestMatchAsync(ctrl, shift, Stopwatch.GetTimestamp());
+                    _ = PasteBestOrMarkedAsync(ctrl, shift, Stopwatch.GetTimestamp());
                 }
 
                 break;
-            case VirtualKey.Space:
+            case null when virtualKey == VirtualKey.Space:
                 // The groups' pick while the arrow keys walk the column, a typed space everywhere else.
                 if (!PickGroupByKey(enter: false, ctrl, shift, alt, repeat))
                 {
@@ -495,30 +497,7 @@ public sealed partial class ClipboardFlyout
                 }
 
                 break;
-            case VirtualKey.Escape when drag is { IsMoving: true } moving:
-                AppWindow.Move(new global::Windows.Graphics.PointInt32(moving.WindowStart.X, moving.WindowStart.Y));
-                EndDrag();
-                break;
-            case VirtualKey.Escape when UpdateTip.IsOpen:
-                LaterUpdateTip("Esc");
-                break;
-            case VirtualKey.Escape when KeepOpenTip.IsOpen:
-                DismissKeepOpenTip("Esc");
-                break;
-            case VirtualKey.Escape:
-                if (!string.IsNullOrEmpty(ViewModel.SearchText))
-                {
-                    // At once, not 0.4 s later: ending the search is no typing (ClipboardFlyout.SearchDelay.cs).
-                    ViewModel.ClearSearch();
-                }
-                else
-                {
-                    // The user closes the panel: the app has the keyboard already, so nothing is handed back.
-                    CloseByUser(restoreFocus: true);
-                }
-
-                break;
-            case VirtualKey.Back:
+            case null when virtualKey == VirtualKey.Back:
                 // After Ctrl+A, Backspace and Ctrl+Backspace delete the selected search, as in a text box (CLAUDE.md §2.74).
                 string erased = searchAllSelected ? string.Empty
                     : ctrl ? SearchTyping.EraseLastWord(ViewModel.SearchText) : SearchTyping.EraseLast(ViewModel.SearchText);
@@ -528,84 +507,16 @@ public sealed partial class ClipboardFlyout
                 }
 
                 break;
-            case VirtualKey.Delete when !shift && searchAllSelected:
-                // After Ctrl+A, Delete clears the selected search, as in a text box; Shift+Delete still deletes the card.
-                ViewModel.SearchText = string.Empty;
-                break;
-            case VirtualKey.A when FocuslessKeyRules.IsSelectAll(key.VirtualKey, key.Modifiers):
+            case null when virtualKey == VirtualKey.A && FocuslessKeyRules.IsSelectAll(key.VirtualKey, key.Modifiers):
                 // The hook took Ctrl+A because the search had text to select (FocuslessKeyRules.Takes).
                 SelectWholeSearch();
                 break;
-            case VirtualKey.Delete when shift || string.IsNullOrEmpty(ViewModel.SearchText):
-                if (Selected is { } toDelete)
-                {
-                    DeleteItem(toDelete);
-                }
-
-                break;
-            case VirtualKey.P when ctrl:
-                if (Selected is { } toPin)
-                {
-                    _ = TogglePinAsync(toPin);
-                }
-
-                break;
-            case VirtualKey.F when ctrl:
+            case PanelShortcuts.FocusSearch:
                 // The search box with a caret: the keyboard the usual way.
-                TakeKeyboard("Ctrl+F");
+                TakeKeyboard(key.VirtualKey == 0xBF ? "/" : "Ctrl+F");
                 SearchBox.Focus(FocusState.Keyboard);
                 break;
-            case VirtualKey.G when ctrl:
-                SetGroupsPane(!groupsPaneOpen);
-                break;
-            case VirtualKey.F3:
-                // The viewers take the keyboard themselves (they scroll, zoom and select with keys).
-                if (Selected is { } toView)
-                {
-                    ViewCard(toView);
-                }
-
-                break;
-            case VirtualKey.F2:
-                // The editor takes the keyboard itself: it is typed into (ClipboardFlyout.Edit.cs).
-                if (Selected is { } toEdit)
-                {
-                    EditCard(toEdit);
-                }
-
-                break;
-            case VirtualKey.T when ctrl:
-                // The title dialog takes the keyboard itself when it opens: its title is typed (ClipboardFlyout.Title.cs).
-                TitleSelectedCard();
-                break;
-            case VirtualKey.C when altOnly:
-                // Grayed out under FUZZ, which folds case (CLAUDE.md §2.78): the key does nothing then, like a click.
-                if (ViewModel.MatchCaseEnabled)
-                {
-                    ViewModel.MatchCase = !ViewModel.MatchCase;
-                }
-
-                break;
-            case VirtualKey.W when altOnly:
-                ViewModel.WholeWord = !ViewModel.WholeWord;
-                break;
-            case VirtualKey.E when altOnly:
-                ViewModel.UseRegex = !ViewModel.UseRegex;
-                break;
-            case VirtualKey.F when altOnly:
-                // FUZZ's three states, like a click: off → FUZZ → ↑ → off (CLAUDE.md §2.78).
-                ViewModel.CycleFuzzy();
-                break;
-            case >= VirtualKey.Number1 and <= VirtualKey.Number9 when ctrl:
-                int index = virtualKey - VirtualKey.Number1;
-                if (index < ViewModel.Items.Count)
-                {
-                    _ = PasteItemAsync(ViewModel.Items[index], plainText: shift);
-                }
-
-                break;
-            case VirtualKey.Application:
-            case VirtualKey.F10 when shift:
+            case PanelShortcuts.Menu:
                 // A menu opened from the keyboard is walked with the keyboard: the usual way. Right after a click on a tab it
                 // is that tab's menu (the README's keys table: "Menu on a tab you clicked"), below the tab like a context
                 // menu; otherwise the selected card's.
@@ -622,7 +533,11 @@ public sealed partial class ClipboardFlyout
 
                 break;
             default:
-                TypeIntoSearch(key);
+                if (!RunShortcut(action, repeat, shift, key.VirtualKey))
+                {
+                    TypeIntoSearch(key);
+                }
+
                 break;
         }
     }
@@ -633,9 +548,11 @@ public sealed partial class ClipboardFlyout
     /// the hook gives no text) changes nothing, and leaves a selection selected.
     /// </summary>
     /// <param name="key">The key.</param>
-    private void TypeIntoSearch(PanelKey key)
+    private void TypeIntoSearch(PanelKey key) => TypeIntoSearch(key.Text);
+
+    private void TypeIntoSearch(string? text)
     {
-        if (key.Text is not { Length: > 0 } typed)
+        if (text is not { Length: > 0 } typed)
         {
             return;
         }

@@ -275,7 +275,13 @@ public sealed class ClipboardMonitor : IDisposable, IClipboardWriter
     {
         ArgumentNullException.ThrowIfNull(formats);
         var host = window ?? throw new InvalidOperationException("The clipboard monitor is not running.");
-        return host.InvokeAsync(() => WriteCore(host.Handle, formats));
+        return host.InvokeAsync(() => { WriteCore(host.Handle, formats, expectedSequence: null); });
+    }
+
+    public Task<bool> ReplaceIfUnchangedAsync(IReadOnlyList<ClipFormatData> formats, uint expectedSequence)
+    {
+        var host = window ?? throw new InvalidOperationException("The clipboard monitor is not running.");
+        return host.InvokeAsync(() => WriteCore(host.Handle, formats, expectedSequence));
     }
 
     /// <summary>Unsubscribes and destroys the listener window.</summary>
@@ -463,6 +469,8 @@ public sealed class ClipboardMonitor : IDisposable, IClipboardWriter
             CapturedAtUtc = time.GetUtcNow(),
             Source = source,
             Origin = ClipOrigin.Captured,
+            PlainTextOnly = result.PlainTextOnly,
+            ClipboardSequence = sequence,
         });
     }
 
@@ -563,7 +571,7 @@ public sealed class ClipboardMonitor : IDisposable, IClipboardWriter
     /// <summary>Places formats on the clipboard (monitor thread).</summary>
     /// <param name="hwnd">Owner window for <c>EmptyClipboard</c>.</param>
     /// <param name="formats">Formats in placement order.</param>
-    private void WriteCore(nint hwnd, IReadOnlyList<ClipFormatData> formats)
+    private bool WriteCore(nint hwnd, IReadOnlyList<ClipFormatData> formats, uint? expectedSequence)
     {
         bool opened = false;
         for (int attempt = 0; attempt < 20 && !(opened = OpenClipboard(hwnd)); attempt++)
@@ -578,6 +586,11 @@ public sealed class ClipboardMonitor : IDisposable, IClipboardWriter
 
         try
         {
+            if (expectedSequence is { } expected && GetClipboardSequenceNumber() != expected)
+            {
+                return false;
+            }
+
             if (!EmptyClipboard())
             {
                 throw new Win32Exception(Marshal.GetLastPInvokeError(), "EmptyClipboard failed.");
@@ -596,34 +609,14 @@ public sealed class ClipboardMonitor : IDisposable, IClipboardWriter
                     continue;
                 }
 
-                nint memory = GlobalAlloc(GMEM_MOVEABLE, (nuint)Math.Max(1, format.Data.Length));
-                if (memory == 0)
-                {
-                    throw new OutOfMemoryException($"GlobalAlloc failed for {format.Data.Length:N0} bytes ({format.Name}).");
-                }
+                PlaceFormat(id, format.Name, format.Data);
+            }
 
-                nint pointer = GlobalLock(memory);
-                if (pointer == 0)
+            if (expectedSequence is not null)
+            {
+                foreach (string marker in new[] { ClipFormatNames.CanIncludeInHistory, ClipFormatNames.CanUploadToCloud })
                 {
-                    GlobalFree(memory);
-                    throw new OutOfMemoryException($"GlobalLock failed ({format.Name}).");
-                }
-
-                try
-                {
-                    Marshal.Copy(format.Data, 0, pointer, format.Data.Length);
-                }
-                finally
-                {
-                    GlobalUnlock(memory);
-                }
-
-                // Ownership passes to the system only on success; on failure the block is still ours to free.
-                if (SetClipboardData(id, memory) == 0)
-                {
-                    int error = Marshal.GetLastPInvokeError(); // read before GlobalFree overwrites it
-                    GlobalFree(memory);
-                    AppLog.Warn($"SetClipboardData failed for '{format.Name}' (error {error}).");
+                    PlaceFormat(ClipboardFormatRegistry.GetOrRegisterId(marker), marker, new byte[4]);
                 }
             }
         }
@@ -636,5 +629,39 @@ public sealed class ClipboardMonitor : IDisposable, IClipboardWriter
         // formats), and the notification for this write carries the final value. Our own notification is
         // posted to this thread, so it cannot be handled before this assignment.
         selfWriteSequence = GetClipboardSequenceNumber();
+        return true;
+    }
+
+    private static void PlaceFormat(uint id, string name, byte[] data)
+    {
+        nint memory = GlobalAlloc(GMEM_MOVEABLE, (nuint)Math.Max(1, data.Length));
+        if (memory == 0)
+        {
+            throw new OutOfMemoryException($"GlobalAlloc failed for {data.Length:N0} bytes ({name}).");
+        }
+
+        nint pointer = GlobalLock(memory);
+        if (pointer == 0)
+        {
+            GlobalFree(memory);
+            throw new OutOfMemoryException($"GlobalLock failed ({name}).");
+        }
+
+        try
+        {
+            Marshal.Copy(data, 0, pointer, data.Length);
+        }
+        finally
+        {
+            GlobalUnlock(memory);
+        }
+
+        // Ownership passes to the system only on success; on failure the block is still ours to free.
+        if (SetClipboardData(id, memory) == 0)
+        {
+            int error = Marshal.GetLastPInvokeError(); // read before GlobalFree overwrites it
+            GlobalFree(memory);
+            AppLog.Warn($"SetClipboardData failed for '{name}' (error {error}).");
+        }
     }
 }

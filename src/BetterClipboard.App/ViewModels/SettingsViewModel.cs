@@ -239,9 +239,15 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty]
     public partial bool CaptureImages { get; set; }
 
+    [ObservableProperty]
+    public partial bool SearchPictureText { get; set; }
+
     /// <summary>See <see cref="AppSettings.CaptureFiles"/>.</summary>
     [ObservableProperty]
     public partial bool CaptureFiles { get; set; }
+
+    [ObservableProperty]
+    public partial bool TrimCopiedText { get; set; }
 
     /// <summary>See <see cref="AppSettings.PreserveAllFormats"/>.</summary>
     [ObservableProperty]
@@ -553,7 +559,9 @@ public sealed partial class SettingsViewModel : ObservableObject
             MaxTotalSizeMB = settings.MaxTotalSizeMB;
             TempImageDays = settings.TempImageDays;
             CaptureImages = settings.CaptureImages;
+            SearchPictureText = settings.SearchPictureText;
             CaptureFiles = settings.CaptureFiles;
+            TrimCopiedText = settings.TrimCopiedText;
             PreserveAllFormats = settings.PreserveAllFormats;
             PasteOnSelect = settings.PasteOnSelect;
             LeaveFocusInApp = settings.LeaveFocusInApp;
@@ -572,6 +580,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             LinesPerCard = settings.LinesPerCard;
             LoadTextFonts(settings);
             LoadHoverPeek(settings);
+            LoadPanelShortcuts(settings);
             ThemeIndex = (int)settings.Theme;
 
             // Not over a value the slider holds and has not saved yet: another setting saved meanwhile would put the thumb
@@ -1350,9 +1359,13 @@ public sealed partial class SettingsViewModel : ObservableObject
     /// <param name="value">New value.</param>
     partial void OnCaptureImagesChanged(bool value) => Update(s => s with { CaptureImages = value });
 
+    partial void OnSearchPictureTextChanged(bool value) => Update(s => s with { SearchPictureText = value });
+
     /// <summary>Persists the change.</summary>
     /// <param name="value">New value.</param>
     partial void OnCaptureFilesChanged(bool value) => Update(s => s with { CaptureFiles = value });
+
+    partial void OnTrimCopiedTextChanged(bool value) => Update(s => s with { TrimCopiedText = value });
 
     /// <summary>Persists the change.</summary>
     /// <param name="value">New value.</param>
@@ -1561,7 +1574,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     /// </summary>
     /// <param name="button">The button.</param>
     /// <returns><see langword="true"/> when it has a row.</returns>
-    private static bool IsPanelButtonListed(PanelButton button) => button != PanelButton.Updates || !AppController.IsStoreEdition;
+    private static bool IsPanelButtonListed(PanelButton button) => button != PanelButton.Updates || !(AppController.IsStoreEdition || AppController.UpdatedThroughApps);
 
     /// <summary>
     /// The slider moved (a drag's step, an arrow key, a click on the track): the panel shows the level at once

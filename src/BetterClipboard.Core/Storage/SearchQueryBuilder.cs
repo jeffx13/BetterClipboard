@@ -1,4 +1,5 @@
 using System.Text;
+using BetterClipboard.Core.Search;
 
 namespace BetterClipboard.Core.Storage;
 
@@ -67,7 +68,8 @@ internal static class SearchQueryBuilder
     /// <item><see cref="SearchOptions.Regex"/>: nothing — the index cannot see inside a pattern, so the matcher scans
     /// the whole slice.</item>
     /// <item>Words (with <see cref="SearchOptions.MatchCase"/> and/or <see cref="SearchOptions.WholeWord"/>): the same
-    /// trigram terms as <see cref="Build"/>, a superset because the index folds case and a whole word is also a
+    /// trigram terms as <see cref="Build"/> (but with <see cref="SearchOptions.Pinyin"/> not a word that may spell Han
+    /// characters: <see cref="BuildPinyinPrefilter"/>), a superset because the index folds case and a whole word is also a
     /// substring. A short word becomes a <c>LIKE</c> only when that is a superset too: <c>LIKE</c> folds ASCII
     /// letters only, so a case-insensitive "Éa" would drop "éa" — such a word is left to the matcher alone.</item>
     /// </list>
@@ -86,9 +88,10 @@ internal static class SearchQueryBuilder
         }
 
         bool matchCase = options.HasFlag(SearchOptions.MatchCase);
+        bool pinyin = options.HasFlag(SearchOptions.Pinyin);
         var fts = new StringBuilder();
         var likes = new List<string>();
-        foreach (var term in SplitTerms(search, matchCase))
+        foreach (var term in SplitTerms(search, matchCase).Where(term => !pinyin || !PinyinMatcher.IsPinyinWord(term)))
         {
             if (new System.Globalization.StringInfo(term).LengthInTextElements >= 3)
             {
@@ -101,6 +104,40 @@ internal static class SearchQueryBuilder
         }
 
         return (fts.Length > 0 ? fts.ToString() : null, likes);
+    }
+
+    public static (string Sql, IReadOnlyDictionary<string, string> Parameters)? BuildPinyinPrefilter(
+        string? search, SearchOptions options, string textColumn, string idColumn, string ftsTable, string parameterPrefix)
+    {
+        if (string.IsNullOrWhiteSpace(search) || options.HasFlag(SearchOptions.Regex) || !options.HasFlag(SearchOptions.Pinyin))
+        {
+            return null;
+        }
+
+        var direct = new List<string>();
+        var parameters = new Dictionary<string, string>(StringComparer.Ordinal);
+        var fts = new StringBuilder();
+        foreach (var term in SplitTerms(search, options.HasFlag(SearchOptions.MatchCase)).Where(term => PinyinMatcher.IsPinyinWord(term)))
+        {
+            if (term.Length >= 3)
+            {
+                AppendFtsTerm(fts, term);
+            }
+            else
+            {
+                var name = $"{parameterPrefix}Like{parameters.Count}";
+                parameters[name] = "%" + EscapeLike(term) + "%";
+                direct.Add($"{textColumn} LIKE {name} ESCAPE '{LikeEscape}'");
+            }
+        }
+
+        if (fts.Length > 0)
+        {
+            parameters[parameterPrefix + "Fts"] = fts.ToString();
+            direct.Add($"{idColumn} IN (SELECT rowid FROM {ftsTable} WHERE {ftsTable} MATCH {parameterPrefix}Fts)");
+        }
+
+        return direct.Count == 0 ? null : ($"(length(CAST({textColumn} AS BLOB)) > length({textColumn}) OR ({string.Join(" AND ", direct)}))", parameters);
     }
 
     /// <summary>

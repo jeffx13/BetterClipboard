@@ -311,6 +311,7 @@ Cada prompt que envías a [Claude Code](https://claude.com/product/claude-code) 
 | `bclip wait [-t 60]` | Esperar hasta que copies algo y luego imprimirlo |
 | `bclip prompts [words…] [-a claude\|codex] [--all]` | Tus prompts archivados de Claude Code y Codex, el más reciente primero, una fila por texto (`--all`: una fila por envío); las palabras buscan en ellos |
 | `bclip prompt ID [-o FILE]` | Un prompt archivado, exactamente como lo enviaste |
+| `bclip export FILE` · `import FILE` | Guarda tus elementos fijados en un archivo cifrado con contraseña, o los añade desde uno; la contraseña se pide, o se lee con `--password-stdin` |
 | `bclip status` | Versión, cantidad de elementos, prompts archivados, estadísticas de captura |
 
 Con los filtros `pwsh`, `cmd`, `claude`, `codex` y `everything`, `bclip list` muestra lo que pegaste, copiaste o conservaste de esas pestañas. Los prompts en sí están en `bclip prompts`.

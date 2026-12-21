@@ -97,7 +97,7 @@ public sealed class TextFontsTests : IDisposable
 
         File.WriteAllText(
             path,
-            "{ \"TextFont\": \"  Arial  \", \"TextFontsByPlace\": { \"peek\": \"Consolas\", \"Nowhere\": \"Arial\", \"Code\": \"a,b\", "
+            "{ \"TextFont\": \"  Arial  \", \"TextFontsByPlace\": { \"peek\": \"Consolas\", \"Nowhere\": \"Arial\", \"Code\": \"a,b#\", "
             + "\"editor\": \"   \", \"CARDS\": \" Lucida Console \", \"cards\": \"Other\", \"3\": \"Arial\" } }");
         var edited = new SettingsStore(path).Load();
         Assert.Equal("Arial", edited.TextFont);
@@ -129,7 +129,14 @@ public sealed class TextFontsTests : IDisposable
         { "Segoe UI", "Segoe UI" },
         { "  Cascadia Mono \t", "Cascadia Mono" },
         { "ＭＳ ゴシック", "ＭＳ ゴシック" },
-        { "Cascadia Mono, Consolas", null },
+        { "Cascadia Mono, Consolas", "Cascadia Mono, Consolas" },
+        { " Cascadia Mono ,Microsoft YaHei UI  ", "Cascadia Mono, Microsoft YaHei UI" },
+        { "Cascadia Mono, ", null },
+        { "Cascadia Mono,,Consolas", null },
+        { "Arial, C:\\fonts\\x.ttf#X", null },
+        { "Arial, " + new string('x', TextFonts.MaxNameLength + 1), null },
+        { "a, b, c, d, e, f, g, h", "a, b, c, d, e, f, g, h" },
+        { "a, b, c, d, e, f, g, h, i", null },
         { "C:\\fonts\\x.ttf#X", null },
         { "Tab\tInside", null },
         { "Line\nBreak", null },
@@ -137,6 +144,31 @@ public sealed class TextFontsTests : IDisposable
         { new string('x', TextFonts.MaxNameLength + 1), null },
         { " " + new string('x', TextFonts.MaxNameLength) + " ", new string('x', TextFonts.MaxNameLength) },
     };
+
+    [Fact]
+    public void DefaultChain_EndsWithAFontThatDrawsChinese()
+    {
+        Assert.Equal("Cascadia Mono, Cascadia Code, Consolas, Microsoft YaHei UI", TextFonts.DefaultChain);
+        Assert.Equal(TextFonts.DefaultChain, TextFonts.NormalizeName(TextFonts.DefaultChain));
+        Assert.Equal(TextFonts.DefaultChain, TextFonts.ChainFor("Cascadia Mono", "Cascadia Mono"));
+        Assert.Equal(TextFonts.DefaultChain, TextFonts.ChainFor("consolas", "Consolas"));
+        Assert.Equal("Arial", TextFonts.ChainFor("Arial", "Cascadia Mono"));
+    }
+
+    [Fact]
+    public void Combination_IsDrawableWhenAnyPartIs()
+    {
+        static bool Has(string name) => name is "Consolas" or "Microsoft YaHei UI";
+
+        Assert.True(TextFonts.CanDrawAny("Fira Code, Consolas", Has));
+        Assert.False(TextFonts.CanDrawAny("Fira Code, Gone", Has));
+        Assert.True(TextFonts.CanDrawAny("Consolas", Has));
+
+        var fonts = TextFonts.Resolve("Fira Code, Microsoft YaHei UI", new Dictionary<string, string> { ["Editor"] = "Fira Code, Gone" }, Has);
+        Assert.Equal("Fira Code, Microsoft YaHei UI", fonts.Cards);
+        Assert.Equal("Fira Code, Microsoft YaHei UI", fonts.Editor);
+        Assert.Equal("Consolas", TextFonts.Resolve("Fira Code, Gone", null, Has).Cards);
+    }
 
     /// <summary>
     /// The six places, in Settings' order, under the names the settings file keeps them by: renaming a member would orphan
@@ -208,7 +240,7 @@ public sealed class TextFontsTests : IDisposable
         var back = TextFonts.WithPlaceFont(two, TextFontPlace.Peek, null);
         Assert.Equal(["Cards"], back.Keys);
         Assert.Equal("Arial", back["Cards"]);
-        Assert.Empty(TextFonts.WithPlaceFont(back, TextFontPlace.Cards, "a,b"));
+        Assert.Empty(TextFonts.WithPlaceFont(back, TextFontPlace.Cards, "a,b#"));
         Assert.Equal("Arial", TextFonts.FontFor(new Dictionary<string, string> { ["cards"] = " Arial " }, TextFontPlace.Cards));
         Assert.Null(TextFonts.FontFor(null, TextFontPlace.Cards));
         Assert.Null(TextFonts.FontFor(back, TextFontPlace.Editor));
@@ -251,7 +283,7 @@ public sealed class TextFontsTests : IDisposable
         { "Gone", "Fira Code", true, "Cascadia Mono", "Cascadia Mono" },
         { "Cascadia Mono", null, false, "Consolas", "Consolas" },
         { "ＭＳ ゴシック", null, true, "ＭＳ ゴシック", "ＭＳ ゴシック" },
-        { "a,b", "x#y", true, "Cascadia Mono", "Cascadia Mono" },
+        { "a,b#", "x#y", true, "Cascadia Mono", "Cascadia Mono" },
     };
 
     /// <summary>
@@ -396,7 +428,7 @@ public sealed class TextFontsTests : IDisposable
         var localized = TextFontList.Build("Cascadia Mono", Installed, picked: "ＭＳ ゴシック", forPlace: true, OnThisPc);
         Assert.Contains(localized, row => row.Kind == TextFontChoiceKind.Picked && row.Family == "ＭＳ ゴシック" && row.IsInstalled);
 
-        foreach (var kept in new[] { "Arial", "arial", "Cascadia Mono", "CASCADIA MONO", "Segoe UI", "segoe ui", "a,b", "   " })
+        foreach (var kept in new[] { "Arial", "arial", "Cascadia Mono", "CASCADIA MONO", "Segoe UI", "segoe ui", "a,b#", "   " })
         {
             var rows = TextFontList.Build("Cascadia Mono", Installed, kept, forPlace: false, OnThisPc);
             Assert.DoesNotContain(rows, row => row.Kind == TextFontChoiceKind.Picked);

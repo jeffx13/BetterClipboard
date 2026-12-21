@@ -233,7 +233,7 @@ public static class CliOutput
         if (budget.BudgetBytes is { } limit)
         {
             builder.Append(CultureInfo.InvariantCulture,
-                $"Budget:   {FormatBytes(budget.UsedBytes)} of {FormatBytes(limit)} used ({(budget.PercentUsed ?? 0):0.#} %); once full, the oldest items are removed to make room\n");
+                $"Budget:   {FormatBytes(budget.UsedBytes)} of {FormatBytes(limit)} used ({(budget.PercentUsed ?? 0):0.#} %); once full, pictures and files are removed first, oldest first, then text\n");
         }
         else
         {

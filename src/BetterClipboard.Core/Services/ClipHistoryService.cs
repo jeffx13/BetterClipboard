@@ -74,6 +74,8 @@ public sealed partial class ClipHistoryService : IAsyncDisposable
     /// </summary>
     public event EventHandler? GroupsChanged;
 
+    public event EventHandler<ClipCapture>? TextTrimmed;
+
     /// <summary>
     /// Raised on the worker thread after the "Forget forever" list changed: an entry was added, allowed again,
     /// or kept out another copy (its counter moved). Same handler rules as <see cref="Changed"/>.
@@ -227,15 +229,21 @@ public sealed partial class ClipHistoryService : IAsyncDisposable
     /// <param name="id">Entry id.</param>
     /// <returns>A task completing after the deletion is persisted.</returns>
     /// <exception cref="InvalidOperationException">The service is shutting down.</exception>
-    public Task DeleteAsync(long id) => EnqueueAsync(() =>
+    public async Task DeleteAsync(long id, bool recycleFiles = true)
     {
-        if (store.Delete(id, time.GetUtcNow()))
+        var deleted = await EnqueueAsync(() =>
         {
-            Raise(new ClipChangedEventArgs(ClipChangeKind.Removed, entryId: id));
-        }
+            var files = recycleFiles ? EntriesWithFiles([id]) : [];
+            if (store.Delete(id, time.GetUtcNow()))
+            {
+                Raise(new ClipChangedEventArgs(ClipChangeKind.Removed, entryId: id));
+            }
 
-        return Task.FromResult(true);
-    });
+            return Task.FromResult(files);
+        }).ConfigureAwait(false);
+
+        await RecycleScreenshotsAsync(deleted).ConfigureAwait(false);
+    }
 
     /// <summary>
     /// Forgets an entry forever through the worker: it and its stored look-alikes are deleted, and its content
@@ -250,25 +258,32 @@ public sealed partial class ClipHistoryService : IAsyncDisposable
     /// <param name="id">Entry id.</param>
     /// <returns>What was forgotten and deleted, or <see langword="null"/> when the entry no longer exists.</returns>
     /// <exception cref="InvalidOperationException">The service is shutting down.</exception>
-    public Task<ForgetResult?> ForgetAsync(long id) => EnqueueAsync(() =>
+    public async Task<ForgetResult?> ForgetAsync(long id, bool recycleFiles = true)
     {
-        var result = store.Forget(id, time.GetUtcNow());
-        if (result is not null)
+        var (result, deleted) = await EnqueueAsync(() =>
         {
-            anyForgotten = true;
-            foreach (var removedId in result.RemovedIds)
+            var files = recycleFiles ? EntriesWithFiles([id]) : [];
+            var result = store.Forget(id, time.GetUtcNow());
+            if (result is not null)
             {
-                Raise(new ClipChangedEventArgs(ClipChangeKind.Removed, entryId: removedId));
+                anyForgotten = true;
+                foreach (var removedId in result.RemovedIds)
+                {
+                    Raise(new ClipChangedEventArgs(ClipChangeKind.Removed, entryId: removedId));
+                }
+
+                RaiseForgottenChanged();
+
+                // Content-free, like every log line: how many entries went, never what they held.
+                AppLog.Info($"Forgot an item forever ({result.RemovedIds.Count} history entr{(result.RemovedIds.Count == 1 ? "y" : "ies")} deleted).");
             }
 
-            RaiseForgottenChanged();
+            return Task.FromResult((result, files));
+        }).ConfigureAwait(false);
 
-            // Content-free, like every log line: how many entries went, never what they held.
-            AppLog.Info($"Forgot an item forever ({result.RemovedIds.Count} history entr{(result.RemovedIds.Count == 1 ? "y" : "ies")} deleted).");
-        }
-
-        return Task.FromResult(result);
-    });
+        await RecycleScreenshotsAsync(deleted).ConfigureAwait(false);
+        return result;
+    }
 
     /// <summary>
     /// Forgets a file list forever by its paths, stored or not (the Everything tab's picks): it is kept out of the
@@ -411,13 +426,20 @@ public sealed partial class ClipHistoryService : IAsyncDisposable
     /// <param name="includePinned"><see langword="false"/> keeps pinned entries (Win+V "Clear all" semantics).</param>
     /// <returns>The number of deleted entries.</returns>
     /// <exception cref="InvalidOperationException">The service is shutting down.</exception>
-    public Task<int> ClearAsync(bool includePinned) => EnqueueAsync(() =>
+    public async Task<int> ClearAsync(bool includePinned)
     {
-        var now = time.GetUtcNow();
-        int removed = includePinned ? store.ClearAll(now) : store.ClearUnpinned(now);
-        Raise(new ClipChangedEventArgs(ClipChangeKind.Reset));
-        return Task.FromResult(removed);
-    });
+        var (removed, deleted) = await EnqueueAsync(() =>
+        {
+            var now = time.GetUtcNow();
+            var files = EntriesWithFilesToClear(includePinned);
+            int removed = includePinned ? store.ClearAll(now) : store.ClearUnpinned(now);
+            Raise(new ClipChangedEventArgs(ClipChangeKind.Reset));
+            return Task.FromResult((removed, files));
+        }).ConfigureAwait(false);
+
+        await RecycleScreenshotsAsync(deleted).ConfigureAwait(false);
+        return removed;
+    }
 
     /// <summary>
     /// Applies the current retention rules immediately (e.g. after the user lowered a limit).
@@ -795,6 +817,13 @@ public sealed partial class ClipHistoryService : IAsyncDisposable
             return null;
         }
 
+        bool trimmedLiveCopy = false;
+        if (rules.TrimCopiedText && CaptureTrim.TrimPlainText(capture) is { } trimmed)
+        {
+            trimmedLiveCopy = CaptureTrim.WritesBack(capture);
+            capture = trimmed;
+        }
+
         if (capture.TotalBytes > rules.MaxItemBytes)
         {
             AppLog.Info($"Skipped a {capture.TotalBytes:N0}-byte copy (limit {rules.MaxItemBytes:N0}).");
@@ -902,6 +931,18 @@ public sealed partial class ClipHistoryService : IAsyncDisposable
             // Decide recorded the pin as brought over; storing it failed, so the next import must meet it as new again.
             windowsPins!.Withdraw(newWindowsPin);
             throw;
+        }
+
+        if (result is not null && trimmedLiveCopy)
+        {
+            try
+            {
+                TextTrimmed?.Invoke(this, capture);
+            }
+            catch (Exception ex)
+            {
+                AppLog.Error("A trimmed-copy subscriber threw.", ex);
+            }
         }
 
         if (result is null || !raiseEvents)

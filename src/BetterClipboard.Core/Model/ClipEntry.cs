@@ -117,6 +117,8 @@ public sealed class ClipEntry
     /// </summary>
     public CardTitle? Title { get; init; }
 
+    public string? PictureText { get; init; }
+
     /// <summary>
     /// How well the entry matched a FUZZ search (<see cref="Storage.SearchOptions.Fuzzy"/>; CLAUDE.md §2.78), from 1 (every word
     /// as typed, as a whole word) down; <see langword="null"/> outside such a search. A merged tab sorts the entry among another

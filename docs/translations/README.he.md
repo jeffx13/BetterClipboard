@@ -315,6 +315,7 @@
 | &lrm;`bclip wait [-t 60]`&lrm; | המתנה עד שתעתיקו משהו, ואז הדפסתו |
 | &lrm;`bclip prompts [words…] [-a claude\|codex] [--all]`&lrm; | ההנחיות שלכם ל-Claude Code ול-Codex מהארכיון, החדשה ביותר ראשונה, שורה אחת לכל טקסט (&lrm;`--all`&lrm;: שורה אחת לכל שליחה); מילים מחפשות בהן |
 | &lrm;`bclip prompt ID [-o FILE]`&lrm; | הנחיה אחת מהארכיון, בדיוק כפי ששלחתם אותה |
+| &lrm;`bclip export FILE`&lrm; · &lrm;`import FILE`&lrm; | שומר את הפריטים המוצמדים בקובץ מוצפן בסיסמה, או מוסיף אותם מקובץ כזה; הסיסמה נשאלת, או נקראת עם &lrm;`--password-stdin`&lrm; |
 | &lrm;`bclip status`&lrm; | גרסה, ספירות פריטים, הנחיות בארכיון, סטטיסטיקת קליטה |
 
 עם המסננים &lrm;`pwsh`&lrm;, &lrm;`cmd`&lrm;, &lrm;`claude`&lrm;, &lrm;`codex`&lrm; ו-&lrm;`everything`&lrm;, הפקודה &lrm;`bclip list`&lrm; מציגה מה שהדבקתם, העתקתם או שמרתם מהכרטיסיות האלה. ההנחיות עצמן נמצאות ב-&lrm;`bclip prompts`&lrm;.

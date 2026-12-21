@@ -11,6 +11,7 @@ namespace BetterClipboard.Windows.Tests;
 /// the stored list at once (<see cref="CmdHistorySource.ApplyLimitAsync"/>) — the newest commands stay, the rest is deleted,
 /// and nothing comes back when the limit is raised again. No Command Prompt window is read: the list is set in the store.
 /// </summary>
+[Collection(SqlitePoolsCollection.Name)]
 public sealed class CmdHistoryLimitTests : IAsyncLifetime
 {
     private static readonly DateTimeOffset Now = new(2026, 11, 21, 9, 0, 0, TimeSpan.Zero);

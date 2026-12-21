@@ -321,6 +321,8 @@ public sealed record AppSettings
     /// <summary>Record image-only copies (screenshots etc.).</summary>
     public bool CaptureImages { get; init; } = true;
 
+    public bool SearchPictureText { get; init; } = true;
+
     /// <summary>
     /// How many days a picture the card menu's <em>Save to temp and</em> wrote is kept: the start deletes the ones whose last
     /// use is older (<see cref="Content.TempImageFiles"/>); 0 = every one at every start. A month by default.
@@ -334,6 +336,8 @@ public sealed record AppSettings
 
     /// <summary>Record file lists copied in Explorer (paths only, not file contents).</summary>
     public bool CaptureFiles { get; init; } = true;
+
+    public bool TrimCopiedText { get; init; } = true;
 
     /// <summary>
     /// Also keep app-private formats (Office, IDEs, design tools) for highest paste fidelity. Costs a lot
@@ -792,6 +796,8 @@ public sealed record AppSettings
     /// </summary>
     public bool SearchFuzzyBlend { get; init; }
 
+    public bool SearchPinyin { get; init; } = true;
+
     /// <summary>
     /// The text viewer's text size (the eye's viewer and the hover peek of a long text), as a factor of the normal size:
     /// 1 is 100 %. Changed with Ctrl+wheel, Ctrl+= and Ctrl+- in the viewer and remembered (the owner's choice,
@@ -837,6 +843,8 @@ public sealed record AppSettings
     /// saves the file, and every place follows the text font again.
     /// </remarks>
     public IReadOnlyDictionary<string, string> TextFontsByPlace { get; init; } = new Dictionary<string, string>();
+
+    public IReadOnlyDictionary<string, IReadOnlyList<string>> PanelShortcuts { get; init; } = new Dictionary<string, IReadOnlyList<string>>();
 
     /// <summary>Import Windows' current Win+V history (including its pinned items) at every startup.</summary>
     public bool ImportWindowsHistoryOnStartup { get; init; } = true;
@@ -1627,6 +1635,7 @@ public sealed record AppSettings
             // (TextFonts.Resolve): an uninstalled font stays picked.
             TextFont = Presentation.TextFonts.NormalizeName(TextFont),
             TextFontsByPlace = Presentation.TextFonts.NormalizePlaces(TextFontsByPlace),
+            PanelShortcuts = Input.PanelShortcuts.Normalize(PanelShortcuts),
             IgnoredApps = withCatalog,
             SeededIgnoredApps = seen,
 

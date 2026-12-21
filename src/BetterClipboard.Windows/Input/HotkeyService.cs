@@ -104,6 +104,7 @@ public sealed class HotkeyService : IDisposable
     private HookProc? hookProcedure;
     private nint hookHandle;
     private HotkeyInterceptorSet? interceptors;
+    private readonly SessionWatcher? sessionWatcher;
 
     /// <summary>
     /// Starts the input thread. No shortcut is active until <see cref="ApplyAsync(IReadOnlyList{HotkeyGesture}, bool)"/>.
@@ -118,6 +119,14 @@ public sealed class HotkeyService : IDisposable
     {
         window = new MessageWindowThread("Input", messageOnly: true);
         window.MessageHandler = OnMessage;
+        try
+        {
+            sessionWatcher = new SessionWatcher(ReinstallHook);
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            AppLog.Warn($"The keyboard hook will not be installed again after an unlock or a resume: {ex.Message}");
+        }
     }
 
     /// <summary>
@@ -254,7 +263,45 @@ public sealed class HotkeyService : IDisposable
             AppLog.Warn($"Releasing the hotkey failed: {ex.InnerException?.Message}");
         }
 
+        sessionWatcher?.Dispose();
         window.Dispose();
+    }
+
+    private void ReinstallHook(string reason) => window.Post(() => ReinstallHookNow(reason, attempt: 0));
+
+    private void ReinstallHookNow(string reason, int attempt)
+    {
+        if (hookHandle == 0 || interceptors is not { } current)
+        {
+            return;
+        }
+
+        // A hook installed while a shortcut key is down never sees its key-up: wait until the keys are released.
+        var gestures = current.Gestures;
+        bool held = gestures.Any(g => (GetAsyncKeyState((int)g.VirtualKey) & 0x8000) != 0
+            || (g.UsesWinKey && (KeyboardInput.GetHeldModifiers() & HotkeyModifiers.Win) != 0));
+        if (held && attempt < 20)
+        {
+            _ = Task.Delay(150).ContinueWith(_ => window.Post(() => ReinstallHookNow(reason, attempt + 1)), TaskScheduler.Default);
+            return;
+        }
+
+        HookProc fresh = HookCallback;
+        nint installed = SetWindowsHookEx(WH_KEYBOARD_LL, Marshal.GetFunctionPointerForDelegate(fresh), GetModuleHandle(null), 0);
+        if (installed == 0)
+        {
+            AppLog.Warn($"Installing the keyboard hook again after {reason} failed (error {Marshal.GetLastPInvokeError()}); the old one stays.");
+            return;
+        }
+
+        var old = hookHandle;
+        var oldProcedure = hookProcedure;
+        interceptors = new HotkeyInterceptorSet(gestures);
+        hookProcedure = fresh;
+        hookHandle = installed;
+        bool released = UnhookWindowsHookEx(old);
+        GC.KeepAlive(oldProcedure);
+        AppLog.Info($"The keyboard hook was installed again after {reason}{(released ? string.Empty : " (the old one was gone already)")}.");
     }
 
     /// <summary>Input-thread implementation of <see cref="ApplyAsync(IReadOnlyList{HotkeyGesture}, bool)"/>.</summary>

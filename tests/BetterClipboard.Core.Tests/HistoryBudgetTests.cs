@@ -227,6 +227,55 @@ public sealed class HistoryBudgetTests : IDisposable
         Assert.True(stats.DatabaseBytes >= empty.DatabaseBytes);
     }
 
+    [Fact]
+    public void Prune_RemovesPicturesAndFilesBeforeText()
+    {
+        var store = NewStore();
+        var oldText = Add(store, Text("old text", 300, -90));
+        var newText = Add(store, Text("new text", 300, -10));
+        var picture = Add(store, TestData.Image(1, 500));
+        var files = Add(store, TestData.Files(@"C:.txt"));
+        var pinnedPicture = Add(store, TestData.Image(2, 900));
+        var latest = Add(store, Text("latest", 10, 1));
+        Assert.True(store.SetPinned(pinnedPicture.Id, true, TestData.Now));
+        long text = oldText.SizeBytes + newText.SizeBytes + latest.SizeBytes;
+
+        var first = store.PruneAndMeasure(new RetentionPolicy(0, null, text + files.SizeBytes), TestData.Now);
+        Assert.Equal(1, first.RemovedForSize);
+        Assert.Null(store.GetEntry(picture.Id));
+        Assert.NotNull(store.GetEntry(files.Id));
+
+        var second = store.PruneAndMeasure(new RetentionPolicy(0, null, text), TestData.Now);
+        Assert.Equal(1, second.RemovedForSize);
+        Assert.Null(store.GetEntry(files.Id));
+        Assert.NotNull(store.GetEntry(oldText.Id));
+
+        var third = store.PruneAndMeasure(new RetentionPolicy(0, null, newText.SizeBytes + latest.SizeBytes), TestData.Now);
+        Assert.Equal(1, third.RemovedForSize);
+        Assert.Null(store.GetEntry(oldText.Id));
+        Assert.NotNull(store.GetEntry(newText.Id));
+        Assert.NotNull(store.GetEntry(pinnedPicture.Id));
+    }
+
+    [Fact]
+    public void Prune_SparesTheNewestClipWhileOlderOnesRemain()
+    {
+        var store = NewStore();
+        var older = Add(store, Text("older", 300, -60));
+        var old = Add(store, Text("old", 300, -50));
+        var picture = Add(store, TestData.Image(1, 500));
+
+        var first = store.PruneAndMeasure(new RetentionPolicy(0, null, picture.SizeBytes), TestData.Now);
+        Assert.Equal(new PruneResult(2, 2, picture.SizeBytes), first);
+        Assert.Null(store.GetEntry(older.Id));
+        Assert.Null(store.GetEntry(old.Id));
+        Assert.NotNull(store.GetEntry(picture.Id));
+
+        var second = store.PruneAndMeasure(new RetentionPolicy(0, null, picture.SizeBytes - 1), TestData.Now);
+        Assert.Equal(1, second.RemovedForSize);
+        Assert.Null(store.GetEntry(picture.Id));
+    }
+
     /// <summary>
     /// The prune reports what the budget counts after it, and how many entries it removed for the budget: the least
     /// recently used first, never a pinned one. Without a budget it measures nothing.

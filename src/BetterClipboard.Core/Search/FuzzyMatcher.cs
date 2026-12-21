@@ -100,6 +100,8 @@ internal sealed class FuzzyMatcher
     /// <summary>A whole word that sounds alike in English ("smyth" ↔ "Smith").</summary>
     public const double SoundsAlikeQuality = 0.50;
 
+    public const double PinyinQuality = 0.30;
+
     /// <summary>The floor of a wrong-layout alternate's quality (see the class remarks).</summary>
     public const double AlternateBase = 0.40;
 
@@ -158,15 +160,18 @@ internal sealed class FuzzyMatcher
     /// <summary>Whether every match must stand as a whole word ("W").</summary>
     private readonly bool wholeWord;
 
+    private readonly bool pinyin;
+
     /// <summary>Creates a matcher; see <see cref="Create"/>.</summary>
     /// <param name="words">The search's words.</param>
     /// <param name="alternates">The alternates' words.</param>
     /// <param name="wholeWord">Whether matches must be whole words.</param>
-    private FuzzyMatcher(Word[] words, Word[][] alternates, bool wholeWord)
+    private FuzzyMatcher(Word[] words, Word[][] alternates, bool wholeWord, bool pinyin)
     {
         this.words = words;
         this.alternates = alternates;
         this.wholeWord = wholeWord;
+        this.pinyin = pinyin;
     }
 
     /// <summary>The search's words as they are matched (folded), for tests and the log's description.</summary>
@@ -185,7 +190,7 @@ internal sealed class FuzzyMatcher
     /// that fold to the search itself are dropped, and at most <see cref="MaxAlternates"/> are kept.
     /// </param>
     /// <returns>The matcher, or <see langword="null"/> when the search holds no word (blank, or only invisible characters).</returns>
-    public static FuzzyMatcher? Create(string? search, bool wholeWord, IReadOnlyList<string>? alternates)
+    public static FuzzyMatcher? Create(string? search, bool wholeWord, IReadOnlyList<string>? alternates, bool pinyin = false)
     {
         var main = Compile(search, sounds: true);
         if (main.Length == 0)
@@ -208,7 +213,7 @@ internal sealed class FuzzyMatcher
             }
         }
 
-        return new FuzzyMatcher(main, [.. compiled], wholeWord);
+        return new FuzzyMatcher(main, [.. compiled], wholeWord, pinyin);
     }
 
     /// <summary>
@@ -219,7 +224,7 @@ internal sealed class FuzzyMatcher
     /// 0 when some word is not found at any level; otherwise the weakest word's quality less the text's length term (see the
     /// class remarks), in (0, 1].
     /// </returns>
-    public double Quality(string? text)
+    public double Quality(string? text, bool withPinyin = true)
     {
         if (string.IsNullOrEmpty(text))
         {
@@ -235,7 +240,8 @@ internal sealed class FuzzyMatcher
         // The text's length for the length term, once for the search and every alternate: white space at either end is no
         // part of what a card shows.
         int textLength = TrimmedLength(folded);
-        double best = QueryQuality(words, folded, textLength, sounds: true);
+        string? han = withPinyin && pinyin && PinyinMatcher.FirstHan(text) >= 0 ? text : null;
+        double best = QueryQuality(words, folded, textLength, sounds: true, han);
 
         // An alternate can never reach what the search as typed found, unless the search found nothing better than an
         // alternate's best: only then are they worth a look.
@@ -378,13 +384,14 @@ internal sealed class FuzzyMatcher
     /// <param name="textLength">The folded text's length without white space at either end (<see cref="TrimmedLength"/>).</param>
     /// <param name="sounds">Whether words may match by sound (the search as typed).</param>
     /// <returns>The quality, or 0.</returns>
-    private double QueryQuality(Word[] query, FuzzyText text, int textLength, bool sounds)
+    private double QueryQuality(Word[] query, FuzzyText text, int textLength, bool sounds, string? pinyinText = null)
     {
         // A word that cannot reach any level in this text (its letters are missing and it has no sound to fall back on)
         // rules the text out before any scan: the usual answer for most entries of a large history.
         foreach (var word in query)
         {
-            if ((word.Mask & text.Mask) != word.Mask && !CouldBeClose(word, text) && !(sounds && word.Sound is not null))
+            if ((word.Mask & text.Mask) != word.Mask && !CouldBeClose(word, text) && !(sounds && word.Sound is not null)
+                && !(pinyinText is not null && PinyinMatcher.IsPinyinWord(word.Text)))
             {
                 return 0;
             }
@@ -406,6 +413,12 @@ internal sealed class FuzzyMatcher
                 if (quality == 0 && sounds)
                 {
                     quality = SoundsAlike(query[i], text);
+                }
+
+                if (quality == 0 && pinyinText is not null && PinyinMatcher.IsPinyinWord(query[i].Text)
+                    && PinyinMatcher.Contains(pinyinText, query[i].Text, matchCase: false, wholeWord))
+                {
+                    quality = PinyinQuality;
                 }
 
                 if (quality == 0)

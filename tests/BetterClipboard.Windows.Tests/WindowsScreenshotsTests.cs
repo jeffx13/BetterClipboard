@@ -283,6 +283,7 @@ public sealed class WindowsScreenshotWatcherTests : IDisposable
 /// a folder that appears later, and the merge of a snip's clipboard copy with its file (the open question of CLAUDE.md
 /// §2.18 for the bitmaps a clipboard can carry).
 /// </summary>
+[Collection(SqlitePoolsCollection.Name)]
 public sealed class WindowsScreenshotsIntegrationTests : IAsyncLifetime
 {
     private readonly string temp = Path.Combine(Path.GetTempPath(), "BetterClipboard.Tests", Guid.NewGuid().ToString("N"));

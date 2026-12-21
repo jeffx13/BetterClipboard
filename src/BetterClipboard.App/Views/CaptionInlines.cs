@@ -98,10 +98,13 @@ public static class CaptionInlines
     private static void Draw(TextBlock block)
     {
         var line = block.GetValue(LineProperty) as CaptionLine ?? CaptionLine.Empty;
+
+        block.TextHighlighters.Clear();
         block.Inlines.Clear();
         if (line.Title.Length == 0)
         {
             block.Inlines.Add(new Run { Text = line.Text });
+            SearchHighlight.Refresh(block);
             return;
         }
 
@@ -124,5 +127,7 @@ public static class CaptionInlines
         {
             block.Inlines.Add(new Run { Text = line.After });
         }
+
+        SearchHighlight.Refresh(block);
     }
 }

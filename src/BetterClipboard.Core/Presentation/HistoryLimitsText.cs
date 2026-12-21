@@ -114,7 +114,7 @@ public static class HistoryLimitsText
     /// <param name="level">The level (<see cref="HistoryBudgetWarning.Level"/>): 90 to 98, or 100 when full.</param>
     /// <returns>At most <see cref="MaxNotificationTitle"/> characters, two toast lines, in every shipped language (tested).</returns>
     public static string NotificationTitle(int level) => level >= HistoryBudgetWarnings.FullLevel
-        ? UiText.Translate("Clipboard history is full: the oldest items are being deleted")
+        ? UiText.Translate("Clipboard history is full: pictures and files go first")
         : UiText.Format($"Clipboard history {level} % full: the oldest items will be deleted");
 
     /// <summary>

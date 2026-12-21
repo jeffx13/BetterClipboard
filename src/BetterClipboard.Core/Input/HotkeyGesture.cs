@@ -166,7 +166,13 @@ public readonly record struct HotkeyGesture(HotkeyModifiers Modifiers, uint Virt
     /// (shown under Settings' shortcut box and printed by <c>--set-hotkeys</c>).
     /// </param>
     /// <returns><see langword="true"/> when <paramref name="text"/> is a valid, safe global hotkey.</returns>
-    public static bool TryParse(string? text, out HotkeyGesture gesture, out string? problem)
+    public static bool TryParse(string? text, out HotkeyGesture gesture, out string? problem) =>
+        TryParseCore(text, enforceSafety: true, out gesture, out problem);
+
+    public static bool TryParseChord(string? text, out HotkeyGesture gesture) =>
+        TryParseCore(text, enforceSafety: false, out gesture, out _);
+
+    private static bool TryParseCore(string? text, bool enforceSafety, out HotkeyGesture gesture, out string? problem)
     {
         gesture = default;
         if (string.IsNullOrWhiteSpace(text))
@@ -212,7 +218,14 @@ public readonly record struct HotkeyGesture(HotkeyModifiers Modifiers, uint Virt
             return false;
         }
 
-        return TryCreate(modifiers, key, out gesture, out problem);
+        if (enforceSafety)
+        {
+            return TryCreate(modifiers, key, out gesture, out problem);
+        }
+
+        problem = KindOf(key) == HotkeyKeyKind.Unusable ? UnusableReason(key, KeyName(key)) : null;
+        gesture = problem is null ? new HotkeyGesture(modifiers, key) : default;
+        return problem is null;
     }
 
     /// <summary>

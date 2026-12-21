@@ -52,6 +52,7 @@ public sealed partial class ClipItemViewModel
     /// edited while its card shows) shows its new text.
     /// </summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CardTextHighlight))]
     public partial string CardText { get; private set; } = string.Empty;
 
     /// <summary>

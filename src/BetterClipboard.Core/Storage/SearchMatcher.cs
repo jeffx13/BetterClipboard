@@ -2,6 +2,7 @@ using System.Buffers;
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
+using BetterClipboard.Core.Presentation;
 using BetterClipboard.Core.Search;
 
 namespace BetterClipboard.Core.Storage;
@@ -66,6 +67,8 @@ public sealed class SearchMatcher
     /// <summary>FUZZ's matcher, or <see langword="null"/> without <see cref="SearchOptions.Fuzzy"/>.</summary>
     private readonly FuzzyMatcher? fuzzy;
 
+    private readonly bool pinyin;
+
     /// <summary>Creates a matcher; see <see cref="Create(string?, SearchOptions, IReadOnlyList{string}?)"/>.</summary>
     /// <param name="options">The toggles.</param>
     /// <param name="terms">The words (empty for a regular expression and for FUZZ).</param>
@@ -81,6 +84,7 @@ public sealed class SearchMatcher
         this.fuzzy = fuzzy;
         comparison = options.HasFlag(SearchOptions.MatchCase) ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
         wholeWord = options.HasFlag(SearchOptions.WholeWord);
+        pinyin = options.HasFlag(SearchOptions.Pinyin);
     }
 
     /// <summary>The toggles this matcher applies.</summary>
@@ -97,6 +101,8 @@ public sealed class SearchMatcher
     /// (<see cref="Quality"/>), and a list of them is ordered by <see cref="SearchRanking"/>.
     /// </summary>
     public bool IsFuzzy => fuzzy is not null;
+
+    public bool HasPinyinTerms => pinyin && terms.Any(term => PinyinMatcher.IsPinyinWord(term));
 
     /// <summary>
     /// Compiles the search box's text and toggles.
@@ -134,7 +140,7 @@ public sealed class SearchMatcher
         if (options.HasFlag(SearchOptions.Fuzzy))
         {
             // FUZZ forgives case by folding and is no pattern: those two toggles mean nothing with it.
-            var fuzzyMatcher = FuzzyMatcher.Create(search, options.HasFlag(SearchOptions.WholeWord), alternates);
+            var fuzzyMatcher = FuzzyMatcher.Create(search, options.HasFlag(SearchOptions.WholeWord), alternates, options.HasFlag(SearchOptions.Pinyin));
             return fuzzyMatcher is null ? null : new SearchMatcher(options, [], null, search, fuzzyMatcher);
         }
 
@@ -199,7 +205,7 @@ public sealed class SearchMatcher
         {
             foreach (var term in terms)
             {
-                if (!ContainsTerm(text, term))
+                if (!ContainsTerm(text, term) && !(pinyin && PinyinMatcher.Contains(text, term, MatchCase, wholeWord)))
                 {
                     return false;
                 }
@@ -217,6 +223,150 @@ public sealed class SearchMatcher
             throw new SearchTooSlowException(pattern, ex);
         }
     }
+
+    public bool IsDirectMatch(string? text) =>
+        !string.IsNullOrEmpty(text)
+        && (fuzzy is not null ? fuzzy.Quality(text, withPinyin: false) > 0
+            : regex is not null ? IsMatch(text)
+            : terms.All(term => ContainsTerm(text, term)));
+
+    public IReadOnlyList<TextSpan> MatchSpans(string? text)
+    {
+        var spans = new List<TextSpan>();
+        if (string.IsNullOrEmpty(text))
+        {
+            return spans;
+        }
+
+        if (regex is not null)
+        {
+            RegexSpans(text, spans);
+        }
+        else if (fuzzy is not null)
+        {
+            FuzzySpans(text, spans);
+        }
+        else
+        {
+            foreach (var term in terms)
+            {
+                int before = spans.Count;
+                for (int at = text.IndexOf(term, comparison); at >= 0;)
+                {
+                    bool hit = !wholeWord || IsWholeWord(text, at, term.Length);
+                    if (hit)
+                    {
+                        spans.Add(new TextSpan(at, term.Length));
+                    }
+
+                    at = text.IndexOf(term, at + (hit ? term.Length : 1), comparison);
+                }
+
+                AddPinyinSpans(text, term, before, spans);
+            }
+        }
+
+        spans.Sort((x, y) => x.Start.CompareTo(y.Start));
+        var merged = new List<TextSpan>(spans.Count);
+        foreach (var span in spans)
+        {
+            if (merged.Count > 0 && merged[^1] is var (start, length) && span.Start <= start + length)
+            {
+                merged[^1] = new TextSpan(start, Math.Max(start + length, span.Start + span.Length) - start);
+            }
+            else
+            {
+                merged.Add(span);
+            }
+        }
+
+        return merged;
+    }
+
+    private void AddPinyinSpans(string text, string word, int spansBefore, List<TextSpan> spans)
+    {
+        if (pinyin && spans.Count == spansBefore)
+        {
+            spans.AddRange(PinyinMatcher.Spans(text, word, MatchCase, wholeWord));
+        }
+    }
+
+    private void RegexSpans(string text, List<TextSpan> spans)
+    {
+        var input = text;
+        List<int>? origin = null;
+        if (text.Contains('\r'))
+        {
+            var builder = new StringBuilder(text.Length);
+            origin = new List<int>(text.Length + 1);
+            for (int i = 0; i < text.Length; i++)
+            {
+                if (text[i] != '\r' || i + 1 == text.Length || text[i + 1] != '\n')
+                {
+                    builder.Append(text[i] == '\r' ? '\n' : text[i]);
+                    origin.Add(i);
+                }
+            }
+
+            origin.Add(text.Length);
+            input = builder.ToString();
+        }
+
+        int OriginalIndex(int index) => origin?[index] ?? index;
+        try
+        {
+            for (var match = regex!.Match(input); match.Success; match = match.NextMatch())
+            {
+                if (match.Length > 0 && (!wholeWord || IsWholeWord(input, match.Index, match.Length)))
+                {
+                    int start = OriginalIndex(match.Index);
+                    spans.Add(new TextSpan(start, OriginalIndex(match.Index + match.Length - 1) + 1 - start));
+                }
+            }
+        }
+        catch (RegexMatchTimeoutException)
+        {
+        }
+    }
+
+    private void FuzzySpans(string text, List<TextSpan> spans)
+    {
+        var folded = new StringBuilder(text.Length);
+        var starts = new List<int>(text.Length);
+        var ends = new List<int>(text.Length);
+        for (int i = 0, length = 1; i < text.Length; i += length)
+        {
+            length = char.IsSurrogatePair(text, i) ? 2 : 1;
+            foreach (char c in length == 2 ? FuzzyFold.FoldSupplementary(text.Substring(i, 2)) : FuzzyFold.FoldChar(text[i]))
+            {
+                folded.Append(c);
+                starts.Add(i);
+                ends.Add(i + length);
+            }
+        }
+
+        var haystack = folded.ToString();
+        foreach (var word in fuzzy!.Words)
+        {
+            int before = spans.Count;
+            for (int at = haystack.IndexOf(word, StringComparison.Ordinal); at >= 0;)
+            {
+                int start = starts[at];
+                int end = ends[at + word.Length - 1];
+                bool hit = !wholeWord || IsWholeWord(text, start, end - start);
+                if (hit)
+                {
+                    spans.Add(new TextSpan(start, end - start));
+                }
+
+                at = haystack.IndexOf(word, at + (hit ? word.Length : 1), StringComparison.Ordinal);
+            }
+
+            AddPinyinSpans(text, word, before, spans);
+        }
+    }
+
+    private bool MatchCase => comparison == StringComparison.Ordinal;
 
     /// <summary>
     /// How well an entry's text matches: for FUZZ the quality <see cref="FuzzyMatcher"/> measures (1 = every word as typed,

@@ -49,7 +49,7 @@ namespace BetterClipboard.App.Views;
 /// key or a click elsewhere.
 /// </para>
 /// <para>
-/// <b>Costs, by design:</b> Tab and Shift+Tab do nothing in the panel (<see cref="Root_PreviewKeyDown"/> takes them; they
+/// <b>Costs, by design:</b> Tab and Shift+Tab only switch tabs (<see cref="Root_PreviewKeyDown"/> takes them; they
 /// would only try a move the guard refuses), and a screen reader cannot move the focus to the panel's buttons, which it can
 /// still invoke through UI Automation. A clicked card or group icon that is half out of view is no longer scrolled into view
 /// by its focus.

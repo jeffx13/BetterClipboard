@@ -12,6 +12,7 @@ namespace BetterClipboard.Windows.Tests;
 /// ones; BC-TEST prompts only, CLAUDE.md §2.21): the first import, appends found by the watchers and by the poll (a writer
 /// that keeps its file open), rewrites and replacements, moves and compression, locks, pause, off and on, restarts.
 /// </summary>
+[Collection(SqlitePoolsCollection.Name)]
 public sealed class PromptArchiveTests : IAsyncLifetime
 {
     /// <summary>How long a test waits for the reader to store something.</summary>

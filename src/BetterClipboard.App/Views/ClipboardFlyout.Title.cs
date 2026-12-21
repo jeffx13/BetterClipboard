@@ -1,5 +1,6 @@
 using BetterClipboard.App.ViewModels;
 using BetterClipboard.Core.Diagnostics;
+using BetterClipboard.Core.Input;
 using BetterClipboard.Core.Localization;
 using BetterClipboard.Core.Model;
 using Microsoft.UI.Xaml;
@@ -11,7 +12,7 @@ using Windows.System;
 namespace BetterClipboard.App.Views;
 
 /// <summary>
-/// Titles on cards (CLAUDE.md §2.73): the card menu's <i>Title…</i> (above <i>Edit</i>) and Ctrl+T open a dialog at the card
+/// Titles on cards (CLAUDE.md §2.73): the card menu's <i>Title…</i> (above <i>Edit</i>) and Ctrl+Shift+T open a dialog at the card
 /// with a live preview, a text box, where the title goes (the start of the first row, its end, or a line of its own) and
 /// whether it shows instead of the app the content came from.
 /// </summary>
@@ -64,7 +65,7 @@ public sealed partial class ClipboardFlyout
     /// <param name="menu">The card's menu.</param>
     /// <param name="item">The card.</param>
     private void AddTitleItem(MenuFlyout menu, ClipItemViewModel item) =>
-        menu.Items.Add(MenuItem(UiText.Translate("Title…"), TitleGlyph, "Ctrl+T", () => DispatcherQueue.TryEnqueueGuarded(() => ShowTitleFlyout(item))));
+        menu.Items.Add(MenuItem(UiText.Translate("Title…"), TitleGlyph, KeyHint(PanelShortcuts.Title), () => DispatcherQueue.TryEnqueueGuarded(() => ShowTitleFlyout(item))));
 
     /// <summary>
     /// Opens the title dialog at a card (see the class remarks).
@@ -197,7 +198,7 @@ public sealed partial class ClipboardFlyout
     }
 
     /// <summary>
-    /// Opens the title dialog for the selected card (Ctrl+T, from either key path: the panel's own and the hook's when it
+    /// Opens the title dialog for the selected card (Ctrl+Shift+T, from either key path: the panel's own and the hook's when it
     /// leaves the keyboard with the app).
     /// </summary>
     private void TitleSelectedCard()

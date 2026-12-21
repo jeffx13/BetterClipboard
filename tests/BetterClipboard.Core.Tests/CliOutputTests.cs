@@ -83,7 +83,7 @@ public sealed class CliOutputTests
             ProtectedItems = 12, ProtectedBytes = 300L << 20, KeepDays = 1, LargestItemBytes = 39_007_028, DatabaseBytes = 19_541_812_019,
         };
         var status = CliOutput.Render(CliCommands.Status, new CliResponse { Ok = true, Status = new CliStatus { Version = "0.2.12", Budget = budget } }, Now);
-        Assert.Contains("Budget:   14.7 GB of 16 GB used (91.9 %); once full, the oldest items are removed to make room\n", status, StringComparison.Ordinal);
+        Assert.Contains("Budget:   14.7 GB of 16 GB used (91.9 %); once full, pictures and files are removed first, oldest first, then text\n", status, StringComparison.Ordinal);
         Assert.Contains("Counted:  3,214 of 5,000 items, removed after 1 day unused; 12 pinned or grouped items (300 MB) not counted\n", status, StringComparison.Ordinal);
         Assert.Contains("Largest:  37.2 MB (bclip list --sort size)\n", status, StringComparison.Ordinal);
         Assert.Contains("On disk:  18.2 GB (the history file, with its search index and thumbnails)\n", status, StringComparison.Ordinal);

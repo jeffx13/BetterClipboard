@@ -14,6 +14,7 @@
     x:Class="BetterClipboard.App.Views.ClipboardFlyout"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:BetterClipboard.App.Controls"
     xmlns:loc="using:BetterClipboard.App.Localization"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
@@ -284,13 +285,22 @@
                     Style="{StaticResource IconButtonStyle}"
                     ToolTipService.ToolTip="{loc:Tr Text='Clear history (keeps pinned and grouped items)'}">
                     <Button.Flyout>
-                        <Flyout x:Name="ClearFlyout" Closed="Popup_Closed" Opened="Popup_Opened">
+                        <Flyout
+                            x:Name="ClearFlyout"
+                            Closed="Popup_Closed"
+                            Opened="Popup_Opened"
+                            Opening="ClearFlyout_Opening">
                             <StackPanel MaxWidth="260" Spacing="12">
                                 <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" Text="{loc:Tr Text='Clear clipboard history?'}" />
                                 <TextBlock
                                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                     Text="{loc:Tr Text='Items are deleted for good. Pinned items and items in groups stay.'}"
                                     TextWrapping="Wrap" />
+                                <TextBlock
+                                    x:Name="ClearRecycleNote"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    TextWrapping="Wrap"
+                                    Visibility="Collapsed" />
                                 <Button
                                     HorizontalAlignment="Right"
                                     Click="ConfirmClear_Click"
@@ -488,52 +498,70 @@
             Text="{x:Bind ViewModel.SearchText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
             TextBoxStyle="{StaticResource SearchBoxTextBoxStyle}">
             <AutoSuggestBox.Description>
-                <StackPanel Orientation="Horizontal" Spacing="2">
-                    <!--  Grayed out under FUZZ, which folds case anyway (FlyoutViewModel.MatchCaseEnabled); its state is kept.  -->
-                    <ToggleButton
-                        x:Name="MatchCaseToggle"
-                        AutomationProperties.AcceleratorKey="Alt+C"
-                        AutomationProperties.Name="{loc:Tr Text='Match case'}"
-                        Content="Aa"
-                        IsChecked="{x:Bind ViewModel.MatchCase, Mode=TwoWay}"
-                        IsEnabled="{x:Bind ViewModel.MatchCaseEnabled, Mode=OneWay}"
-                        Style="{StaticResource SearchOptionToggleStyle}"
-                        ToolTipService.ToolTip="{loc:Tr Text='Match case (Alt+C)'}" />
-                    <ToggleButton
-                        x:Name="WholeWordToggle"
-                        AutomationProperties.AcceleratorKey="Alt+W"
-                        AutomationProperties.Name="{loc:Tr Text='Match whole word'}"
-                        Content="W"
-                        IsChecked="{x:Bind ViewModel.WholeWord, Mode=TwoWay}"
-                        Style="{StaticResource SearchOptionToggleStyle}"
-                        ToolTipService.ToolTip="{loc:Tr Text='Match whole word (Alt+W)'}" />
-                    <!--  Red outline while the pattern does not parse or ran out of time (FlyoutViewModel.HasPatternError).  -->
-                    <ToggleButton
-                        x:Name="RegexToggle"
-                        AutomationProperties.AcceleratorKey="Alt+E"
-                        AutomationProperties.Name="{loc:Tr Text='Use regular expression'}"
-                        Content=".*"
-                        IsChecked="{x:Bind ViewModel.UseRegex, Mode=TwoWay}"
-                        Style="{x:Bind RegexToggleStyle(ViewModel.HasPatternError), Mode=OneWay}"
-                        ToolTipService.ToolTip="{loc:Tr Text='Use regular expression (Alt+E)'}" />
-                    <!--
-                        FUZZ (CLAUDE.md §2.78; issue #11): three states, off → FUZZ (best matches first) → FUZZ with its ↑
-                        (one order from match and recency) → off, by a click or Alt+F (FlyoutViewModel.FuzzyState; null is the
-                        ↑, WinUI's indeterminate). Its label stays English like Aa, W and .*; the tooltip says the state and what
-                        the next click does, and the item status tells screen readers which "on" it is (a toggle's own state
-                        would read "mixed" for the ↑). Turning it on turns ".*" off, and the other way round.
-                    -->
-                    <ToggleButton
-                        x:Name="FuzzyToggle"
-                        AutomationProperties.AcceleratorKey="Alt+F"
-                        AutomationProperties.ItemStatus="{x:Bind ViewModel.FuzzyStatus, Mode=OneWay}"
-                        AutomationProperties.Name="{loc:Tr Text='Fuzzy search'}"
-                        Content="FUZZ"
-                        IsChecked="{x:Bind ViewModel.FuzzyState, Mode=TwoWay}"
-                        IsThreeState="True"
-                        Style="{StaticResource FuzzyToggleStyle}"
-                        ToolTipService.ToolTip="{x:Bind ViewModel.FuzzyToolTip, Mode=OneWay}" />
-                </StackPanel>
+                <!--  A press in the gaps around the toggles lands here and is no click into the search text.  -->
+                <controls:ArrowCursorGrid
+                    x:Name="SearchOptionsHost"
+                    Padding="2,0,0,0"
+                    Background="Transparent"
+                    PointerPressed="SearchOptionsHost_PointerPressed">
+                    <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                        <!--  Grayed out under FUZZ, which folds case anyway (FlyoutViewModel.MatchCaseEnabled); its state is kept.  -->
+                        <controls:ArrowCursorGrid Background="Transparent" ToolTipService.ToolTip="{x:Bind ViewModel.MatchCaseToolTip, Mode=OneWay}">
+                            <controls:ArrowCursorToggleButton
+                                x:Name="MatchCaseToggle"
+                                AutomationProperties.AcceleratorKey="Alt+C"
+                                AutomationProperties.Name="{loc:Tr Text='Match case'}"
+                                Content="Aa"
+                                IsChecked="{x:Bind ViewModel.MatchCase, Mode=TwoWay}"
+                                IsEnabled="{x:Bind ViewModel.MatchCaseEnabled, Mode=OneWay}"
+                                Style="{StaticResource SearchOptionToggleStyle}" />
+                        </controls:ArrowCursorGrid>
+                        <controls:ArrowCursorToggleButton
+                            x:Name="WholeWordToggle"
+                            AutomationProperties.AcceleratorKey="Alt+W"
+                            AutomationProperties.Name="{loc:Tr Text='Match whole word'}"
+                            Content="W"
+                            IsChecked="{x:Bind ViewModel.WholeWord, Mode=TwoWay}"
+                            Style="{StaticResource SearchOptionToggleStyle}"
+                            ToolTipService.ToolTip="{loc:Tr Text='Match whole word (Alt+W)'}" />
+                        <!--  Red outline while the pattern does not parse or ran out of time (FlyoutViewModel.HasPatternError).  -->
+                        <controls:ArrowCursorToggleButton
+                            x:Name="RegexToggle"
+                            AutomationProperties.AcceleratorKey="Alt+E"
+                            AutomationProperties.Name="{loc:Tr Text='Use regular expression'}"
+                            Content=".*"
+                            IsChecked="{x:Bind ViewModel.UseRegex, Mode=TwoWay}"
+                            Style="{x:Bind RegexToggleStyle(ViewModel.HasPatternError), Mode=OneWay}"
+                            ToolTipService.ToolTip="{loc:Tr Text='Use regular expression (Alt+E)'}" />
+                        <controls:ArrowCursorGrid Background="Transparent" ToolTipService.ToolTip="{x:Bind ViewModel.PinyinToolTip, Mode=OneWay}">
+                            <controls:ArrowCursorToggleButton
+                                x:Name="PinyinToggle"
+                                AutomationProperties.AcceleratorKey="Alt+P"
+                                AutomationProperties.Name="{loc:Tr Text='Search Chinese by pinyin'}"
+                                Content="拼"
+                                IsChecked="{x:Bind ViewModel.Pinyin, Mode=TwoWay}"
+                                IsEnabled="{x:Bind ViewModel.PinyinEnabled, Mode=OneWay}"
+                                Style="{StaticResource SearchOptionToggleStyle}" />
+                        </controls:ArrowCursorGrid>
+                        <!--
+                            FUZZ (CLAUDE.md §2.78; issue #11): three states, off → FUZZ (best matches first) → FUZZ with its ↑
+                            (one order from match and recency) → off, by a click or Alt+F (FlyoutViewModel.FuzzyState; null is the
+                            ↑, WinUI's indeterminate). Its label stays English like Aa, W and .*; the tooltip says the state and what
+                            the next click does, and the item status tells screen readers which "on" it is (a toggle's own state
+                            would read "mixed" for the ↑). Turning it on turns ".*" off, and the other way round.
+                        -->
+                        <controls:ArrowCursorToggleButton
+                            x:Name="FuzzyToggle"
+                            AutomationProperties.AcceleratorKey="Alt+F"
+                            AutomationProperties.ItemStatus="{x:Bind ViewModel.FuzzyStatus, Mode=OneWay}"
+                            AutomationProperties.Name="{loc:Tr Text='Fuzzy search'}"
+                            Content="FUZZ"
+                            IsChecked="{x:Bind ViewModel.FuzzyState, Mode=TwoWay}"
+                            IsThreeState="True"
+                            Style="{StaticResource FuzzyToggleStyle}"
+                            ToolTipService.ToolTip="{x:Bind ViewModel.FuzzyToolTip, Mode=OneWay}" />
+                    </StackPanel>
+                </controls:ArrowCursorGrid>
             </AutoSuggestBox.Description>
         </AutoSuggestBox>
 
@@ -730,7 +758,10 @@
             </ListView.ItemContainerTransitions>
             <ListView.ItemTemplate>
                 <DataTemplate x:DataType="vm:ClipItemViewModel">
-                    <Grid AutomationProperties.Name="{x:Bind AutomationName, Mode=OneWay}" RowSpacing="6">
+                    <Grid
+                        AutomationProperties.Name="{x:Bind AutomationName, Mode=OneWay}"
+                        Background="{x:Bind MarkBackground, Mode=OneWay}"
+                        RowSpacing="6">
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
@@ -738,6 +769,8 @@
 
                         <Grid ColumnSpacing="6">
                             <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
                             </Grid.RowDefinitions>
@@ -748,7 +781,17 @@
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
+                            <TextBlock
+                                Grid.ColumnSpan="5"
+                                Margin="0,0,0,4"
+                                AutomationProperties.AccessibilityView="Raw"
+                                FontSize="11"
+                                FontWeight="SemiBold"
+                                Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                Text="{x:Bind Heading, Mode=OneWay}"
+                                Visibility="{x:Bind HeadingVisibility, Mode=OneWay}" />
                             <FontIcon
+                                Grid.Row="1"
                                 FontSize="12"
                                 Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
                                 Glyph="{x:Bind KindGlyph}"
@@ -762,9 +805,13 @@
                                 the title's color as a theme resource, so it follows the panel's own theme.
                             -->
                             <TextBlock
+                                Grid.Row="1"
                                 Grid.Column="1"
                                 views:CaptionInlines.Line="{x:Bind Line, Mode=OneWay}"
                                 views:CaptionInlines.TitleWeight="{x:Bind TitleWeight, Mode=OneWay}"
+                                views:SearchHighlight.Background="{ThemeResource SearchHighlightBackground}"
+                                views:SearchHighlight.Foreground="{ThemeResource SearchHighlightForeground}"
+                                views:SearchHighlight.Marks="{x:Bind CaptionHighlight, Mode=OneWay}"
                                 FontSize="12"
                                 Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                 Tag="{ThemeResource TextFillColorPrimaryBrush}"
@@ -774,6 +821,7 @@
                                 brings it back (ClipItemViewModel.HasDraft, ClipboardFlyout.Edit.cs, CLAUDE.md §2.71).
                             -->
                             <FontIcon
+                                Grid.Row="1"
                                 Grid.Column="2"
                                 FontSize="12"
                                 Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
@@ -782,6 +830,7 @@
                                 Visibility="{x:Bind DraftVisibility, Mode=OneWay}" />
                             <!--  The icons of the groups this card is in (symbol-font text)  -->
                             <TextBlock
+                                Grid.Row="1"
                                 Grid.Column="3"
                                 VerticalAlignment="Center"
                                 FontFamily="{ThemeResource SymbolThemeFontFamily}"
@@ -791,6 +840,7 @@
                                 ToolTipService.ToolTip="{x:Bind GroupBadgesTooltip, Mode=OneWay}"
                                 Visibility="{x:Bind GroupBadgesVisibility, Mode=OneWay}" />
                             <FontIcon
+                                Grid.Row="1"
                                 Grid.Column="4"
                                 FontSize="12"
                                 Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
@@ -804,9 +854,12 @@
                                 letter, so a Hebrew title in an English panel starts at its right.
                             -->
                             <TextBlock
-                                Grid.Row="1"
+                                Grid.Row="2"
                                 Grid.ColumnSpan="5"
                                 Margin="0,3,0,0"
+                                views:SearchHighlight.Background="{ThemeResource SearchHighlightBackground}"
+                                views:SearchHighlight.Foreground="{ThemeResource SearchHighlightForeground}"
+                                views:SearchHighlight.Marks="{x:Bind SecondLineHighlight, Mode=OneWay}"
                                 FontSize="13"
                                 FontWeight="{x:Bind TitleWeight, Mode=OneWay}"
                                 Foreground="{ThemeResource TextFillColorPrimaryBrush}"
@@ -815,6 +868,63 @@
                                 TextReadingOrder="DetectFromContent"
                                 TextTrimming="CharacterEllipsis"
                                 Visibility="{x:Bind SecondLineVisibility, Mode=OneWay}" />
+                            <TextBlock
+                                Grid.Row="3"
+                                Grid.ColumnSpan="5"
+                                Margin="0,3,0,0"
+                                views:SearchHighlight.Background="{ThemeResource SearchHighlightBackground}"
+                                views:SearchHighlight.Foreground="{ThemeResource SearchHighlightForeground}"
+                                views:SearchHighlight.Marks="{x:Bind PictureMatch, Mode=OneWay}"
+                                FontSize="12"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                MaxLines="1"
+                                Text="{x:Bind PictureMatchText, Mode=OneWay}"
+                                TextReadingOrder="DetectFromContent"
+                                TextTrimming="CharacterEllipsis"
+                                Visibility="{x:Bind PictureMatchVisibility, Mode=OneWay}" />
+                            <Border
+                                x:Name="CardStrip"
+                                Grid.Row="1"
+                                Grid.ColumnSpan="5"
+                                Height="20"
+                                Margin="0,-2,0,-2"
+                                HorizontalAlignment="Right"
+                                VerticalAlignment="Center"
+                                x:Load="{x:Bind IsStripShown, Mode=OneWay}"
+                                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                CornerRadius="4">
+                                <Border Background="{ThemeResource SubtleFillColorSecondaryBrush}" CornerRadius="4">
+                                    <StackPanel Orientation="Horizontal" Spacing="1">
+                                        <Button
+                                            AutomationProperties.Name="{loc:Tr Text='Tidy'}"
+                                            Click="StripTidy_Click"
+                                            Content="{loc:Tr Text='Tidy'}"
+                                            Style="{StaticResource CardStripButtonStyle}"
+                                            ToolTipService.ToolTip="{x:Bind TidyTip, Mode=OneWay}"
+                                            Visibility="{x:Bind TidyVisibility}" />
+                                        <Button
+                                            AutomationProperties.Name="{loc:Tr Text='Text'}"
+                                            Click="StripTidy_Click"
+                                            Content="{loc:Tr Text='Text'}"
+                                            Style="{StaticResource CardStripButtonStyle}"
+                                            ToolTipService.ToolTip="{x:Bind TextTip, Mode=OneWay}"
+                                            Visibility="{x:Bind TextButtonVisibility}" />
+                                        <Button
+                                            AutomationProperties.Name="{loc:Tr Text='Delete'}"
+                                            Click="StripDelete_Click"
+                                            Style="{StaticResource CardStripButtonStyle}"
+                                            ToolTipService.ToolTip="{x:Bind DeleteTip, Mode=OneWay}">
+                                            <FontIcon FontSize="12" Glyph="&#xE74D;" />
+                                        </Button>
+                                        <Button
+                                            AutomationProperties.Name="{loc:Tr Text='More actions'}"
+                                            Click="StripMenu_Click"
+                                            Content="&#x2026;"
+                                            Style="{StaticResource CardStripButtonStyle}"
+                                            ToolTipService.ToolTip="{x:Bind MoreTip, Mode=OneWay}" />
+                                    </StackPanel>
+                                </Border>
+                            </Border>
                         </Grid>
 
                         <!--
@@ -839,6 +949,9 @@
                                 <RowDefinition Height="Auto" />
                             </Grid.RowDefinitions>
                             <TextBlock
+                                views:SearchHighlight.Background="{ThemeResource SearchHighlightBackground}"
+                                views:SearchHighlight.Foreground="{ThemeResource SearchHighlightForeground}"
+                                views:SearchHighlight.Marks="{x:Bind CardTextHighlight, Mode=OneWay}"
                                 DataContextChanged="CardText_DataContextChanged"
                                 FontFamily="{x:Bind BodyFontFamily, Mode=OneWay}"
                                 FontSize="13.5"
@@ -930,6 +1043,25 @@
                                 IsTextSelectionEnabled="False"
                                 Text="{x:Bind Preview}" />
                         </StackPanel>
+
+                        <Border
+                            Grid.RowSpan="2"
+                            MinWidth="20"
+                            Padding="6,1"
+                            HorizontalAlignment="Right"
+                            VerticalAlignment="Bottom"
+                            AutomationProperties.AccessibilityView="Raw"
+                            Background="{ThemeResource AccentFillColorDefaultBrush}"
+                            CornerRadius="4"
+                            IsHitTestVisible="False"
+                            Opacity="{x:Bind QuickNumberOpacity, Mode=OneWay}">
+                            <TextBlock
+                                HorizontalAlignment="Center"
+                                FontSize="12"
+                                FontWeight="SemiBold"
+                                Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"
+                                Text="{x:Bind QuickNumberText, Mode=OneWay}" />
+                        </Border>
                     </Grid>
                 </DataTemplate>
             </ListView.ItemTemplate>

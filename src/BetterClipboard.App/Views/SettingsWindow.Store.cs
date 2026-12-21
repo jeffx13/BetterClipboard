@@ -37,6 +37,16 @@ public sealed partial class SettingsWindow
         {
             SettingsPage.Children.Remove(StoreUpdatesCard);
         }
+
+        if (AppController.UpdatedThroughApps)
+        {
+            SettingsPage.Children.Remove(UpdatesCard);
+        }
+
+        if (AppController.IsStoreEdition || !AppController.UpdatedThroughApps)
+        {
+            SettingsPage.Children.Remove(AppsUpdatesCard);
+        }
     }
 
     /// <summary>"Open Windows settings" on the card of Windows' own clipboard history (Store edition).</summary>

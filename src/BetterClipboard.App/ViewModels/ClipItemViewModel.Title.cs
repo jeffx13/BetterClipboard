@@ -28,6 +28,7 @@ public sealed partial class ClipItemViewModel
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(Caption))]
     [NotifyPropertyChangedFor(nameof(SecondLineVisibility))]
+    [NotifyPropertyChangedFor(nameof(CaptionHighlight), nameof(SecondLineHighlight))]
     public partial CaptionLine Line { get; private set; }
 
     /// <summary>

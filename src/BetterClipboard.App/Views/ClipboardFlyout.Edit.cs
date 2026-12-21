@@ -3,6 +3,7 @@ using BetterClipboard.Core.Diagnostics;
 using BetterClipboard.Core.Editing;
 using BetterClipboard.Core.Localization;
 using BetterClipboard.Core.Model;
+using BetterClipboard.Core.Presentation;
 using BetterClipboard.Core.Prompts;
 using BetterClipboard.Core.Services;
 using BetterClipboard.Core.Shells;
@@ -332,7 +333,7 @@ public sealed partial class ClipboardFlyout
             TextWrapping = state.Wrap ? TextWrapping.Wrap : TextWrapping.NoWrap,
 
             // The editor's font (Settings › Panel › Text font, its own when Font per place gives it one; CLAUDE.md §2.79).
-            FontFamily = new FontFamily(controller.CopiedTextFonts.Editor),
+            FontFamily = new FontFamily(TextFonts.ChainFor(controller.CopiedTextFonts.Editor, controller.CopiedTextFonts.DefaultFamily)),
             FontSize = CurrentTextStyle(state.TextSize).CodeSize,
             MaxLength = ClipEdits.MaxChars,
 

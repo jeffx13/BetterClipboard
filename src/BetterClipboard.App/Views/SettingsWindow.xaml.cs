@@ -61,6 +61,7 @@ public sealed partial class SettingsWindow : Window
         this.controller = controller;
         ViewModel = new SettingsViewModel(controller);
         InitializeComponent();
+        InitializeShortcutRecording();
 
         // Before the search indexes the page: each edition keeps only the cards that are true for it.
         ApplyEdition();
@@ -849,10 +850,24 @@ public sealed partial class SettingsWindow : Window
     /// <param name="e">Click data.</param>
     private async void ClearUnpinned_Click(object sender, RoutedEventArgs e)
     {
-        if (await ConfirmAsync(UiText.Translate("Clear clipboard history?"), UiText.Translate("Items are deleted permanently. Pinned items and items in groups stay."), UiText.Translate("Clear")))
+        if (await ConfirmAsync(UiText.Translate("Clear clipboard history?"), UiText.Translate("Items are deleted permanently. Pinned items and items in groups stay.") + await RecycleNoteAsync(includePinned: false), UiText.Translate("Clear")))
         {
             await controller.History.ClearAsync(includePinned: false);
             await ViewModel.RefreshStatsAsync();
+        }
+    }
+
+    private async Task<string> RecycleNoteAsync(bool includePinned)
+    {
+        try
+        {
+            var note = Core.Presentation.DeleteListed.ClearNote(await controller.History.CountScreenshotFilesAsync(includePinned));
+            return note.Length == 0 ? string.Empty : "\n\n" + note;
+        }
+        catch (Exception ex)
+        {
+            Core.Diagnostics.AppLog.Warn($"Counting the screenshot files for the clear confirmation failed: {ex.Message}");
+            return string.Empty;
         }
     }
 
@@ -861,7 +876,7 @@ public sealed partial class SettingsWindow : Window
     /// <param name="e">Click data.</param>
     private async void ClearAll_Click(object sender, RoutedEventArgs e)
     {
-        if (await ConfirmAsync(UiText.Translate("Delete everything?"), UiText.Translate("Every item — including pinned ones and those in groups — is deleted permanently. Your groups stay, empty. This cannot be undone."), UiText.Translate("Delete everything")))
+        if (await ConfirmAsync(UiText.Translate("Delete everything?"), UiText.Translate("Every item — including pinned ones and those in groups — is deleted permanently. Your groups stay, empty. This cannot be undone.") + await RecycleNoteAsync(includePinned: true), UiText.Translate("Delete everything")))
         {
             await controller.History.ClearAsync(includePinned: true);
             await ViewModel.RefreshStatsAsync();

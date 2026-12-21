@@ -70,11 +70,15 @@ public static class TextFonts
     /// <summary>The default font where Windows has no <see cref="PreferredDefault"/> (Windows 10).</summary>
     public const string FallbackDefault = "Consolas";
 
+    public const string DefaultChain = "Cascadia Mono, Cascadia Code, Consolas, Microsoft YaHei UI";
+
     /// <summary>
     /// The longest name kept, in UTF-16 units: font family names are short (GDI's limit is 31), and a hand-edited file must
     /// not carry a novel into every place a name is shown.
     /// </summary>
     public const int MaxNameLength = 100;
+
+    private const int MaxChainParts = 8;
 
     /// <summary>Every place, in the order Settings lists them.</summary>
     public static IReadOnlyList<TextFontPlace> Places { get; } = Enum.GetValues<TextFontPlace>();
@@ -97,30 +101,27 @@ public static class TextFonts
     /// <see cref="MaxNameLength"/>, or one no font can have.
     /// </summary>
     /// <remarks>
-    /// Refused: control characters, and the comma and the hash sign. XAML reads a comma as a list of fallback fonts and a
-    /// hash as a font file's address ("file#family"), so a name holding either could never be drawn as itself; DirectWrite
-    /// lists none such.
+    /// Refused: control characters and the hash sign, which XAML reads as a font file's address ("file#family"). A comma
+    /// lists fallback fonts, as XAML reads it; each is checked alone.
     /// </remarks>
     /// <param name="name">The name, from the settings file or the list.</param>
     /// <returns>The name to keep, or <see langword="null"/>.</returns>
     public static string? NormalizeName(string? name)
     {
-        var trimmed = name?.Trim();
-        if (string.IsNullOrEmpty(trimmed) || trimmed.Length > MaxNameLength)
+        if (name?.Split(',', StringSplitOptions.TrimEntries) is not { Length: <= MaxChainParts } parts
+            || parts.Any(part => part.Length is 0 or > MaxNameLength || part.Any(c => char.IsControl(c) || c == '#')))
         {
             return null;
         }
 
-        foreach (char c in trimmed)
-        {
-            if (char.IsControl(c) || c is ',' or '#')
-            {
-                return null;
-            }
-        }
-
-        return trimmed;
+        return string.Join(", ", parts);
     }
+
+    public static bool CanDrawAny(string name, Func<string, bool> canDraw) =>
+        name.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Any(canDraw);
+
+    public static string ChainFor(string family, string defaultFamily) =>
+        string.Equals(family, defaultFamily, StringComparison.OrdinalIgnoreCase) ? DefaultChain : family;
 
     /// <summary>A place's name as the settings file keeps it.</summary>
     /// <param name="place">The place.</param>
@@ -225,8 +226,8 @@ public static class TextFonts
     public static TextFontSet Resolve(string? textFont, IReadOnlyDictionary<string, string>? byPlace, Func<string, bool> canDraw)
     {
         string fallback = DefaultFamily(canDraw);
-        string main = NormalizeName(textFont) is { } chosen && canDraw(chosen) ? chosen : fallback;
-        string For(TextFontPlace place) => FontFor(byPlace, place) is { } own && canDraw(own) ? own : main;
+        string main = NormalizeName(textFont) is { } chosen && CanDrawAny(chosen, canDraw) ? chosen : fallback;
+        string For(TextFontPlace place) => FontFor(byPlace, place) is { } own && CanDrawAny(own, canDraw) ? own : main;
         return new TextFontSet(
             fallback,
             For(TextFontPlace.Cards),

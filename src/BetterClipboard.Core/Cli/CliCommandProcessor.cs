@@ -124,6 +124,7 @@ public sealed class CliCommandProcessor
                 CliCommands.Status => await StatusAsync().ConfigureAwait(false),
                 CliCommands.Prompts => await PromptsAsync(request, cancellationToken).ConfigureAwait(false),
                 CliCommands.Prompt => await PromptAsync(request).ConfigureAwait(false),
+                CliCommands.Export or CliCommands.Import => await TransferAsync(request).ConfigureAwait(false),
                 _ => CliResponse.Fail(CliErrorCodes.BadRequest, $"Unknown command '{request.Command}'. Run 'bclip help'."),
             };
         }
@@ -497,6 +498,41 @@ public sealed class CliCommandProcessor
         return new CliResponse { Ok = true, Item = ToItem(entry), Message = $"{(pinned ? "Pinned" : "Unpinned")} item {entry.Id}." };
     }
 
+    private async Task<CliResponse> TransferAsync(CliRequest request)
+    {
+        if (string.IsNullOrWhiteSpace(request.Path) || !System.IO.Path.IsPathFullyQualified(request.Path))
+        {
+            return CliResponse.Fail(CliErrorCodes.BadRequest, $"{request.Command} needs the path of a file.");
+        }
+
+        if (string.IsNullOrEmpty(request.Password))
+        {
+            return CliResponse.Fail(CliErrorCodes.BadRequest, PinnedTransferException.MessageOf(PinnedTransferError.NoPassword));
+        }
+
+        try
+        {
+            if (request.Command == CliCommands.Export)
+            {
+                int count = await history.ExportPinnedAsync(request.Path, request.Password).ConfigureAwait(false);
+                return count == 0
+                    ? CliResponse.Fail(CliErrorCodes.NotFound, "Nothing is pinned, so there is nothing to export.")
+                    : new CliResponse { Ok = true, Message = $"Exported {count:N0} pinned {(count == 1 ? "item" : "items")} to {request.Path}." };
+            }
+
+            var result = await history.ImportPinnedAsync(request.Path, request.Password).ConfigureAwait(false);
+            return new CliResponse
+            {
+                Ok = true,
+                Message = $"Imported {result.Added:N0} pinned {(result.Added == 1 ? "item" : "items")}; {result.Skipped + result.Updated:N0} already in the history.",
+            };
+        }
+        catch (Exception ex) when (ex is PinnedTransferException or IOException or UnauthorizedAccessException)
+        {
+            return CliResponse.Fail(CliErrorCodes.TransferFailed, ex.Message);
+        }
+    }
+
     /// <summary>
     /// <c>delete</c>: requires an explicit id (or several), or <c>--recent</c>; never defaults to the latest item.
     /// </summary>
@@ -516,7 +552,7 @@ public sealed class CliCommandProcessor
             return failure!;
         }
 
-        await history.DeleteAsync(entry.Id).ConfigureAwait(false);
+        await history.DeleteAsync(entry.Id, recycleFiles: false).ConfigureAwait(false);
         return new CliResponse { Ok = true, Item = ToItem(entry), Message = $"Deleted item {entry.Id}." };
     }
 
@@ -586,7 +622,7 @@ public sealed class CliCommandProcessor
             return failure!;
         }
 
-        var result = await history.ForgetAsync(entry.Id).ConfigureAwait(false);
+        var result = await history.ForgetAsync(entry.Id, recycleFiles: false).ConfigureAwait(false);
         if (result is null)
         {
             // Deleted (or pruned) between the lookup and the queued forget.

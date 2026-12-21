@@ -201,6 +201,15 @@ public static class ThirdPartyCatalog
             Link: new("https://learn.microsoft.com/dotnet/standard/data/sqlite/"),
             Packages: ["Microsoft.Data.Sqlite.Core"]),
 
+        new(
+            Name: "pinyin-data",
+            Role: ThirdPartyRole.Component,
+            Maker: "mozillazg",
+            License: "MIT",
+            Use: "Supplies the pinyin of Chinese characters, for the search box's pinyin search.",
+            Link: new("https://github.com/mozillazg/pinyin-data"),
+            Packages: []),
+
         // Compiled into SQLite3 Multiple Ciphers' native library, so it has no package of its own.
         new(
             Name: "SQLite",
@@ -226,6 +235,15 @@ public static class ThirdPartyCatalog
             Use: "Connects .NET to the SQLite engine.",
             Link: new("https://github.com/ericsink/SQLitePCL.raw"),
             Packages: ["SQLitePCLRaw.core"]),
+
+        new(
+            Name: "Unihan",
+            Role: ThirdPartyRole.Component,
+            Maker: "Unicode, Inc.",
+            License: "Unicode License v3",
+            Use: "Where those readings come from: the Unicode Han character database.",
+            Link: new("https://www.unicode.org/charts/unihan.html"),
+            Packages: []),
 
         // A dependency of the WinUI package: its two DLLs ship, although no BetterClipboard window hosts a WebView2.
         new(

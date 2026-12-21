@@ -256,7 +256,7 @@ public sealed partial class AppController
 
         var current = Settings.Current;
         string defaultFamily = TextFonts.DefaultFamily(IsFontDrawable);
-        if (TextFonts.NormalizeName(current.TextFont) is { } textFont && !IsFontDrawable(textFont))
+        if (TextFonts.NormalizeName(current.TextFont) is { } textFont && !TextFonts.CanDrawAny(textFont, IsFontDrawable))
         {
             lines.Add(list.Contains(textFont)
                 ? $"The text font {textFont} was installed after BetterClipboard started: copied text is drawn in {defaultFamily} until BetterClipboard restarts."
@@ -265,7 +265,7 @@ public sealed partial class AppController
 
         foreach (var place in TextFonts.Places)
         {
-            if (TextFonts.FontFor(current.TextFontsByPlace, place) is { } own && !IsFontDrawable(own))
+            if (TextFonts.FontFor(current.TextFontsByPlace, place) is { } own && !TextFonts.CanDrawAny(own, IsFontDrawable))
             {
                 lines.Add(list.Contains(own)
                     ? $"The font picked for {TextFonts.PlaceName(place)}, {own}, was installed after BetterClipboard started: that place follows the text font until BetterClipboard restarts."

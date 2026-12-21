@@ -98,6 +98,12 @@ internal static class ClipboardFormatRegistry
         return name;
     }
 
+    internal static void ResetForTests()
+    {
+        RegisteredNames.Clear();
+        RegisteredIds.Clear();
+    }
+
     /// <summary>
     /// Resolves a canonical name to a format ID, registering the name when needed.
     /// </summary>

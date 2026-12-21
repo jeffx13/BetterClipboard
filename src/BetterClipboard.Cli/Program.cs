@@ -84,6 +84,18 @@ internal static class Program
             request = request with { Text = ConsoleText.TrimOneTrailingNewline(await ConsoleText.ReadStdinAsync().ConfigureAwait(false)) };
         }
 
+        if (request.Command is CliCommands.Export or CliCommands.Import)
+        {
+            request = request with { Path = Path.GetFullPath(request.Path!) };
+            var password = await ReadPasswordAsync(invocation.PasswordFromStdin, confirm: request.Command == CliCommands.Export).ConfigureAwait(false);
+            if (password is null)
+            {
+                return CliExitCodes.Usage;
+            }
+
+            request = request with { Password = password };
+        }
+
         // Fail fast with a clear message when the user has not opted in (the pipe would not exist anyway).
         // An unreadable settings file (app mid-save) is "unknown": fall through and let the pipe decide.
         // The package family name makes bclip from the Microsoft Store package read the folder that edition's app recorded:
@@ -139,6 +151,77 @@ internal static class Program
         }
 
         return await EmitAsync(invocation, response, cancel.Token).ConfigureAwait(false);
+    }
+
+    private static async Task<string?> ReadPasswordAsync(bool fromStdin, bool confirm)
+    {
+        string? password;
+        if (fromStdin)
+        {
+            if (!Console.IsInputRedirected)
+            {
+                await stderr.WriteLineAsync("bclip: --password-stdin needs the password piped in (echo ... | bclip export FILE --password-stdin).").ConfigureAwait(false);
+                return null;
+            }
+
+            using var reader = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false), detectEncodingFromByteOrderMarks: true);
+            password = (await reader.ReadLineAsync().ConfigureAwait(false))?.TrimEnd('\r');
+        }
+        else if (Console.IsInputRedirected)
+        {
+            await stderr.WriteLineAsync("bclip: the password is read from standard input only with --password-stdin; run bclip in a terminal to type it at a prompt.").ConfigureAwait(false);
+            return null;
+        }
+        else
+        {
+            password = await PromptHiddenAsync("Password: ").ConfigureAwait(false);
+            if (confirm && password is { Length: > 0 } && password != await PromptHiddenAsync("Password again: ").ConfigureAwait(false))
+            {
+                await stderr.WriteLineAsync("bclip: the two passwords differ.").ConfigureAwait(false);
+                return null;
+            }
+        }
+
+        if (string.IsNullOrEmpty(password))
+        {
+            await stderr.WriteLineAsync("bclip: a password is needed.").ConfigureAwait(false);
+            return null;
+        }
+
+        return password;
+    }
+
+    private static async Task<string?> PromptHiddenAsync(string prompt)
+    {
+        await stderr.WriteAsync(prompt).ConfigureAwait(false);
+        await stderr.FlushAsync().ConfigureAwait(false);
+        var typed = new StringBuilder();
+        while (true)
+        {
+            var key = Console.ReadKey(intercept: true);
+            if (key.Key == ConsoleKey.Enter)
+            {
+                break;
+            }
+
+            if (key.Key == ConsoleKey.Escape)
+            {
+                typed.Clear();
+                break;
+            }
+
+            if (key.Key == ConsoleKey.Backspace && typed.Length > 0)
+            {
+                typed.Length--;
+            }
+            else if (!char.IsControl(key.KeyChar))
+            {
+                typed.Append(key.KeyChar);
+            }
+        }
+
+        await stderr.WriteLineAsync().ConfigureAwait(false);
+        return typed.ToString();
     }
 
     /// <summary>

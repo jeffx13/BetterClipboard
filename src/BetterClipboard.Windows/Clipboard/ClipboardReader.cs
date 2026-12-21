@@ -8,7 +8,7 @@ namespace BetterClipboard.Windows.Clipboard;
 /// <summary>Outcome of reading the clipboard.</summary>
 /// <param name="Formats">Copied formats in enumeration (replay) order.</param>
 /// <param name="ExcludedByProducer">The producer marked the copy private (password managers); nothing was copied.</param>
-internal sealed record ClipboardReadResult(IReadOnlyList<ClipFormatData> Formats, bool ExcludedByProducer);
+internal sealed record ClipboardReadResult(IReadOnlyList<ClipFormatData> Formats, bool ExcludedByProducer, bool PlainTextOnly = false);
 
 /// <summary>
 /// Copies clipboard content into managed memory. Every method requires the clipboard to be <b>open</b>
@@ -44,8 +44,15 @@ internal static class ClipboardReader
 
         // Snapshot the enumeration once; order = producer's order of descriptiveness (+ synthesized tail).
         var available = new List<(uint Id, string Name)>();
+        bool plainTextOnly = true;
         for (uint id = EnumClipboardFormats(0); id != 0; id = EnumClipboardFormats(id))
         {
+            if (id is not (ClipboardFormatRegistry.CF_UNICODETEXT or ClipboardFormatRegistry.CF_TEXT
+                or ClipboardFormatRegistry.CF_OEMTEXT or ClipboardFormatRegistry.CF_LOCALE))
+            {
+                plainTextOnly = false;
+            }
+
             if (ClipboardFormatRegistry.IsHandleFormat(id))
             {
                 continue;
@@ -102,7 +109,7 @@ internal static class ClipboardReader
         }
 
         var formats = chosen.OrderBy(c => c.Order).Select(c => c.Data).ToList();
-        return new ClipboardReadResult(formats, ExcludedByProducer: false);
+        return new ClipboardReadResult(formats, ExcludedByProducer: false, plainTextOnly);
     }
 
     /// <summary>

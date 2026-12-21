@@ -89,6 +89,8 @@ public sealed partial class AppController
     /// <summary>The page that lists every release, for "Open download page" and "View on GitHub".</summary>
     public Uri ReleasesPage => updateSource.ReleasesPage;
 
+    internal static bool UpdatedThroughApps => true;
+
     /// <summary>Where the installer of an approved update writes what it did.</summary>
     public string UpdateLogPath => Path.Combine(paths.LogDirectory, UpdateLogFileName);
 
@@ -105,6 +107,12 @@ public sealed partial class AppController
         {
             AppLog.Info("Updates: this copy is the Microsoft Store edition; the Store updates it, and BetterClipboard itself asks nobody about updates.");
             RegisterRestartAfterStoreUpdate();
+            return;
+        }
+
+        if (UpdatedThroughApps)
+        {
+            AppLog.Info("Updates: this fork is updated through Apps (apps update betterclipboard); BetterClipboard itself asks nobody about updates.");
             return;
         }
 

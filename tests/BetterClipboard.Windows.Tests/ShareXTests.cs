@@ -660,6 +660,7 @@ public sealed class ShareXScreenshotWatcherTests : IDisposable
 /// Tests for <see cref="ShareXIntegration"/> over a real history service: the catch-up marker's life cycle
 /// (first activation, restart catch-up, off clears it) and the not-installed case.
 /// </summary>
+[Collection(SqlitePoolsCollection.Name)]
 public sealed class ShareXIntegrationTests : IAsyncLifetime
 {
     private readonly string temp = Path.Combine(Path.GetTempPath(), "BetterClipboard.Tests", Guid.NewGuid().ToString("N"));

@@ -311,6 +311,7 @@ Windows 只记得你最近 26 条 Win+R 命令。BetterClipboard 会把你用 <k
 | `bclip wait [-t 60]` | 等待你复制内容，然后输出它 |
 | `bclip prompts [words…] [-a claude\|codex] [--all]` | 你归档的 Claude Code 和 Codex 提示词，最新的在前，每段文字一行（`--all`：每次发送一行）；提供的词用于搜索 |
 | `bclip prompt ID [-o FILE]` | 一条归档的提示词，与你发送时完全一致 |
+| `bclip export FILE` · `import FILE` | 把固定项目保存到用密码加密的文件，或从这样的文件添加；密码会提示输入，也可用 `--password-stdin` 读取 |
 | `bclip status` | 版本、项目数量、归档的提示词、采集统计 |
 
 使用 `pwsh`、`cmd`、`claude`、`codex` 和 `everything` 筛选器时，`bclip list` 显示你从这些标签页粘贴、复制或保留的内容。提示词本身在 `bclip prompts` 中。

@@ -145,7 +145,7 @@ public sealed partial class SettingsCard : ContentControl
             return;
         }
 
-        var highlighter = new TextHighlighter { Background = brush };
+        var highlighter = new TextHighlighter { Background = brush, Foreground = block.Foreground };
         foreach (var span in spans)
         {
             if (span.Start >= 0 && span.Length > 0 && span.Start + span.Length <= length)
