@@ -52,7 +52,14 @@ public partial class App : Application
         // A tray utility must survive closing its last window; only "Exit" ends the process.
         DispatcherShutdownMode = DispatcherShutdownMode.OnExplicitShutdown;
         UnhandledException += OnUnhandledException;
-        AppDomain.CurrentDomain.UnhandledException += (_, e) => AppLog.Error("Unhandled exception (process terminating).", e.ExceptionObject as Exception);
+        AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+        {
+            AppLog.Error("Unhandled exception (process terminating).", e.ExceptionObject as Exception);
+
+            // The crash's error report (CLAUDE.md §2.86), kept for the next start to offer or send; nothing when reports
+            // are off. After the log line: should writing the report fail too, the log still says what happened.
+            ErrorReportCapture.SaveUnhandled(e.ExceptionObject as Exception);
+        };
         TaskScheduler.UnobservedTaskException += (_, e) =>
         {
             AppLog.Error("Unobserved task exception.", e.Exception);
@@ -121,7 +128,10 @@ public partial class App : Application
                     controller!.ExitOnRequest();
                     break;
                 default:
-                    controller!.ShowSettings();
+                    // A plain second launch: Settings, or the error reports that wait for the user's answer. The Microsoft
+                    // Store edition's failure notification arrives here too: Windows turns its click into a launch of the
+                    // packaged app, which hands it over to this copy (CLAUDE.md §2.86).
+                    controller!.ShowForLaunch();
                     break;
             }
         }));

@@ -91,6 +91,7 @@ public sealed partial class SettingsWindow : Window
         controller.ForgottenChanged += OnForgottenChanged;
         controller.UpdateStatusChanged += OnUpdateStatusChanged;
         controller.FontsChanged += OnFontsChanged;
+        controller.CopiedTextFontsChanged += OnCopiedTextFontsChanged;
         controller.Settings.Changed += OnSettingsChanged;
         Closed += OnClosed;
         Activated += OnActivated;
@@ -237,6 +238,7 @@ public sealed partial class SettingsWindow : Window
         controller.ForgottenChanged -= OnForgottenChanged;
         controller.UpdateStatusChanged -= OnUpdateStatusChanged;
         controller.FontsChanged -= OnFontsChanged;
+        controller.CopiedTextFontsChanged -= OnCopiedTextFontsChanged;
         controller.Settings.Changed -= OnSettingsChanged;
         Activated -= OnActivated;
         CloseSearch();
@@ -344,8 +346,14 @@ public sealed partial class SettingsWindow : Window
         wantListening = true;
         try
         {
-            recorder ??= CreateRecorder();
-            await recorder.StartAsync();
+            // Made once for the window, through CreateOnce: the recorder's constructor waits on this thread for its hook
+            // thread's window, and that wait lets the other of this method's two callers run inside it (a click into the box
+            // of an inactive window raises the activation and the focus together). With ??= that second call made a recorder
+            // of its own, which the first one's assignment then replaced: still hooked and listening, and stopped by nobody,
+            // it went on taking the Ctrl, Alt and Win shortcuts typed anywhere in Settings once the box lost focus, so they did
+            // nothing, until the process ended (HookOwnerSourceTests).
+            var active = BetterClipboard.Windows.Interop.CreateOnce.Get(ref recorder, CreateRecorder, extra => _ = Task.Run(extra.Dispose));
+            await active.StartAsync();
             if (wantListening)
             {
                 ViewModel.BeginHotkeyListening();
@@ -353,7 +361,7 @@ public sealed partial class SettingsWindow : Window
             else
             {
                 // Focus or activation went away while the hook was being installed: take it out again.
-                await recorder.StopAsync();
+                await active.StopAsync();
             }
         }
         catch (Exception ex)
@@ -490,6 +498,11 @@ public sealed partial class SettingsWindow : Window
     /// <param name="e">Unused.</param>
     private void OnFontsChanged(object? sender, EventArgs e) => ViewModel.RefreshTextFonts();
 
+    /// <summary>The cards' font changed (a pick here, or a font installed or removed): What cards show's samples take it.</summary>
+    /// <param name="sender">Controller.</param>
+    /// <param name="e">Unused.</param>
+    private void OnCopiedTextFontsChanged(object? sender, EventArgs e) => ViewModel.RefreshCardSampleFonts();
+
     /// <summary>The Screenshots folder watch started or stopped, the folder or Snipping Tool changed, or a screenshot came in: refresh its card.</summary>
     /// <param name="sender">Controller.</param>
     /// <param name="e">Event data.</param>
@@ -570,10 +583,10 @@ public sealed partial class SettingsWindow : Window
     /// <param name="e">Event data.</param>
     private void OnCommandLineStatusChanged(object? sender, EventArgs e) => ViewModel.RefreshCommandLineStatus();
 
-    /// <summary>"Add to PATH" on the command-line card.</summary>
+    /// <summary>"Add to PATH" on the command-line card (the change runs on a thread-pool thread: the view model says why).</summary>
     /// <param name="sender">Button.</param>
     /// <param name="e">Event data.</param>
-    private void AddCommandLineToPath_Click(object sender, RoutedEventArgs e) => ViewModel.AddCommandLineToPath();
+    private async void AddCommandLineToPath_Click(object sender, RoutedEventArgs e) => await ViewModel.AddCommandLineToPathAsync();
 
     /// <summary>
     /// Shortcuts re-applied: refresh the rows, and re-install the recorder's hook while the box listens — the shortcuts'

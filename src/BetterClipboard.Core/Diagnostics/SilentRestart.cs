@@ -23,6 +23,15 @@ public sealed record SilentRestartState
     /// </summary>
     public bool LanguageWouldBeAsked { get; init; }
 
+    /// <summary>
+    /// A new process would show the error-report question (CLAUDE.md §2.86: never answered yet), which, like the language
+    /// picker, is a window: so no restart happens at all until it is answered.
+    /// </summary>
+    public bool ErrorReportQuestionWouldBeAsked { get; init; }
+
+    /// <summary>The error-report window is open (the question, or a report offered after a failure).</summary>
+    public bool ErrorReportWindowOpen { get; init; }
+
     /// <summary>Settings is open (again): its memory is in use.</summary>
     public bool SettingsOpen { get; init; }
 
@@ -75,9 +84,9 @@ public enum SilentRestartDecision
 /// key is in the middle of something; the restart waits for the next short pause.
 /// </para>
 /// <para>
-/// <b>Never</b> while Settings, the language picker or the panel shows, while an update installs (its installer
-/// restarts the app itself), or while a command-line request is served. And never when the new process would ask for a
-/// language: that would open a window.
+/// <b>Never</b> while Settings, the language picker, the error-report window or the panel shows, while an update installs
+/// (its installer restarts the app itself), or while a command-line request is served. And never when the new process
+/// would ask for a language or about error reports: that would open a window.
 /// </para>
 /// </remarks>
 public static class SilentRestartRules
@@ -113,7 +122,7 @@ public static class SilentRestartRules
     public static string? WaitingFor(SilentRestartState state)
     {
         ArgumentNullException.ThrowIfNull(state);
-        if (!state.SettingsUsed || state.Exiting || state.LanguageWouldBeAsked)
+        if (!state.SettingsUsed || state.Exiting || state.LanguageWouldBeAsked || state.ErrorReportQuestionWouldBeAsked)
         {
             return NotNeededReason;
         }
@@ -121,6 +130,7 @@ public static class SilentRestartRules
         // Ordered from the most to the least lasting reason, so the log names what really holds the restart back.
         return state.SettingsOpen ? "Settings is open"
             : state.LanguagePickerOpen ? "the language picker is open"
+            : state.ErrorReportWindowOpen ? "the error report window is open"
             : state.PanelOpen ? "the panel is open"
             : state.UpdateInProgress ? "an update is being installed"
             : state.CommandLineRequests > 0 ? "a command-line request is being served"
@@ -144,6 +154,10 @@ public static class SilentRestartRules
         return state.Exiting ? "the app is exiting"
             : state.SettingsOpen ? "Settings opened"
             : state.LanguagePickerOpen ? "the language picker opened"
+
+            // It opens by itself after a failure (CLAUDE.md §2.86): exiting under it would close it unanswered, and the new
+            // process of a silent restart never offers a kept report.
+            : state.ErrorReportWindowOpen ? "the error report window opened"
             : state.PanelOpen ? "the panel opened"
             : state.UpdateInProgress ? "an update began"
             : state.CommandLineRequests > 0 ? "a command-line request came in"

@@ -294,7 +294,10 @@ public sealed partial class AppController
     {
         paths.EnsureCreated();
         AppLog.Initialize(paths.LogDirectory);
-        string restarted = options.IsSilentRestart ? ", restarted silently after Settings" : options.RestartAfter is null ? string.Empty : ", restarted from Settings";
+        string restarted = options.IsSilentRestart ? ", restarted silently after Settings"
+            : options.IsStoreUpdateStart && options.StoreUpdate is { } switched
+                ? $", started by the Store update switch from {Core.Updates.StoreUpdateRestart.VersionOf(switched.FromFullName)} (attempt {switched.Attempt})"
+            : options.RestartAfter is null ? string.Empty : ", restarted from Settings";
         string edition = IsStoreEdition ? $", Microsoft Store edition {PackageIdentity.FullName}" : string.Empty;
 
         // Program.Main took the lock over from an older copy before the log existed (it writes to the same file): said here.
@@ -463,9 +466,10 @@ public sealed partial class AppController
         monitor.Captured += (_, capture) => history.TryEnqueueCapture(capture);
         trimWriteBack = new TrimWriteBack(history, monitor);
 
-        // A silent restart hands over the old process's last clipboard state: a copy made while neither listened is read
-        // now (CLAUDE.md §2.46). Any other start leaves what is on the clipboard alone, as always.
-        monitor.Start(options.IsSilentRestart ? options.ClipboardSequence : null);
+        // A silent restart and the Store update switch hand over the old process's last clipboard state: a copy made while
+        // neither listened is read now (CLAUDE.md §2.46, §2.47; the switch's gap lasts seconds). Any other start leaves what is
+        // on the clipboard alone, as always.
+        monitor.Start(options.ReplacesRunningCopy ? options.ClipboardSequence : null);
 
         // Located on a pool thread (registry + a few small files); the tab appears once it is found.
         shareX = new ShareXIntegration(history, () => Settings.Current.MaxItemSizeMB * 1024L * 1024L)
@@ -541,16 +545,18 @@ public sealed partial class AppController
             FollowSignInEntry();
         }
 
-        // Not after a silent restart: the old process was capturing until a moment ago, and the clipboard hand-over above
-        // reads a copy made in between; the import would only repeat the start's work, on CPU the user may notice.
-        if (settings.Current.ImportWindowsHistoryOnStartup && !options.IsSilentRestart)
+        // Not after a silent restart or the Store update switch: the old process was capturing until a moment ago, and the
+        // clipboard hand-over above reads a copy made in between; the import would only repeat the start's work, on CPU the
+        // user may notice.
+        if (settings.Current.ImportWindowsHistoryOnStartup && !options.ReplacesRunningCopy)
         {
             _ = ImportWindowsHistoryAsync();
         }
 
         // Pictures "Save to temp and" wrote that the setting no longer keeps (AppController.ImageFiles.cs). Not after a silent
-        // restart: that is no start the user made, and with the setting at 0 it would delete a file pasted a moment ago.
-        if (!options.IsSilentRestart)
+        // restart or the Store update switch: neither is a start the user made, and with the setting at 0 it would delete a
+        // file pasted a moment ago.
+        if (!options.ReplacesRunningCopy)
         {
             CleanTemporaryPictures();
         }
@@ -562,6 +568,10 @@ public sealed partial class AppController
         // Settings › App › Keep the panel in memory: logged, and with a keep time its timer counts from the start until the
         // first use (the start's reclaim above trims when the keep time is shorter).
         ApplyPanelMemorySetting(atStart: true);
+
+        // Error reports (AppController.ErrorReports.cs, CLAUDE.md §2.86): before crash recovery, whose watcher learns where to
+        // keep a freeze's report from here. The question itself waits for the end of the start, below.
+        StartErrorReports();
 
         // Once everything a crash would take down runs (AppController.CrashRecovery.cs, CLAUDE.md §2.85), and before the
         // language question: a crash while the picker waits is recovered too.
@@ -577,13 +587,23 @@ public sealed partial class AppController
             return;
         }
 
+        // The error-report question (CLAUDE.md §2.86), once, at the first start of the version that brings it, a background
+        // start included, as the language picker does: the start waits for it like for the picker, then goes on as below.
+        if (ErrorReportQuestionDue)
+        {
+            _ = AskAboutErrorReportsThenContinueAsync(showSettingsAfter: !options.Background, restorePanel: options.RestorePanel);
+            return;
+        }
+
         // The panel is otherwise built on the first Win+V, and keys typed during those few hundred milliseconds went to the
         // app underneath: build and render it now, once the startup work has settled (ClipboardFlyout.WarmUp).
         _ = WarmUpFlyoutAsync();
 
+        // A start by hand opens Settings, or the error reports that wait for the user's answer (AppController.ErrorReports.cs,
+        // CLAUDE.md §2.86): such a start shows no failure notification of its own.
         if (!options.Background)
         {
-            ShowSettings();
+            ShowForLaunch();
         }
 
         // The crash watcher's start when the panel was on screen at the crash (AppController.CrashRecovery.cs, CLAUDE.md
@@ -610,17 +630,27 @@ public sealed partial class AppController
     /// <returns>A task completing once startup continued; failures are logged, never thrown (the app then follows Windows' language).</returns>
     private async Task AskForLanguageAsync(bool showSettingsAfter, bool afterUpdate)
     {
-        // Not past a picker that Windows closed: the exit it asked for is queued, and Settings must not open meanwhile.
+        // Not past a picker that Windows or another program closed: the exit it asked for is queued, and Settings must not
+        // open meanwhile. ClosingDown, not exiting alone: a close request taken elsewhere (the tray icon hearing Windows)
+        // may still wait in the queue while the user's own choice was saved.
         bool goOn = await PickLanguageAsync(afterUpdate);
-        if (!goOn || exiting)
+        if (!goOn || ClosingDown)
         {
             return;
         }
 
+        // The error-report question comes right after the language is chosen, worded in it (CLAUDE.md §2.86): one window at a
+        // time, both before the panel and Settings are built.
+        if (ErrorReportQuestionDue && (!await AskAboutErrorReportsAsync() || ClosingDown))
+        {
+            return;
+        }
+
+        // Settings, or the error reports that wait for an answer (ShowForLaunch), as at the end of any start by hand.
         _ = WarmUpFlyoutAsync();
         if (showSettingsAfter)
         {
-            ShowSettings();
+            ShowForLaunch();
         }
     }
 
@@ -633,15 +663,18 @@ public sealed partial class AppController
     /// <returns>
     /// A task giving whether the start goes on: <see langword="true"/> once the choice is saved, and also after a failure
     /// (logged, never thrown: the app then follows Windows' language and asks again at the next start);
-    /// <see langword="false"/> when the picker closed through an exit, or because Windows ended the app or the session
-    /// while it showed. Neither saves anything, and both leave an exit under way that the caller must not run ahead of
-    /// (check the exiting state too).
+    /// <see langword="false"/> when the picker closed through an exit, because Windows ended the app or the session
+    /// while it showed, or because another program closed it. None saves anything, and each leaves an exit under way
+    /// (or queued) that the caller must not run ahead of (check <see cref="ClosingDown"/> too).
     /// </returns>
     /// <remarks>
-    /// <b>Windows' close is no answer</b> (CLAUDE.md §2.82): before an update or removal of the Microsoft Store edition, or a
-    /// sign-out, WinUI closes the picker like its close button, which counts as a choice. The picker tells the two apart
-    /// (<see cref="LanguageWindow.ClosedByWindows"/>); this method then saves nothing, so the question stays unanswered,
-    /// and asks for the exit itself, because during the Store edition's setup no tray icon exists yet to hear Windows.
+    /// <b>A close from outside is no answer</b> (CLAUDE.md §2.82): before an update or removal of the Microsoft Store
+    /// edition, or a sign-out, WinUI closes the picker like its close button, which counts as a choice; Task Manager's
+    /// <em>End task</em>, <c>taskkill</c> without <c>/F</c> and a script's <c>CloseMainWindow</c> close it the same way.
+    /// The picker tells those apart from the user's close (<see cref="LanguageWindow.ClosedFromOutside"/>); this method
+    /// then saves nothing, so the question stays unanswered, and asks for the exit itself, because during the Store
+    /// edition's setup no tray icon exists yet to hear Windows, and Task Manager ends a process whose windows are gone
+    /// 40 to 50 ms later anyway.
     /// </remarks>
     private async Task<bool> PickLanguageAsync(bool afterUpdate)
     {
@@ -664,13 +697,23 @@ public sealed partial class AppController
                 return false;
             }
 
-            // Closed by Windows ending the app or the session: nobody chose, so nothing is saved either. The exit is asked
-            // for here as well (taken once, whoever asks first): the tray icon may not exist yet, or may hear Windows only
-            // after WinUI closed this window. Its queued exit runs next; the caller must not show anything meanwhile.
-            if (picker.ClosedByWindows)
+            // Closed by Windows ending the app or the session, or by another program: nobody chose, so nothing is saved
+            // either. The exit is asked for here as well (taken once, whoever asks first): the tray icon may not exist yet,
+            // or may hear Windows only after WinUI closed this window, and another program's close reaches no other window.
+            // Its queued exit runs next; the caller must not show anything meanwhile.
+            if (picker.ClosedFromOutside)
             {
-                AppLog.Info("Windows closed the language picker (it is ending BetterClipboard or the session: an update, a removal, a sign-out): nothing was chosen, so nothing is saved, and the next start asks again.");
-                TakeCloseRequest("the language picker's window", cameEarlier: false);
+                if (picker.ClosedByAnotherProgram)
+                {
+                    AppLog.Info("Another program closed the language picker (Task Manager's End task, taskkill, a script's CloseMainWindow): nothing was chosen, so nothing is saved, BetterClipboard exits, and the next start asks again.");
+                    TakeCloseRequest("another program closed the language picker's window", cameEarlier: false);
+                }
+                else
+                {
+                    AppLog.Info("Windows closed the language picker (it is ending BetterClipboard or the session: an update, a removal, a sign-out): nothing was chosen, so nothing is saved, and the next start asks again.");
+                    TakeCloseRequest("the language picker's window", cameEarlier: false);
+                }
+
                 return false;
             }
 
@@ -708,7 +751,7 @@ public sealed partial class AppController
             await Task.Delay(FlyoutWarmUpDelay).ConfigureAwait(false);
             ui.TryEnqueueGuarded(DispatcherQueuePriority.Low, () =>
             {
-                if (!exiting && flyout is null)
+                if (!ClosingDown && flyout is null)
                 {
                     EnsureFlyout().WarmUp();
                 }
@@ -726,7 +769,7 @@ public sealed partial class AppController
     /// <param name="context">Where the user was.</param>
     public void ShowFlyout(ForegroundContext context)
     {
-        if (exiting)
+        if (ClosingDown)
         {
             return;
         }
@@ -794,7 +837,7 @@ public sealed partial class AppController
     /// </summary>
     private void RefreshTabSourcesAfterSummon()
     {
-        if (exiting)
+        if (ClosingDown)
         {
             return;
         }
@@ -815,7 +858,7 @@ public sealed partial class AppController
     /// <summary>Opens (or focuses) the settings window.</summary>
     public void ShowSettings()
     {
-        if (exiting)
+        if (ClosingDown)
         {
             return;
         }
@@ -977,22 +1020,64 @@ public sealed partial class AppController
     /// the panel, which would otherwise cover it.
     /// </summary>
     /// <param name="path">An absolute path.</param>
-    /// <returns><see langword="true"/> when Everything took the request.</returns>
-    public bool ShowInEverything(string path)
+    /// <returns>
+    /// A task giving <see langword="true"/> when Everything took the request; <see langword="false"/> when Everything is
+    /// not available, could not be asked or started (logged), or the app exited meanwhile.
+    /// </returns>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="path"/> is empty or white space (<see cref="ArgumentNullException"/> when <see langword="null"/>);
+    /// through the returned task, like every failure of an async method.
+    /// </exception>
+    /// <remarks>
+    /// The request goes out from a thread-pool thread, never the UI thread: a running Everything is sent its command line
+    /// with <c>SendMessageTimeout</c>, which waits up to 2 s for one that is slow to answer, and a stopped one is started
+    /// through the shell, whose own message loop must not run inside a XAML event (CLAUDE.md §4). Both held the panel's
+    /// thread until 2026-12-13. The panel goes away once the request was taken, after it as before (Everything is
+    /// allowed to the foreground first), and not while the app is closing down: its windows are going anyway.
+    /// </remarks>
+    public async Task<bool> ShowInEverythingAsync(string path)
     {
-        if (everything?.ShowInEverything(path) != true)
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        bool shown = false;
+        if (everything is { } integration)
+        {
+            try
+            {
+                shown = await Task.Run(() => integration.ShowInEverything(path)).ConfigureAwait(true);
+            }
+            catch (ObjectDisposedException)
+            {
+                // The app exited while the request waited for the pool, and its exit disposed Everything's client.
+                return false;
+            }
+        }
+
+        if (!shown)
         {
             AppLog.Info("Show in Everything: Everything is not available.");
             return false;
         }
 
-        flyout?.Dismiss(restoreFocus: false);
+        if (!ClosingDown)
+        {
+            flyout?.Dismiss(restoreFocus: false);
+        }
+
         return true;
     }
 
     /// <summary>Starts the installed (or last seen) Everything in the background, from the tab's "not running" state.</summary>
-    /// <returns><see langword="true"/> when started.</returns>
-    public bool StartEverything() => everything?.StartEverything() == true;
+    /// <returns>
+    /// A task giving <see langword="true"/> when Everything was started; <see langword="false"/> when no Everything is
+    /// known, or its start failed (logged by the integration).
+    /// </returns>
+    /// <remarks>
+    /// Started from a thread-pool thread: a start through the shell runs Windows' own message loop, which must not run
+    /// inside the button's click on the UI thread (CLAUDE.md §4), and looking whether the program is still there is a
+    /// read of the disk.
+    /// </remarks>
+    public async Task<bool> StartEverythingAsync() =>
+        everything is { } integration && await Task.Run(() => integration.StartEverything()).ConfigureAwait(true);
 
     /// <summary>Stores formats of a pick as an Everything item through the history worker.</summary>
     /// <param name="formats">What to store (the file, or its path as text).</param>
@@ -1266,8 +1351,26 @@ public sealed partial class AppController
     }
 
     /// <summary>Opens the data folder in Explorer.</summary>
-    public void OpenDataFolder() =>
-        Process.Start(new ProcessStartInfo("explorer.exe", $"\"{paths.DataDirectory}\"") { UseShellExecute = true })?.Dispose();
+    /// <remarks>
+    /// Started from a thread-pool thread and not awaited: a start through the shell runs Windows' own message loop, which
+    /// must not run inside the button's click on the UI thread (CLAUDE.md §4). A failure is logged.
+    /// </remarks>
+    public void OpenDataFolder()
+    {
+        string folder = paths.DataDirectory;
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo("explorer.exe", $"\"{folder}\"") { UseShellExecute = true })?.Dispose();
+            }
+            catch (Exception ex)
+            {
+                // Nothing is waiting for this start: a failure that escaped would only reach the unobserved-task log.
+                AppLog.Warn($"Opening the data folder in Explorer failed: {ex.Message}");
+            }
+        });
+    }
 
     /// <summary>
     /// Restarts BetterClipboard: Settings' <em>Restart now</em>, after the interface language changed (XAML words a window
@@ -1281,12 +1384,19 @@ public sealed partial class AppController
     /// left no BetterClipboard behind would silently stop recording copies.
     /// </returns>
     /// <remarks>
+    /// <para>
     /// Capture pauses for the second or two between the two processes: a copy made in that moment is not recorded (it is
     /// still on the clipboard, and Windows' own history has it).
+    /// </para>
+    /// <para>
+    /// The new process is started from a thread-pool thread and awaited: a start through the shell runs Windows' own
+    /// message loop, which must not run inside Settings' click on the UI thread (CLAUDE.md §4). Its failures still come
+    /// back here, so a restart that did not start keeps this process running.
+    /// </para>
     /// </remarks>
     public async Task<bool> RestartAsync()
     {
-        if (exiting)
+        if (ClosingDown)
         {
             return false;
         }
@@ -1304,7 +1414,8 @@ public sealed partial class AppController
                 UseShellExecute = true,
                 WorkingDirectory = AppContext.BaseDirectory,
             };
-            Process.Start(start)?.Dispose();
+            // From the pool (the remarks say why); the await hands a failure to the catch below unwrapped.
+            await Task.Run(() => Process.Start(start)?.Dispose()).ConfigureAwait(true);
         }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
         {
@@ -1335,6 +1446,16 @@ public sealed partial class AppController
         // again, whatever the exit code turns out to be (AppController.CrashRecovery.cs).
         StopCrashRecovery();
 
+        // A Store update switch under way is called off unless it said go, so its helper never starts a BetterClipboard this
+        // exit did not hand over to it; one that said go is this exit's reason, and its helper waits for it to end
+        // (AppController.StoreUpdate.cs).
+        StopStoreUpdates();
+
+        // Then the deadline (AppController.CloseRequest.cs): an exit that stalls from here on ends the process 15 s from now,
+        // so that neither Windows (which would count a hang) nor a new start (which only signals this instance) waits on it.
+        // A close request started it already, with its own reason; this call then keeps that one.
+        StartExitDeadline("Exit, --exit, an update's installer, a restart or the setup's Quit");
+
         // Release the shortcut first so Win+V instantly belongs to Windows again.
         hotkeys?.Dispose();
 
@@ -1349,6 +1470,10 @@ public sealed partial class AppController
         // No more requests to GitHub, and a download in flight is cancelled. An installer that asked for this exit keeps
         // running: it waits for this process to end before it replaces the files.
         await DisposeUpdatesAsync();
+
+        // Nor to the error-report Worker: a send in flight is cancelled (the report stays for the next start), and an open
+        // error-report window closes (AppController.ErrorReports.cs).
+        StopErrorReports();
 
         // Stop answering bclip before the history it reads from is drained and disposed.
         await SetCommandLineAsync(enabled: false);
@@ -1419,7 +1544,7 @@ public sealed partial class AppController
     {
         // An exit (or a silent restart's hand-over) is under way: building the panel now would race its teardown. During a
         // silent restart the new process holds the shortcuts by then and opens the panel itself (RestartBridge).
-        if (exiting)
+        if (ClosingDown)
         {
             return;
         }
@@ -1582,7 +1707,7 @@ public sealed partial class AppController
     /// <param name="window">The window (never 0, never one of this process's, never the taskbar, Start or Alt+Tab).</param>
     internal void NoteForeignForeground(nint window)
     {
-        if (exiting || window == 0 || flyout is not { IsOpen: true, StaysOpen: true })
+        if (ClosingDown || window == 0 || flyout is not { IsOpen: true, StaysOpen: true })
         {
             return;
         }
@@ -1650,8 +1775,9 @@ public sealed partial class AppController
     internal nint PasteTargetWindow => pasteTarget?.TargetWindow ?? 0;
 
     /// <summary>
-    /// Whether <see cref="ExitAsync"/> has begun: the integrations and then the history are being stopped. The panel
-    /// starts no list load from then on (<c>FlyoutViewModel.ReloadAsync</c>).
+    /// Whether the app is on its way out (<see cref="ClosingDown"/>): <see cref="ExitAsync"/> has begun, and the
+    /// integrations and then the history are being stopped, or an exit was asked for and is queued. The panel starts no list
+    /// load from then on (<c>FlyoutViewModel.ReloadAsync</c>).
     /// </summary>
     /// <remarks>
     /// Why the panel needs to know: a stopping integration still announces its last status change, and a panel that is in
@@ -1660,7 +1786,7 @@ public sealed partial class AppController
     /// panel in the Cmd tab), although nothing was wrong. A panel that opens in the tab last chosen is in such a tab far
     /// more often than one that always opened in "All".
     /// </remarks>
-    internal bool IsExiting => exiting;
+    internal bool IsExiting => ClosingDown;
 
     /// <summary>Capture options for the clipboard thread, from the current settings snapshot.</summary>
     /// <returns>The options.</returns>
@@ -1787,9 +1913,17 @@ public sealed partial class AppController
                 ApplyCrashRecoverySetting(next);
             }
 
+            // Idempotent too: Settings › Privacy › Error reports: the crash capture follows the answer, and "Don't send"
+            // deletes what was kept (AppController.ErrorReports.cs).
+            if (!exiting)
+            {
+                ApplyErrorReportSetting(next);
+            }
+
             // Idempotent too: the header's buttons follow Settings › Buttons in the panel, the pin its state, and a pinned
-            // panel starts or stops following the window in front (ClipboardFlyout.KeepOpen.cs). The cards show the lines
-            // Settings › Lines per card asks for, and draw their titles bold or not as Settings › Card titles says, also while
+            // panel starts or stops following the window in front (ClipboardFlyout.KeepOpen.cs). The cards show the parts
+            // Settings › What cards show leaves ticked and the lines Settings › Lines per card asks for, and draw their titles
+            // bold or not as Settings › Card titles says, also while
             // the panel shows (ClipboardFlyout.TextPreview.cs). Always open in All, turned on while the panel is closed, sends
             // it back to All at once (ClipboardFlyout.Navigation.cs). A peek switched off in Settings › Panel › Peek on hover
             // stops waiting at once, and the change is logged (ClipboardFlyout.HoverPeek.cs). The fonts copied text is drawn in
@@ -1798,6 +1932,7 @@ public sealed partial class AppController
             if (!exiting)
             {
                 flyout?.ApplyHeaderButtons();
+                flyout?.ApplyCardParts();
                 flyout?.ApplyCardLines();
                 flyout?.ApplyCardTitles();
                 ApplyPictureTextSettings(next);
@@ -2013,13 +2148,23 @@ public sealed partial class AppController
     /// Adds the app folder (which holds <c>bclip.exe</c>) to the user PATH, so new terminals and AI tools
     /// can run <c>bclip</c> by name.
     /// </summary>
-    /// <returns><see langword="true"/> when the PATH changed; <see langword="false"/> when it was already there.</returns>
+    /// <returns>
+    /// A task giving <see langword="true"/> when the PATH changed; <see langword="false"/> when it was already there.
+    /// </returns>
     /// <exception cref="UnauthorizedAccessException">The user environment is locked by policy.</exception>
     /// <exception cref="System.Security.SecurityException">The user environment is not accessible.</exception>
-    public bool AddCommandLineToPath()
+    /// <exception cref="IOException">The environment key could not be written (it was marked for deletion, say).</exception>
+    /// <remarks>
+    /// The change runs on a thread-pool thread: after writing the PATH, <see cref="UserPath"/> tells every top-level
+    /// window of the session with <c>WM_SETTINGCHANGE</c> and waits up to 2 s for each one that is slow without being
+    /// hung. On the UI thread that held Settings and the panel for as long, and a few slow windows could keep the crash
+    /// watcher's heartbeat away for its whole minute, which ends the app as frozen (CLAUDE.md §2.85).
+    /// </remarks>
+    public async Task<bool> AddCommandLineToPathAsync()
     {
-        bool changed = UserPath.Add(CommandLineDirectory);
-        AppLog.Info(changed ? $"Added {CommandLineDirectory} to the user PATH." : "bclip's folder was already on the user PATH.");
+        string folder = CommandLineDirectory;
+        bool changed = await Task.Run(() => UserPath.Add(folder)).ConfigureAwait(true);
+        AppLog.Info(changed ? $"Added {folder} to the user PATH." : "bclip's folder was already on the user PATH.");
         return changed;
     }
 
