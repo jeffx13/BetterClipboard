@@ -23,7 +23,7 @@ public sealed partial class PrivacyPage : SettingsPage
         : base(app)
     {
         ScrollViewer.SetVerticalScrollBarVisibility(ignored, ScrollBarVisibility.Auto);
-        ignored.LostFocus += (_, _) => Leave();
+        ignored.LostFocus += (_, _) => KeepIgnoredApps();
         string ignoredTitle = UiText.Translate("Ignored apps");
         allowAll = Button(UiText.Translate("Allow all again"), AllowAllAsync);
         string forgottenTitle = UiText.Translate("Forgotten forever");
@@ -55,6 +55,12 @@ public sealed partial class PrivacyPage : SettingsPage
     }
 
     public override void Leave()
+    {
+        KeepIgnoredApps();
+        base.Leave();
+    }
+
+    private void KeepIgnoredApps()
     {
         string[] names = ignored.Text.Split(['\r', '\n'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
         if (!names.SequenceEqual(Current.IgnoredApps))

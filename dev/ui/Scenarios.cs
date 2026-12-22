@@ -510,6 +510,14 @@ internal static class Scenarios
     /// <summary>Alt+F4 closes only the panel; when Windows or another program closes the app's windows, the app ends by itself.</summary>
     private static async Task ClosingAsync(Harness h)
     {
+        var settings = await h.OpenSettingsAsync("Shortcuts");
+        var recording = (Task)Harness.Call(Harness.Member<SettingsPage>(settings.View, "page"), "RecordAsync", "A shortcut", false)!;
+        await h.SettleAsync();
+        h.Check(!recording.IsCompleted, "no shortcut is waited for");
+        Native.SendClose(settings.Handle);
+        await Harness.UntilAsync(() => recording.IsCompleted);
+        h.Check(recording.IsCompletedSuccessfully, $"after Settings was closed, waiting for a shortcut is {recording.Status}: its keyboard hook would stay");
+
         await h.AddTextAsync("something");
         var panel = await h.OpenPanelAsync();
         Native.SendClose(panel.Handle);

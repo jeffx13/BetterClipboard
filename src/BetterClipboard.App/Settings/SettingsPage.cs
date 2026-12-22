@@ -10,6 +10,7 @@ namespace BetterClipboard.App.Settings;
 public abstract partial class SettingsPage(AppController app) : StackPanel
 {
     private readonly List<Action> refreshers = [];
+    private readonly TaskCompletionSource left = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private bool refreshing;
     private bool asking;
 
@@ -34,10 +35,8 @@ public abstract partial class SettingsPage(AppController app) : StackPanel
         }
     }
 
-    /// <summary>The page goes: what was typed into it is kept.</summary>
-    public virtual void Leave()
-    {
-    }
+    /// <summary>The page goes, by itself or with the window: what was typed into it is kept, and an open dialog gets no answer.</summary>
+    public virtual void Leave() => left.TrySetResult();
 
     protected StackPanel Group(string? title, params SettingsRow[] rows)
     {
@@ -175,7 +174,7 @@ public abstract partial class SettingsPage(AppController app) : StackPanel
     /// <summary>One dialog at a time: WinUI refuses a second one with an error.</summary>
     protected async Task<ContentDialogResult> ShowAsync(ContentDialog dialog)
     {
-        if (asking || XamlRoot is null)
+        if (asking || XamlRoot is null || left.Task.IsCompleted)
         {
             return ContentDialogResult.None;
         }
@@ -186,7 +185,16 @@ public abstract partial class SettingsPage(AppController app) : StackPanel
             dialog.XamlRoot = XamlRoot;
             dialog.RequestedTheme = ActualTheme;
             dialog.FlowDirection = FlowDirection;
-            return await dialog.ShowAsync();
+
+            // WinUI never ends a dialog whose window is closed, and a shortcut's recorder would keep its keyboard hook.
+            var answer = dialog.ShowAsync().AsTask();
+            if (await Task.WhenAny(answer, left.Task) == answer)
+            {
+                return await answer;
+            }
+
+            dialog.Hide();
+            return ContentDialogResult.None;
         }
         finally
         {
