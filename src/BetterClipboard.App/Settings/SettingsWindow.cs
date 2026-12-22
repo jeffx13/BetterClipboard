@@ -1,3 +1,4 @@
+using BetterClipboard.App.Interop;
 using BetterClipboard.Core.Localization;
 using BetterClipboard.Windows.Input;
 using Microsoft.UI.Windowing;
@@ -32,11 +33,11 @@ public sealed partial class SettingsWindow : Window
         ColorTitleBar();
         view.ActualThemeChanged += (_, _) => ColorTitleBar();
         app.SettingsApplied += OnSettingsApplied;
-        Closed += (_, _) =>
+        this.OnceClosed(() =>
         {
             app.SettingsApplied -= OnSettingsApplied;
             view.Release();
-        };
+        });
 
         void OnSettingsApplied(object? sender, EventArgs e) => app.ApplyTheme(view);
     }

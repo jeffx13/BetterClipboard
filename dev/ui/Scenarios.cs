@@ -44,6 +44,7 @@ internal static class Scenarios
         ["floating"] = FloatingAsync,
         ["beside-start"] = BesideStartAsync,
         ["closing"] = ClosingAsync,
+        ["closed-windows"] = ClosedWindowsAsync,
         ["editing"] = EditingAsync,
         ["limits"] = LimitsAsync,
         ["boxes"] = h => BoxesAsync(h, ""),
@@ -534,6 +535,41 @@ internal static class Scenarios
         await Task.Run(() => Native.SendClose(panel.Handle));
         await Task.Delay(TimeSpan.FromSeconds(10));
         h.Fail("the app went on for 10 s after another program closed it");
+    }
+
+    /// <summary>Windows that open and close for as long as the app runs do not stay in memory.</summary>
+    private static async Task ClosedWindowsAsync(Harness h)
+    {
+        await h.SeedPictureAsync();
+        var picture = (await h.App.History.QueryAsync(new() { Limit = 1 }))[0];
+        byte[] encoded = (await h.App.GetPictureAsync(picture.Id))!;
+        var closed = new List<WeakReference>();
+        foreach (string page in new[] { "General", "History", "Privacy", "Shortcuts", "Apps", "About" })
+        {
+            await OpenAndCloseAsync(page);
+        }
+
+        for (int round = 0; round < 20 && closed.Any(window => window.IsAlive); round++)
+        {
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
+            GC.WaitForPendingFinalizers();
+            await h.SettleAsync(100);
+        }
+
+        h.Check(!closed.Any(window => window.IsAlive), $"of {closed.Count} closed windows {closed.Count(window => window.IsAlive)} are still in memory: {string.Join(", ", closed.Select(window => window.Target?.GetType().Name))}");
+
+        async Task OpenAndCloseAsync(string page)
+        {
+            var settings = await h.OpenSettingsAsync(page);
+            Viewer.FloatPicture? shown = page is "General" ? null : new(picture.ImageWidth!.Value, picture.ImageHeight!.Value, encoded);
+            h.App.OpenFloat(shown is null ? "a text" : null, false, shown, () => Task.FromResult<string?>(null), new(0, 0, 1000, 800), 1.5, new(100, 100, 200, 200));
+            var floating = Harness.Member<List<Viewer.FloatWindow>>(h.App, "floats").Single();
+            await h.SettleAsync();
+            closed.AddRange([new(settings), new(floating)]);
+            settings.Close();
+            floating.Close();
+            await h.SettleAsync();
+        }
     }
 
     /// <summary>What was typed into the editor is never lost: saved, kept as a draft, or saved as a new item when the old one is gone.</summary>

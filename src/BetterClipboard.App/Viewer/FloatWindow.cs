@@ -89,14 +89,12 @@ public sealed partial class FloatWindow : Window
         root.RightTapped += OnRightTapped;
         root.KeyDown += OnKeyDown;
         viewport.SizeChanged += OnViewportSizeChanged;
-        Activated += (_, args) =>
+        Activated += OnActivated;
+        this.OnceClosed(() =>
         {
-            if (args.WindowActivationState != WindowActivationState.Deactivated)
-            {
-                root.Focus(FocusState.Programmatic);
-            }
-        };
-        Closed += (_, _) => closed = true;
+            closed = true;
+            Activated -= OnActivated;
+        });
     }
 
     public void Present()
@@ -195,6 +193,14 @@ public sealed partial class FloatWindow : Window
     }
 
     // Moving, copying and closing
+
+    private void OnActivated(object sender, Microsoft.UI.Xaml.WindowActivatedEventArgs args)
+    {
+        if (args.WindowActivationState != WindowActivationState.Deactivated)
+        {
+            root.Focus(FocusState.Programmatic);
+        }
+    }
 
     private void OnPointerPressed(object sender, PointerRoutedEventArgs e)
     {

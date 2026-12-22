@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Reflection;
 using System.Security.Cryptography;
+using BetterClipboard.App.Interop;
 using BetterClipboard.App.Panel;
 using BetterClipboard.App.Settings;
 using BetterClipboard.App.Viewer;
@@ -141,11 +142,11 @@ public sealed partial class AppController
         if (settingsWindow is null)
         {
             settingsWindow = new SettingsWindow(this);
-            settingsWindow.Closed += (_, _) =>
+            settingsWindow.OnceClosed(() =>
             {
                 settingsWindow = null;
                 FreeMemorySoon();
-            };
+            });
         }
 
         settingsWindow.Present(page);
@@ -214,7 +215,7 @@ public sealed partial class AppController
         {
             var window = new FloatWindow(this, text, isCode, picture, copy, workArea, scale, anchor, floats.Count);
             floats.Add(window);
-            window.Closed += (sender, _) => floats.Remove((FloatWindow)sender);
+            window.OnceClosed(() => floats.Remove(window));
             window.Present();
         }
         catch (Exception ex)
