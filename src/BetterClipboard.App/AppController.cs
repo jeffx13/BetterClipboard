@@ -232,7 +232,7 @@ public sealed partial class AppController
 
         IsExiting = true;
         AppLog.Info("Exiting.");
-        exitDeadline = new Timer(_ => EndStalledExit(), null, ExitDeadline, Timeout.InfiniteTimeSpan);
+        LimitExit();
         heartbeat?.Stop();
         crashWatch?.Dispose();
         hotkeys?.Dispose();
@@ -387,7 +387,12 @@ public sealed partial class AppController
         tray = new TrayIcon(IconPath, TrayTooltip);
         tray.Invoked += (_, _) => ui.TryEnqueueGuarded(() => ShowFlyout(ForegroundContext.CursorOnly()));
         tray.MenuProvider = BuildTrayMenu;
-        tray.CloseRequested += (_, _) => ui.TryEnqueueGuarded(DispatcherQueuePriority.High, () => _ = ExitAsync());
+        tray.CloseRequested += (_, _) =>
+        {
+            // From here on: a UI thread that hangs would never begin the exit.
+            LimitExit();
+            ui.TryEnqueueGuarded(DispatcherQueuePriority.High, () => _ = ExitAsync());
+        };
         if (historyIsNew)
         {
             tray.ShowNotification(
@@ -554,6 +559,8 @@ public sealed partial class AppController
             AppLog.Warn($"The Windows App SDK did not take the language {names[0]}: {ex.Message}");
         }
     }
+
+    private void LimitExit() => exitDeadline ??= new Timer(_ => EndStalledExit(), null, ExitDeadline, Timeout.InfiniteTimeSpan);
 
     private static void EndStalledExit()
     {
