@@ -2,6 +2,9 @@
 
 What cost time once, with the reason.
 
+- A rewrite brings old bugs back, because nothing in the new code tells of them. Before it is released, go through the bug fixes
+  in all the release notes, one by one.
+
 ## Windows
 
 - Nobody can replace a file while any program has it open, `FileShare.Delete` or not. Read other programs' files in one go and
