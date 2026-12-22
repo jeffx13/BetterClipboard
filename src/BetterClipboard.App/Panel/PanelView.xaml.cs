@@ -1,3 +1,4 @@
+using BetterClipboard.App.Interop;
 using BetterClipboard.Core.Input;
 using BetterClipboard.Core.Localization;
 using BetterClipboard.Core.Model;
@@ -76,6 +77,7 @@ public sealed partial class PanelView : UserControl
         List.SelectionChanged += OnSelectionChanged;
         Loaded += OnLoaded;
         InitializeDragging();
+        this.KeepKeyboard();
         app.HistoryChanged += OnHistoryChanged;
         app.GroupsChanged += OnGroupsChanged;
         app.ListChanged += OnOutsideListChanged;
@@ -240,7 +242,7 @@ public sealed partial class PanelView : UserControl
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
-        if (Descendant<ScrollViewer>(ItemsList) is { } scroller)
+        if (ItemsList.Descendant<ScrollViewer>() is { } scroller)
         {
             scroller.ViewChanged += (_, _) =>
             {
@@ -252,7 +254,7 @@ public sealed partial class PanelView : UserControl
         }
 
         // The panel has a clear button of its own, which also shows while another app keeps the keyboard.
-        if (Descendant<Button>(SearchBox) is { Name: "DeleteButton" } builtIn)
+        if (SearchBox.Descendant<Button>() is { Name: "DeleteButton" } builtIn)
         {
             builtIn.MaxWidth = 0;
         }
@@ -683,20 +685,5 @@ public sealed partial class PanelView : UserControl
             view.Show(this, item);
             AutomationProperties.SetName(args.ItemContainer, item.SpokenName);
         }
-    }
-
-    private static T? Descendant<T>(DependencyObject root)
-        where T : DependencyObject
-    {
-        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
-        {
-            var child = VisualTreeHelper.GetChild(root, i);
-            if ((child as T ?? Descendant<T>(child)) is { } found)
-            {
-                return found;
-            }
-        }
-
-        return null;
     }
 }

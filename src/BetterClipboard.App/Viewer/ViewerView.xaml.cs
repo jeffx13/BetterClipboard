@@ -1,3 +1,4 @@
+using BetterClipboard.App.Interop;
 using BetterClipboard.App.Localization;
 using BetterClipboard.App.Panel;
 using BetterClipboard.Core.Content;
@@ -46,6 +47,7 @@ public sealed partial class ViewerView : UserControl
     private PanelItem? item;
     private TextViewSource? source;
     private RichEditBox? rich;
+    private TextViewRendering? richView;
     private string baseText = string.Empty;
     private string baseHash = string.Empty;
     private bool editing;
@@ -77,6 +79,7 @@ public sealed partial class ViewerView : UserControl
             }
         };
         app.HistoryChanged += OnHistoryChanged;
+        this.KeepKeyboard();
     }
 
     /// <summary>The part of the header that moves the window.</summary>
@@ -109,7 +112,7 @@ public sealed partial class ViewerView : UserControl
         Heading.Text = shown.Entry.Title ?? (IsPicture ? UiText.Translate("Picture") : UiText.Translate("Text"));
         FormattedButton.IsChecked = false;
         FormattedButton.Visibility = Visibility.Collapsed;
-        ShowRich(null);
+        HideRich();
         if (IsPicture)
         {
             await ShowPictureAsync(shown, cancel);
@@ -157,7 +160,7 @@ public sealed partial class ViewerView : UserControl
 
     internal void FocusContent()
     {
-        Control target = IsPicture ? PictureScroller : rich is { Visibility: Visibility.Visible } ? rich : Box;
+        Control target = IsPicture ? PictureScroller : rich is { IsLoaded: true } ? rich : Box;
         target.Focus(FocusState.Programmatic);
     }
 
@@ -298,14 +301,14 @@ public sealed partial class ViewerView : UserControl
             };
             var palette = ActualTheme == ElementTheme.Light ? SyntaxPalette.Light : SyntaxPalette.Dark;
             string rtf = await Task.Run(() => view.ToRtf(palette, style, cancel), cancel);
-            if (!cancel.IsCancellationRequested && !editing)
+            if (!cancel.IsCancellationRequested && !editing && scale == app.Settings.Current.TextViewerTextSize)
             {
-                ShowRich(rtf, isCode: !view.IsDocument);
+                ShowRich(rtf, view);
             }
         }
         else
         {
-            ShowRich(null);
+            HideRich();
             if (!ClipEdits.SameText(Box.Text, view.Text))
             {
                 Box.Text = view.Text;
@@ -322,19 +325,17 @@ public sealed partial class ViewerView : UserControl
         return probe.DesiredSize.Width / 10 / Size;
     }
 
-    /// <param name="isCode">The text is the same as in the plain box, only colored.</param>
-    private void ShowRich(string? rtf, bool isCode = false)
+    /// <summary>Shows the text in colors or as a document, over the plain box.</summary>
+    private void ShowRich(string rtf, TextViewRendering view)
     {
-        RichHost.Children.Clear();
-        rich = null;
-        Box.Opacity = 1;
-        Box.IsHitTestVisible = true;
-        if (rtf is null)
+        if (rich is { IsLoaded: true } again && view.Text == richView?.Text && view.IsDocument == richView.IsDocument)
         {
+            again.KeepPlace(() => Fill(again, rtf));
             return;
         }
 
-        bool hadFocus = Box.FocusState != FocusState.Unfocused;
+        HideRich();
+        richView = view;
         rich = new RichEditBox
         {
             BorderThickness = new Thickness(0),
@@ -343,6 +344,7 @@ public sealed partial class ViewerView : UserControl
             IsSpellCheckEnabled = false,
             ClipboardCopyFormat = RichEditClipboardFormat.PlainText,
             DisabledFormattingAccelerators = DisabledFormattingAccelerators.All,
+            SelectionHighlightColorWhenNotFocused = Box.SelectionHighlightColorWhenNotFocused,
             TextWrapping = app.Settings.Current.TextViewerWrap ? TextWrapping.Wrap : TextWrapping.NoWrap,
         };
         foreach (string key in (string[])["TextControlBackground", "TextControlBackgroundPointerOver", "TextControlBackgroundFocused"])
@@ -354,26 +356,49 @@ public sealed partial class ViewerView : UserControl
         ScrollViewer.SetVerticalScrollBarVisibility(rich, ScrollBarVisibility.Auto);
         ScrollViewer.SetHorizontalScrollBarVisibility(rich, ScrollBarVisibility.Auto);
         AutomationProperties.SetName(rich, UiText.Translate("Text"));
-        rich.SetCodeDirection(isCode);
+        rich.SetCodeDirection(!view.IsDocument);
         rich.AddHandler(PointerWheelChangedEvent, new PointerEventHandler(Text_PointerWheelChanged), handledEventsToo: true);
         var shown = rich;
 
         // The control forgets colors set before it is in the window.
         rich.Loaded += (_, _) =>
         {
-            shown.Document.UndoLimit = 0;
-            shown.Document.SetText(TextSetOptions.FormatRtf, rtf);
-            shown.Document.Selection.SetRange(isCode ? Box.SelectionStart : 0, isCode ? Box.SelectionStart + Box.SelectionLength : 0);
-            shown.Document.Selection.ScrollIntoView(PointOptions.None);
-            shown.IsReadOnly = true;
+            Fill(shown, rtf);
+            if (!view.IsDocument && ClipEdits.SameText(Box.Text, view.Text))
+            {
+                shown.Document.Selection.SetRange(Box.SelectionStart, Box.SelectionStart + Box.SelectionLength);
+                shown.Document.Selection.ScrollIntoView(PointOptions.None);
+            }
+
             Box.Opacity = 0;
             Box.IsHitTestVisible = false;
-            if (hadFocus)
+            if (Box.FocusState != FocusState.Unfocused)
             {
                 shown.Focus(FocusState.Programmatic);
             }
         };
         RichHost.Children.Add(rich);
+    }
+
+    private static void Fill(RichEditBox box, string rtf)
+    {
+        box.IsReadOnly = false;
+        box.Document.UndoLimit = 0;
+        box.Document.SetText(TextSetOptions.FormatRtf, rtf);
+        box.IsReadOnly = true;
+    }
+
+    private void HideRich()
+    {
+        if (rich is { FocusState: not FocusState.Unfocused })
+        {
+            Box.Focus(FocusState.Programmatic);
+        }
+
+        RichHost.Children.Clear();
+        rich = null;
+        Box.Opacity = 1;
+        Box.IsHitTestVisible = true;
     }
 
     private void FormattedButton_Click(object sender, RoutedEventArgs e) => _ = ShowFormattedAsync(FormattedButton.IsChecked == true);
@@ -403,9 +428,13 @@ public sealed partial class ViewerView : UserControl
         if (next != now)
         {
             app.Settings.Update(s => s with { TextViewerTextSize = next });
-            ApplyFont();
-            if (rich is not null)
+            if (rich is null)
             {
+                Box.KeepPlace(ApplyFont);
+            }
+            else
+            {
+                ApplyFont();
                 _ = ShowFormattedAsync(FormattedButton.IsChecked == true);
             }
         }
@@ -448,7 +477,7 @@ public sealed partial class ViewerView : UserControl
         }
 
         editing = true;
-        ShowRich(null);
+        HideRich();
         FormattedButton.Visibility = EditButton.Visibility = Visibility.Collapsed;
         Heading.Text = UiText.Translate("Edit");
         var draft = app.DraftOf(shown.DraftKey);
@@ -633,7 +662,7 @@ public sealed partial class ViewerView : UserControl
         baseText = text;
         baseHash = hash;
         Box.Text = text;
-        ShowRich(null);
+        HideRich();
         UpdateFooter();
     }
 

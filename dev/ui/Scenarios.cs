@@ -45,6 +45,7 @@ internal static class Scenarios
         ["beside-start"] = BesideStartAsync,
         ["closing"] = ClosingAsync,
         ["closed-windows"] = ClosedWindowsAsync,
+        ["reading"] = ReadingAsync,
         ["editing"] = EditingAsync,
         ["limits"] = LimitsAsync,
         ["boxes"] = h => BoxesAsync(h, ""),
@@ -570,6 +571,95 @@ internal static class Scenarios
             floating.Close();
             await h.SettleAsync();
         }
+    }
+
+    /// <summary>The viewer shows what a search found, another text size keeps the place, and the keyboard stays with the text.</summary>
+    private static async Task ReadingAsync(Harness h)
+    {
+        const int Lines = 200;
+        await h.AddTextAsync("# A title\n\nSome **bold** text.");
+        await h.AddTextAsync(string.Join('\n', Enumerable.Range(1, Lines).Select(i => $"    public int Value{i} => {i};").Prepend("class Long {").Append("}")), "Code");
+        await h.AddTextAsync(string.Join('\n', Enumerable.Range(1, Lines).Select(i => $"Note{i} of a long text.").Prepend("Notes").Append("End")));
+        var panel = await h.OpenPanelAsync();
+        h.Key('F', HotkeyModifiers.Control);
+        Native.PretendFocus(panel.Handle);
+        await h.SettleAsync();
+        CheckClickBeside(panel.View, "the panel");
+        foreach (var (search, colored) in new[] { ("Note150", false), ("Value150", true) })
+        {
+            h.Type(search);
+            h.Key(0x72);
+            await h.SettleAsync(1200);
+            Native.PretendFocus(panel.Viewer!.Handle);
+            await h.SettleAsync();
+            var view = panel.Viewer.View;
+            var found = Seen();
+            h.Check(found.First <= 150 && found.Last >= 151 && Selected() == search, $"'{Selected()}' was found in line 151, and the lines {found} show");
+            CheckClickBeside(view, "the viewer of " + search);
+
+            await ChangeSizeAsync();
+            var larger = Seen();
+            h.Check(larger.First <= 150 && larger.Last >= 151 && Selected() == search, $"with another text size '{Selected()}' is selected in line 151, and the lines {larger} show");
+
+            Scroller().ChangeView(null, Scroller().ExtentHeight * 60 / (Lines + 2), null, disableAnimation: true);
+            await h.SettleAsync();
+            var before = Seen();
+            await ChangeSizeAsync();
+            var after = Seen();
+            h.Check(Math.Abs(before.First - after.First) < 1.5, $"another text size went from the lines {before} to {after}");
+            h.Check(Harness.Tree(view).Contains(Focused(view)), $"after another text size the keyboard is at {Focused(view)}");
+            Harness.Call(view, "ChangeTextSize", 0);
+            await h.ShotAsync(colored ? "reading-code" : "reading");
+            panel.Viewer.CloseByUser();
+            h.Key(Escape);
+            await h.SettleAsync(500);
+
+            async Task ChangeSizeAsync()
+            {
+                foreach (double step in new[] { 0.1, 0.1, -0.1 })
+                {
+                    Harness.Call(view, "ChangeTextSize", step);
+                    await h.SettleAsync(300);
+                }
+            }
+
+            Control Text() => colored ? Harness.Tree(view).OfType<RichEditBox>().Single() : Harness.Find<TextBox>(view, "Box");
+            ScrollViewer Scroller() => Harness.Tree(Text()).OfType<ScrollViewer>().First();
+            string Selected() => Text() is RichEditBox rich ? rich.Document.Selection.Text : ((TextBox)Text()).SelectedText;
+
+            // Every line is as high as the others.
+            (double First, double Last) Seen()
+            {
+                double line = Scroller().ExtentHeight / (Lines + 2);
+                return (Math.Round(Scroller().VerticalOffset / line, 1), Math.Round((Scroller().VerticalOffset + Scroller().ViewportHeight) / line, 1));
+            }
+        }
+
+        panel.OpenViewer(panel.View.List.Items.First(item => item.Entry.Preview.StartsWith("# A title", StringComparison.Ordinal)), edit: false);
+        await h.SettleAsync(700);
+        foreach (string look in new[] { nameof(TextBox), nameof(RichEditBox), nameof(TextBox) })
+        {
+            var focused = Focused(panel.Viewer!.View);
+            h.Check(focused?.GetType().Name == look, $"with the formatted look switched, the keyboard is at {focused} instead of a {look}");
+            Harness.Click(Harness.Find<ToggleButton>(panel.Viewer.View, "FormattedButton"));
+            await h.SettleAsync(500);
+        }
+
+        // What WinUI does with a click on a tooltip or anything else that takes no keyboard.
+        void CheckClickBeside(FrameworkElement view, string name)
+        {
+            Control? around = null;
+            for (var up = VisualTreeHelper.GetParent(view); up is not null; up = VisualTreeHelper.GetParent(up))
+            {
+                around = up as Control ?? around;
+            }
+
+            var before = Focused(view);
+            around!.Focus(FocusState.Pointer);
+            h.Check(Focused(view) == before && Harness.Tree(view).Contains(before), $"a click beside everything takes the keyboard of {name} from {before} to {Focused(view)}");
+        }
+
+        static FrameworkElement? Focused(FrameworkElement view) => Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(view.XamlRoot) as FrameworkElement;
     }
 
     /// <summary>What was typed into the editor is never lost: saved, kept as a draft, or saved as a new item when the old one is gone.</summary>

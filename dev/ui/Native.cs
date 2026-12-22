@@ -9,7 +9,7 @@ internal sealed record Picture(int Left, int Top, int Width, int Height, byte[] 
 internal static class Native
 {
     private const int WH_CALLWNDPROC = 4, WH_CBT = 5, HCBT_ACTIVATE = 5;
-    private const uint WM_SHOWWINDOW = 0x18, WM_WINDOWPOSCHANGING = 0x46, WM_SYSCOMMAND = 0x112, SWP_SHOWWINDOW = 0x40;
+    private const uint WM_SETFOCUS = 0x07, WM_SHOWWINDOW = 0x18, WM_WINDOWPOSCHANGING = 0x46, WM_SYSCOMMAND = 0x112, SWP_SHOWWINDOW = 0x40;
     private const nint SC_CLOSE = 0xF060;
     private const uint DWMWA_EXTENDED_FRAME_BOUNDS = 9, DWMWA_CLOAK = 13, DWMWA_CLOAKED = 14;
 
@@ -30,6 +30,16 @@ internal static class Native
 
     /// <summary>Alt+F4 from the window's own thread; from another one, the close another program asks for.</summary>
     public static void SendClose(nint window) => SendMessage(window, WM_SYSCOMMAND, SC_CLOSE, 0);
+
+    /// <summary>Tells WinUI, and nobody else, that a window has the keyboard: only then does it raise its focus events.</summary>
+    public static void PretendFocus(nint window) => EnumChildWindows(
+        window,
+        (child, _) =>
+        {
+            SendMessage(child, WM_SETFOCUS, 0, 0);
+            return true;
+        },
+        0);
 
     /// <summary>This thread's windows that would be on screen, front to back.</summary>
     public static List<nint> ShownWindows()
@@ -158,6 +168,7 @@ internal static class Native
     [DllImport("user32.dll")] private static extern nint SetWindowsHookEx(int id, HookProc proc, nint module, uint thread);
     [DllImport("user32.dll")] private static extern nint CallNextHookEx(nint hook, int code, nint wParam, nint lParam);
     [DllImport("user32.dll")] private static extern bool EnumThreadWindows(uint thread, WindowProc proc, nint lParam);
+    [DllImport("user32.dll")] private static extern bool EnumChildWindows(nint parent, WindowProc proc, nint lParam);
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(nint hwnd);
     [DllImport("user32.dll")] private static extern nint SendMessage(nint hwnd, uint message, nint wParam, nint lParam);
     [DllImport("user32.dll")] private static extern bool GetWindowRect(nint hwnd, out Rect rect);

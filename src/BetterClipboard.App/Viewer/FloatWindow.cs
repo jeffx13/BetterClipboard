@@ -88,6 +88,7 @@ public sealed partial class FloatWindow : Window
         root.PointerPressed += OnPointerPressed;
         root.RightTapped += OnRightTapped;
         root.KeyDown += OnKeyDown;
+        root.KeepKeyboard();
         viewport.SizeChanged += OnViewportSizeChanged;
         Activated += OnActivated;
         this.OnceClosed(() =>
