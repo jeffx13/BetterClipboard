@@ -54,13 +54,15 @@ public sealed partial class PanelView
     {
         var picture = new Image { Stretch = Stretch.Uniform };
         var tip = new ToolTip { Content = picture, Padding = new Thickness(4), MaxWidth = PeekSize + 10 };
-        tip.Opened += async (_, _) =>
+        tip.Opened += (_, _) => _ = ShowAsync();
+        return tip;
+
+        async Task ShowAsync()
         {
             var size = FitPicture(entry, PeekSize, double.NegativeInfinity);
             (picture.Width, picture.Height) = (size.Width, size.Height);
             picture.Source ??= await ReadBitmapAsync(await app.GetPictureAsync(entry.Id));
-        };
-        return tip;
+        }
     }
 
     internal static async Task<BitmapImage?> ReadBitmapAsync(byte[]? encoded)

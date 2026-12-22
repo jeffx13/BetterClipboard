@@ -30,7 +30,7 @@ public sealed partial class SourceTests
         Assert.Empty(found);
     }
 
-    [GeneratedRegex(@"\.TryEnqueue\(|(\.Tick|ppWindow\.(Changed|Closing|Destroying)) \+=(?!.*=> UiCallbacks\.Run\()")]
+    [GeneratedRegex(@"\.TryEnqueue\(|\+= async |(\.Tick|ppWindow\.(Changed|Closing|Destroying)) \+=(?!.*=> UiCallbacks\.Run\()")]
     private static partial Regex Unguarded();
 
     [GeneratedRegex(@"AppLog\.\w+\(.*UiText\.(Translate|Format|Plural)\(")]
