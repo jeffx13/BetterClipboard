@@ -1,8 +1,8 @@
 # BetterClipboard
 
 A clipboard history for Windows (.NET 10, WinUI 3, encrypted SQLite) that takes over Win+V. It began as a fork of
-`Nucs/BetterClipboard` and goes its own way: single features are taken over from there when the owner asks for them. It is
-installed only through Scoop, from the zip of a GitHub release.
+`Nucs/BetterClipboard` and goes its own way: `/upstream` goes through what is new there, fixes the bugs that this app shares and
+proposes features. It is installed only through Scoop, from the zip of a GitHub release.
 
 ## Layout
 
