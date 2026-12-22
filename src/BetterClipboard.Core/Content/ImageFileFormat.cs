@@ -2,31 +2,11 @@ using System.Text;
 
 namespace BetterClipboard.Core.Content;
 
-/// <summary>
-/// Names the container an image file's bytes are in ("PNG", "JPEG", …) from their first bytes, for the details kept with a
-/// screenshot's file (<see cref="Model.SourceFile.Format"/>).
-/// </summary>
-/// <remarks>
-/// The bytes decide, never the extension: a file named <c>.png</c> that holds a JPEG is reported as "JPEG", which is what an
-/// app opening it will meet. Only the signature is read — nothing is decoded — so it is safe on any input, damaged or
-/// hostile. The names are fixed English abbreviations (shown untranslated, like the extensions they mirror).
-/// </remarks>
+/// <summary>The bytes decide, not the name: a .png can hold a JPEG.</summary>
 public static class ImageFileFormat
 {
-    /// <summary>How many leading bytes <see cref="Detect"/> needs at most to tell every format it knows.</summary>
-    public const int HeaderLength = 16;
-
-    /// <summary>The PNG signature (RFC 2083 §3.1).</summary>
     private static ReadOnlySpan<byte> Png => [0x89, (byte)'P', (byte)'N', (byte)'G', 0x0D, 0x0A, 0x1A, 0x0A];
 
-    /// <summary>
-    /// Names the image format of a file from its first bytes.
-    /// </summary>
-    /// <param name="header">The file's first bytes (at least <see cref="HeaderLength"/> when the file has them; fewer is fine).</param>
-    /// <returns>
-    /// "PNG", "JPEG", "GIF", "BMP", "TIFF", "WebP", "HEIF", "AVIF", "ICO" or "JPEG XR"; <see langword="null"/> when the bytes
-    /// start with none of their signatures (or are too short to tell).
-    /// </returns>
     public static string? Detect(ReadOnlySpan<byte> header)
     {
         if (header.StartsWith(Png))

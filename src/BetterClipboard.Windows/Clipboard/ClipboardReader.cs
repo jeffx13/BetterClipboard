@@ -5,36 +5,11 @@ using static BetterClipboard.Windows.Interop.NativeMethods;
 
 namespace BetterClipboard.Windows.Clipboard;
 
-/// <summary>Outcome of reading the clipboard.</summary>
-/// <param name="Formats">Copied formats in enumeration (replay) order.</param>
-/// <param name="ExcludedByProducer">The producer marked the copy private (password managers); nothing was copied.</param>
 internal sealed record ClipboardReadResult(IReadOnlyList<ClipFormatData> Formats, bool ExcludedByProducer, bool PlainTextOnly = false);
 
-/// <summary>
-/// Copies clipboard content into managed memory. Every method requires the clipboard to be <b>open</b>
-/// on the calling thread and never closes it — the caller owns the Open/Close pair and should keep the
-/// window between them as short as possible (other apps cannot copy or paste meanwhile).
-/// </summary>
-/// <remarks>
-/// <para>
-/// <b>Selection.</b> In portable mode only formats every consumer understands are kept: Unicode text, HTML,
-/// RTF, one of DIB/DIBV5 (whichever the producer placed first — the other one is synthesized), PNG,
-/// the file list with its drop effect, and the browser URL. With <see cref="CaptureOptions.PreserveAllFormats"/>
-/// every other HGLOBAL format is added afterwards, lowest priority first to lose when the byte budget runs out.
-/// </para>
-/// <para>
-/// <b>Privacy.</b> The documented opt-out markers (<c>ExcludeClipboardContentFromMonitorProcessing</c>,
-/// <c>CanIncludeInClipboardHistory</c> = 0) and the legacy <c>Clipboard Viewer Ignore</c> convention are checked
-/// <i>before</i> any content is read, so secrets from password managers are never copied into our memory.
-/// </para>
-/// </remarks>
+/// <summary>Copies the clipboard's content. The clipboard must be open and stays open; other programs cannot copy meanwhile.</summary>
 internal static class ClipboardReader
 {
-    /// <summary>
-    /// Reads the currently open clipboard.
-    /// </summary>
-    /// <param name="options">What to copy and the byte budget.</param>
-    /// <returns>The copied formats, or an exclusion result.</returns>
     public static ClipboardReadResult Read(CaptureOptions options)
     {
         if (IsExcludedByProducer())
@@ -68,8 +43,7 @@ internal static class ClipboardReader
         bool hasUnicode = available.Exists(f => f.Id == ClipboardFormatRegistry.CF_UNICODETEXT);
         bool hasHDrop = available.Exists(f => f.Id == ClipboardFormatRegistry.CF_HDROP);
 
-        // Whichever DIB flavor comes first is the producer's original; the second is synthesized by the
-        // system and would just double the stored bytes.
+        // The first bitmap is the program's own, the second one Windows makes from it.
         uint? dibFlavor = available.Where(f => f.Id is ClipboardFormatRegistry.CF_DIB or ClipboardFormatRegistry.CF_DIBV5)
             .Select(f => (uint?)f.Id).FirstOrDefault();
 
@@ -112,11 +86,7 @@ internal static class ClipboardReader
         return new ClipboardReadResult(formats, ExcludedByProducer: false, plainTextOnly);
     }
 
-    /// <summary>
-    /// Returns whether the producer asked clipboard monitors to ignore this copy.
-    /// </summary>
-    /// <returns><see langword="true"/> for private copies.</returns>
-    internal static bool IsExcludedByProducer()
+    private static bool IsExcludedByProducer()
     {
         if (IsAvailable(ClipFormatNames.ExcludeFromMonitor) || IsAvailable(ClipFormatNames.ViewerIgnore))
         {
@@ -126,8 +96,7 @@ internal static class ClipboardReader
         uint canInclude = ClipboardFormatRegistry.GetOrRegisterId(ClipFormatNames.CanIncludeInHistory);
         if (canInclude != 0 && IsClipboardFormatAvailable(canInclude))
         {
-            // DWORD 0 = "do not include". Anything unreadable is treated as exclusion: when in doubt about
-            // a secret, don't record it. (64-byte cap: GlobalSize may round a 4-byte allocation up.)
+            // 0 means "do not record". What cannot be read counts as that, too.
             var value = CopyHandle(GetClipboardData(canInclude), 64);
             return value is not { Length: >= 4 } || BitConverter.ToUInt32(value, 0) == 0;
         }
@@ -135,12 +104,6 @@ internal static class ClipboardReader
         return false;
     }
 
-    /// <summary>Yields the portable formats present, with their original enumeration index for ordering.</summary>
-    /// <param name="available">Enumerated formats.</param>
-    /// <param name="hasHDrop">Whether a file list is present.</param>
-    /// <param name="dibFlavor">The original DIB flavor, if any.</param>
-    /// <param name="options">Capture options.</param>
-    /// <returns>Formats to copy, highest priority first.</returns>
     private static IEnumerable<(int Order, (uint Id, string Name) Format)> Prioritized(
         List<(uint Id, string Name)> available, bool hasHDrop, uint? dibFlavor, CaptureOptions options)
     {
@@ -174,20 +137,12 @@ internal static class ClipboardReader
         }
     }
 
-    /// <summary>Whether a format belongs to the portable set handled by pass 1.</summary>
-    /// <param name="id">Format id.</param>
-    /// <param name="name">Format name.</param>
-    /// <returns><see langword="true"/> for portable formats.</returns>
     private static bool IsPortable(uint id, string name) =>
         id is ClipboardFormatRegistry.CF_UNICODETEXT or ClipboardFormatRegistry.CF_HDROP
         || name is ClipFormatNames.Html or ClipFormatNames.Rtf or ClipFormatNames.UrlW or ClipFormatNames.Png
             or ClipFormatNames.PngMime or ClipFormatNames.PreferredDropEffect;
 
-    /// <summary>Copies one format if it fits the remaining budget.</summary>
-    /// <param name="id">Format id.</param>
-    /// <param name="name">Canonical name.</param>
-    /// <param name="budget">Remaining byte budget; reduced on success.</param>
-    /// <returns>The copied data, or <see langword="null"/> when unavailable, not memory-backed, or over budget.</returns>
+    /// <returns>Null when there is nothing to copy or it is too large.</returns>
     private static ClipFormatData? TryCopy(uint id, string name, ref long budget)
     {
         // GetClipboardData renders delayed formats synchronously in the producer; 0 means it declined.
@@ -205,8 +160,7 @@ internal static class ClipboardReader
 
         if (id == ClipboardFormatRegistry.CF_UNICODETEXT)
         {
-            // HGLOBALs are often larger than their string (allocation rounding, garbage after the NUL);
-            // store exactly "text + NUL" so equal texts are byte-identical on disk.
+            // The memory is often larger than the text, with rubbish after its end. Cut off, so that equal texts have equal bytes.
             bytes = UnicodeTextCodec.Encode(UnicodeTextCodec.Decode(bytes));
         }
 
@@ -214,10 +168,7 @@ internal static class ClipboardReader
         return new ClipFormatData(name, bytes);
     }
 
-    /// <summary>Copies an HGLOBAL's bytes, refusing blocks larger than <paramref name="maxBytes"/>.</summary>
-    /// <param name="handle">Clipboard-owned handle (never freed here).</param>
-    /// <param name="maxBytes">Upper bound.</param>
-    /// <returns>The bytes, or <see langword="null"/> when the handle is not lockable memory or too large.</returns>
+    /// <returns>Null when it is no memory or too large.</returns>
     private static byte[]? CopyHandle(nint handle, long maxBytes)
     {
         if (handle == 0)
@@ -250,9 +201,6 @@ internal static class ClipboardReader
         }
     }
 
-    /// <summary>Whether a registered format with <paramref name="name"/> is on the clipboard.</summary>
-    /// <param name="name">Registered format name.</param>
-    /// <returns><see langword="true"/> when present.</returns>
     private static bool IsAvailable(string name)
     {
         uint id = ClipboardFormatRegistry.GetOrRegisterId(name);

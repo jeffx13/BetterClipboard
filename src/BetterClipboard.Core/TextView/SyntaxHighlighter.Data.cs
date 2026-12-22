@@ -1,16 +1,7 @@
 namespace BetterClipboard.Core.TextView;
 
-/// <summary>The data-format lexers: JSON, YAML, INI/TOML and diffs.</summary>
 public static partial class SyntaxHighlighter
 {
-    /// <summary>
-    /// Colors JSON, also with comments, single-quoted strings, unquoted keys and trailing commas (JSONC, JSON5): property
-    /// names as keys, other strings, numbers, <c>true</c>/<c>false</c>/<c>null</c>, and the structure's punctuation.
-    /// </summary>
-    /// <param name="text">The text.</param>
-    /// <param name="start">Where to begin (TOML and YAML hand over the value part of a line).</param>
-    /// <param name="limit">Where to stop.</param>
-    /// <param name="sink">Receives the tokens.</param>
     private static void LexJson(string text, int start, int limit, TokenSink sink)
     {
         int i = start;
@@ -83,11 +74,6 @@ public static partial class SyntaxHighlighter
         }
     }
 
-    /// <summary>Whether the next non-blank character after <paramref name="index"/> on the same line is a colon (a key's).</summary>
-    /// <param name="text">The text.</param>
-    /// <param name="index">Just past a string or a word.</param>
-    /// <param name="limit">Where the colored part ends.</param>
-    /// <returns><see langword="true"/> when a colon follows.</returns>
     private static bool IsFollowedByColon(string text, int index, int limit)
     {
         while (index < limit && text[index] is ' ' or '\t')
@@ -98,14 +84,6 @@ public static partial class SyntaxHighlighter
         return index < limit && text[index] == ':';
     }
 
-    /// <summary>
-    /// Colors YAML line by line: comments, document markers, list dashes, keys and their colons, and values — quoted or
-    /// plain strings, numbers, literals (<c>true</c>, <c>null</c>, <c>~</c>, …), anchors, aliases and tags. Flow
-    /// collections (<c>{a: 1}</c>, <c>[x, y]</c>) are colored by the JSON lexer.
-    /// </summary>
-    /// <param name="text">The text.</param>
-    /// <param name="limit">Where the colored part ends.</param>
-    /// <param name="sink">Receives the tokens.</param>
     private static void LexYaml(string text, int limit, TokenSink sink)
     {
         int lineStart = 0;
@@ -164,14 +142,7 @@ public static partial class SyntaxHighlighter
         }
     }
 
-    /// <summary>
-    /// Finds the colon that ends a YAML key on a line: the first <c>:</c> followed by a blank or the line's end, outside
-    /// quotes; a quoted key (<c>"a b": 1</c>) counts as one.
-    /// </summary>
-    /// <param name="text">The text.</param>
-    /// <param name="start">The line's first non-blank character after any list dashes.</param>
-    /// <param name="lineEnd">The line's end.</param>
-    /// <returns>The colon's index, or -1 when the line has no key.</returns>
+    /// <returns>-1 when the line has no key.</returns>
     private static int FindYamlKeyColon(string text, int start, int lineEnd)
     {
         int i = start;
@@ -207,14 +178,6 @@ public static partial class SyntaxHighlighter
         return -1;
     }
 
-    /// <summary>
-    /// Colors a YAML value (the rest of a line after a key or a dash): a comment after a blank and <c>#</c>, quoted
-    /// strings, block indicators, anchors, aliases, tags, numbers, literals, flow collections and plain strings.
-    /// </summary>
-    /// <param name="text">The text.</param>
-    /// <param name="start">The value's start.</param>
-    /// <param name="lineEnd">The line's end.</param>
-    /// <param name="sink">Receives the tokens.</param>
     private static void LexYamlValue(string text, int start, int lineEnd, TokenSink sink)
     {
         int i = start;
@@ -223,22 +186,12 @@ public static partial class SyntaxHighlighter
             i++;
         }
 
-        // A comment cuts the value off: " #" anywhere outside a quoted string. Its token is added after the value's, since
-        // tokens must come in text order.
+        // Added after the value, because tokens come in the order of the text.
         int valueEnd = FindTrailingComment(text, i, lineEnd, "#");
         LexYamlScalar(text, i, valueEnd, sink);
         sink.Add(valueEnd, lineEnd, TokenKind.Comment);
     }
 
-    /// <summary>
-    /// Finds where a trailing comment starts on a line: the first comment marker at the value's start or after a blank,
-    /// outside quoted strings.
-    /// </summary>
-    /// <param name="text">The text.</param>
-    /// <param name="start">The value's start.</param>
-    /// <param name="lineEnd">The line's end.</param>
-    /// <param name="markers">The characters that start a comment (<c>#</c>; <c>;#</c> for INI).</param>
-    /// <returns>The comment's start, or <paramref name="lineEnd"/> when the line has none.</returns>
     private static int FindTrailingComment(string text, int start, int lineEnd, string markers)
     {
         char quote = '\0';
@@ -269,14 +222,6 @@ public static partial class SyntaxHighlighter
         return lineEnd;
     }
 
-    /// <summary>
-    /// Colors a YAML value without its comment: quoted strings, block indicators, anchors, aliases, tags, flow
-    /// collections, and a plain scalar as a number, a literal or a string.
-    /// </summary>
-    /// <param name="text">The text.</param>
-    /// <param name="i">The value's first character (blanks may come first).</param>
-    /// <param name="valueEnd">Where the value ends (a comment or the line's end).</param>
-    /// <param name="sink">Receives the tokens.</param>
     private static void LexYamlScalar(string text, int i, int valueEnd, TokenSink sink)
     {
         while (i < valueEnd)
@@ -337,9 +282,6 @@ public static partial class SyntaxHighlighter
         }
     }
 
-    /// <summary>Whether a YAML plain scalar is a literal word: booleans, null in its spellings, and YAML 1.1's yes/no/on/off.</summary>
-    /// <param name="scalar">The scalar.</param>
-    /// <returns><see langword="true"/> for a literal.</returns>
     private static bool IsYamlLiteral(ReadOnlySpan<char> scalar) =>
         scalar is "~" ||
         scalar.Equals("true", StringComparison.OrdinalIgnoreCase) || scalar.Equals("false", StringComparison.OrdinalIgnoreCase) ||
@@ -347,9 +289,6 @@ public static partial class SyntaxHighlighter
         scalar.Equals("no", StringComparison.OrdinalIgnoreCase) || scalar.Equals("on", StringComparison.OrdinalIgnoreCase) ||
         scalar.Equals("off", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>Whether a value is one number (<c>42</c>, <c>-3.5</c>, <c>1e9</c>, <c>0x1F</c>), with nothing else around it.</summary>
-    /// <param name="value">The value.</param>
-    /// <returns><see langword="true"/> for a number.</returns>
     private static bool IsNumeric(ReadOnlySpan<char> value)
     {
         if (value.Length == 0)
@@ -367,14 +306,6 @@ public static partial class SyntaxHighlighter
         return ScanNumber(asText, start, asText.Length) == asText.Length;
     }
 
-    /// <summary>
-    /// Colors INI, TOML, .properties and .editorconfig files line by line: comments (<c>;</c>, <c>#</c>), section headers
-    /// (<c>[section]</c>, <c>[[array]]</c>), keys, their separator, and values — TOML values (strings, numbers, booleans,
-    /// arrays, inline tables) through the JSON lexer, other values as strings.
-    /// </summary>
-    /// <param name="text">The text.</param>
-    /// <param name="limit">Where the colored part ends.</param>
-    /// <param name="sink">Receives the tokens.</param>
     private static void LexIni(string text, int limit, TokenSink sink)
     {
         int lineStart = 0;
@@ -427,14 +358,6 @@ public static partial class SyntaxHighlighter
         }
     }
 
-    /// <summary>
-    /// Colors an INI or TOML value: a quoted string, a number, a boolean, an array or inline table (through the JSON lexer),
-    /// otherwise a plain string; a <c>;</c> or <c>#</c> after a blank starts a comment.
-    /// </summary>
-    /// <param name="text">The text.</param>
-    /// <param name="start">Just past the key's separator.</param>
-    /// <param name="lineEnd">The line's end.</param>
-    /// <param name="sink">Receives the tokens.</param>
     private static void LexIniValue(string text, int start, int lineEnd, TokenSink sink)
     {
         int i = start;
@@ -470,13 +393,6 @@ public static partial class SyntaxHighlighter
         sink.Add(commentStart, lineEnd, TokenKind.Comment);
     }
 
-    /// <summary>
-    /// Colors a unified diff line by line: file and hunk headers, added lines, removed lines, and git's "no newline" note.
-    /// Context lines keep the default color.
-    /// </summary>
-    /// <param name="text">The text.</param>
-    /// <param name="limit">Where the colored part ends.</param>
-    /// <param name="sink">Receives the tokens.</param>
     private static void LexDiff(string text, int limit, TokenSink sink)
     {
         int lineStart = 0;

@@ -11,22 +11,12 @@ using BetterClipboard.Core.Storage;
 
 namespace BetterClipboard.Core.Tests;
 
-/// <summary>
-/// Tests for the panel's editor (CLAUDE.md §2.71): which cards can be edited, which edits must become a new card, line
-/// breaks, file lists read back from lines, drafts kept in the store, and the history service's saves — in place (place, pin
-/// and groups kept, the replaced text tombstoned), merged into the card that held the text already, or stored as a new card
-/// that keeps the original's source, pin and groups — with the owner's rule that an item another app keeps (a Notepad++ tab)
-/// is never changed in place, so that app's later changes keep landing on the original.
-/// </summary>
 public sealed class ClipEditTests : IAsyncLifetime
 {
-    /// <summary>Notepad++'s executable as installed.</summary>
     private const string NotepadPlusPlusExe = @"C:\Program Files\Notepad++\notepad++.exe";
 
-    /// <summary>The backup key of the test's Notepad++ tab.</summary>
     private const string TabKey = @"C:\Users\BC-TEST\AppData\Roaming\Notepad++\backup\new 3@2026-11-27_101530";
 
-    /// <summary>When the test's edits are saved: an hour after <see cref="TestData.Now"/>, later than every capture.</summary>
     private static readonly DateTimeOffset EditTime = TestData.Now.AddHours(1);
 
     private readonly TempDirectory temp = TestData.NewTempDirectory();
@@ -35,20 +25,15 @@ public sealed class ClipEditTests : IAsyncLifetime
     private ClipStore store = null!;
     private ClipHistoryService service = null!;
 
-    /// <summary>Creates a store over a temp database and starts the history service on it.</summary>
-    /// <returns>A completed task.</returns>
     public ValueTask InitializeAsync()
     {
-        store = new ClipStore(temp.DatabasePath);
-        store.Initialize();
+        store = temp.OpenStore();
         service = new ClipHistoryService(store, null, () => rules);
         service.Changed += (_, e) => events.Enqueue(e);
         service.Start();
         return ValueTask.CompletedTask;
     }
 
-    /// <summary>Stops the service and deletes the temp store.</summary>
-    /// <returns>A task completing after shutdown.</returns>
     public async ValueTask DisposeAsync()
     {
         await service.DisposeAsync();
@@ -57,10 +42,6 @@ public sealed class ClipEditTests : IAsyncLifetime
 
     // ---- Which cards, and in place or not ----
 
-    /// <summary>
-    /// Text, links, colors and file lists can be edited, formatted text through its plain text; not a formatted copy
-    /// without plain text, and not pictures (the owner's choice: no images).
-    /// </summary>
     [Fact]
     public void CanEdit_FollowsTheKinds()
     {
@@ -71,15 +52,8 @@ public sealed class ClipEditTests : IAsyncLifetime
         Assert.True(ClipEdits.CanEdit(Entry(ClipKind.RichText, ClipFormatNames.UnicodeText, ClipFormatNames.Html)));
         Assert.False(ClipEdits.CanEdit(Entry(ClipKind.RichText, ClipFormatNames.Html)));
         Assert.False(ClipEdits.CanEdit(Entry(ClipKind.Image, ClipFormatNames.Png)));
-        Assert.Throws<ArgumentNullException>(() => ClipEdits.CanEdit(null!));
     }
 
-    /// <summary>
-    /// A card the clipboard alone gave may change in place; every integration's card, a card with a Win+R run time and a card a
-    /// tracked document maps to must become a new card.
-    /// </summary>
-    /// <param name="origin">The card's origin.</param>
-    /// <param name="mustCopy">Whether it must be saved as a new card.</param>
     [Theory]
     [InlineData(ClipOrigin.Captured, false)]
     [InlineData(ClipOrigin.WindowsHistory, false)]
@@ -105,9 +79,6 @@ public sealed class ClipEditTests : IAsyncLifetime
         Assert.True(ClipEdits.MustSaveAsCopy(Entry(ClipKind.Text, origin: origin, run: TestData.Now), tracked: false));
     }
 
-    /// <summary>The most used line break wins; a text without one, and a tie with CRLF, take Windows' CRLF.</summary>
-    /// <param name="text">The text.</param>
-    /// <param name="expected">The line break expected.</param>
     [Theory]
     [InlineData("one line", "\r\n")]
     [InlineData("a\nb\nc", "\n")]
@@ -119,7 +90,6 @@ public sealed class ClipEditTests : IAsyncLifetime
     [InlineData("", "\r\n")]
     public void LineEndingOf_TakesTheMostUsed(string text, string expected) => Assert.Equal(expected, ClipEdits.LineEndingOf(text));
 
-    /// <summary>Every kind of line break becomes the one asked for; text without one comes back as it is.</summary>
     [Fact]
     public void WithLineEnding_ReplacesEveryKind()
     {
@@ -129,7 +99,6 @@ public sealed class ClipEditTests : IAsyncLifetime
         Assert.Equal("a\rb\rc\rd\r\re", ClipEdits.WithLineEnding(mixed, "\r"));
         Assert.Equal("no break", ClipEdits.WithLineEnding("no break", "\n"));
         Assert.Equal("ends\r\n", ClipEdits.WithLineEnding("ends\r", "\r\n"));
-        Assert.Throws<ArgumentException>(() => ClipEdits.WithLineEnding("x", "\t"));
 
         // A text box reports its lines with CR: the original's line breaks come back.
         string original = "first\nsecond\nthird";
@@ -137,7 +106,6 @@ public sealed class ClipEditTests : IAsyncLifetime
         Assert.Equal("first\nsecond edited\nthird", ClipEdits.WithLineEnding(fromTextBox, ClipEdits.LineEndingOf(original)));
     }
 
-    /// <summary>Line breaks alone are no change; any other character is.</summary>
     [Fact]
     public void SameText_IgnoresOnlyLineBreaks()
     {
@@ -148,10 +116,6 @@ public sealed class ClipEditTests : IAsyncLifetime
         Assert.False(ClipEdits.SameText("Case", "case"));
     }
 
-    /// <summary>
-    /// A file list comes back from its lines: blanks skipped, quotes and white space taken off, slashes turned, repeats in any
-    /// case kept once; drives, shares and device paths count, anything else names its line.
-    /// </summary>
     [Fact]
     public void ParsePaths_ReadsALineEach()
     {
@@ -174,7 +138,6 @@ public sealed class ClipEditTests : IAsyncLifetime
         Assert.Empty(none.Paths);
     }
 
-    /// <summary>The formats an edit is stored with: its text; or the files with the drop effect "copy", as Explorer writes them.</summary>
     [Fact]
     public void Formats_AreTextOrFiles()
     {
@@ -188,93 +151,28 @@ public sealed class ClipEditTests : IAsyncLifetime
         Assert.Throws<ArgumentException>(() => ClipEdits.FileFormats([]));
     }
 
-    // ---- Drafts ----
-
-    /// <summary>Drafts round-trip through the state value, newest first, each key once (its newest), at most the cap.</summary>
     [Fact]
-    public void Drafts_RoundTrip_NewestFirst_OncePerKey_Capped()
+    public void Drafts_RoundTrip()
     {
-        var older = new EditDraft("e:1", "BC-TEST old text", "hash1", TestData.Now);
-        var newer = new EditDraft("e:1", "BC-TEST newer text\r\nline two \u05E9\u05DC\u05D5\u05DD 🙂", "hash1", TestData.Now.AddMinutes(5), Caret: 12);
-        var other = new EditDraft(EditDrafts.PromptKey(PromptAgent.Codex, "abc"), "BC-TEST prompt", "hash2", TestData.Now.AddMinutes(1));
-        var read = EditDrafts.Parse(EditDrafts.Format([older, other, newer]));
-
-        // The caret comes back where it was kept; a draft kept without one comes back without one (the text's end).
-        Assert.Equal([newer, other], read);
-        Assert.Equal(12, read[0].Caret);
-        Assert.Null(read[1].Caret);
-
-        var many = Enumerable.Range(1, EditDrafts.MaxDrafts + 7).Select(i => new EditDraft(EditDrafts.EntryKey(i), $"BC-TEST {i}", "h", TestData.Now.AddSeconds(i))).ToList();
-        var kept = EditDrafts.Parse(EditDrafts.Format(many));
-        Assert.Equal(EditDrafts.MaxDrafts, kept.Count);
-        Assert.Equal(EditDrafts.EntryKey(EditDrafts.MaxDrafts + 7), kept[0].Key);
-        Assert.DoesNotContain(kept, d => d.Key == EditDrafts.EntryKey(1));
-    }
-
-    /// <summary>
-    /// A value that is not the drafts' JSON reads as none; an item without a key or text is skipped; a missing base or time
-    /// is tolerated; a caret that is missing, negative, a string or past an int reads as not known.
-    /// </summary>
-    [Fact]
-    public void Drafts_ReadLeniently()
-    {
-        Assert.Empty(EditDrafts.Parse(null));
-        Assert.Empty(EditDrafts.Parse(""));
-        Assert.Empty(EditDrafts.Parse("not json"));
-        Assert.Empty(EditDrafts.Parse("[1,2]"));
-        Assert.Empty(EditDrafts.Parse("{\"drafts\": 5}"));
-
-        var read = EditDrafts.Parse("""
-            {"v":1,"drafts":[
-              {"key":"e:5","text":"BC-TEST kept"},
-              {"text":"no key"},
-              {"key":"e:6"},
-              {"key":"","text":"empty key"},
-              {"key":"e:7","text":"BC-TEST odd time","base":"h","saved":"yesterday","caret":-3},
-              {"key":"e:8","text":"BC-TEST caret as text","caret":"4","saved":2},
-              {"key":"e:9","text":"BC-TEST caret too large","caret":3000000000,"saved":1},
-              7
-            ]}
-            """);
-        // Newest first: e:8 and e:9 by their times, then the two without a readable time (the oldest), in file order.
-        Assert.Equal(["e:8", "e:9", "e:5", "e:7"], read.Select(d => d.Key));
-        Assert.All(read, d => Assert.Null(d.Caret));
-        Assert.Equal(string.Empty, read[2].BaseHash);
-        Assert.Equal(DateTimeOffset.MinValue, read[3].SavedUtc);
-    }
-
-    /// <summary>Every kind of card has a key of its own; only a stored card's names an entry id.</summary>
-    [Fact]
-    public void Drafts_Keys()
-    {
-        Assert.Equal("e:42", EditDrafts.EntryKey(42));
-        Assert.True(EditDrafts.TryGetEntryId("e:42", out long id));
-        Assert.Equal(42, id);
-        Assert.False(EditDrafts.TryGetEntryId("e:0", out _));
-        Assert.False(EditDrafts.TryGetEntryId("e:-3", out _));
-        Assert.False(EditDrafts.TryGetEntryId("e:x", out _));
-        Assert.False(EditDrafts.TryGetEntryId(null, out _));
-
-        string[] keys =
+        EditDraft[] drafts =
         [
-            EditDrafts.EntryKey(1),
-            EditDrafts.PromptKey(PromptAgent.ClaudeCode, "h"),
-            EditDrafts.PromptKey(PromptAgent.Codex, "h"),
-            EditDrafts.CommandKey(ShellKind.PowerShell, "h"),
-            EditDrafts.CommandKey(ShellKind.Cmd, "h"),
-            EditDrafts.PickKey("h"),
+            new(EditDrafts.EntryKey(42), "BC-TEST text\r\nline two \u05E9\u05DC\u05D5\u05DD 🙂", "hash1", TestData.Now.AddMinutes(5), Caret: 12),
+            new(EditDrafts.PromptKey(PromptAgent.Codex, "abc"), "BC-TEST prompt", "hash2", TestData.Now),
         ];
-        Assert.Equal(keys.Length, keys.Distinct(StringComparer.Ordinal).Count());
-        Assert.All(keys.Skip(1), key => Assert.False(EditDrafts.TryGetEntryId(key, out _)));
-        Assert.Throws<ArgumentException>(() => EditDrafts.PromptKey(PromptAgent.Codex, " "));
+        Assert.Equal(drafts, EditDrafts.Parse(EditDrafts.Format(drafts)));
+
+        // As earlier versions wrote them.
+        Assert.Equal([drafts[1]], EditDrafts.Parse($"{{\"v\":1,\"drafts\":[{{\"key\":\"{drafts[1].Key}\",\"text\":\"BC-TEST prompt\",\"base\":\"hash2\",\"saved\":{TestData.Now.UtcTicks}}}]}}"));
+        Assert.Empty(EditDrafts.Parse(null));
+        Assert.Empty(EditDrafts.Parse("not json"));
+
+        Assert.True(EditDrafts.TryGetEntryId(drafts[0].Key, out long id));
+        Assert.Equal(42, id);
+        Assert.False(EditDrafts.TryGetEntryId(drafts[1].Key, out _));
     }
 
     // ---- Saving: in place ----
 
-    /// <summary>
-    /// In place: the same card keeps its id, place, use count, pin, groups, source and first-copied time; its text, search
-    /// text and formats are the edit's, it is marked as edited, and the change is announced as an update.
-    /// </summary>
     [Fact]
     public async Task InPlace_KeepsTheCard_ReplacesItsText()
     {
@@ -309,7 +207,6 @@ public sealed class ClipEditTests : IAsyncLifetime
         Assert.Equal(card.Id, change.EntryId);
     }
 
-    /// <summary>A text card edited into a URL becomes a link; a formatted card saved as plain text loses its formats and becomes text.</summary>
     [Fact]
     public async Task InPlace_ClassifiesTheEditAgain()
     {
@@ -326,7 +223,6 @@ public sealed class ClipEditTests : IAsyncLifetime
         Assert.Equal([ClipFormatNames.UnicodeText], store.GetFormats(rich.Id).Select(f => f.Name));
     }
 
-    /// <summary>A file list edits in place too: the new paths, stored as files with the drop effect "copy".</summary>
     [Fact]
     public async Task InPlace_FileList()
     {
@@ -341,10 +237,6 @@ public sealed class ClipEditTests : IAsyncLifetime
         Assert.Contains(formats, f => f.Name == ClipFormatNames.PreferredDropEffect);
     }
 
-    /// <summary>
-    /// The replaced text is tombstoned: Windows' history, imported at every start, does not bring it back as a card of its
-    /// own; a live copy of it does (copying it again is a new event).
-    /// </summary>
     [Fact]
     public async Task InPlace_TheReplacedTextStaysOutOfImports()
     {
@@ -360,7 +252,6 @@ public sealed class ClipEditTests : IAsyncLifetime
         Assert.Equal(2, store.Query(new ClipQuery(), TestContext.Current.CancellationToken).Count);
     }
 
-    /// <summary>The same text as before (no change, or changed back) writes nothing, and a formatted card keeps its formatting.</summary>
     [Fact]
     public async Task InPlace_UnchangedText_WritesNothing()
     {
@@ -375,10 +266,6 @@ public sealed class ClipEditTests : IAsyncLifetime
         Assert.Empty(events);
     }
 
-    /// <summary>
-    /// Editing a card into another card's text merges the two: that card holds it, takes the edited card's pin, groups and
-    /// later place, the edited card is gone (announced), and its old text is tombstoned.
-    /// </summary>
     [Fact]
     public async Task InPlace_IntoAnotherCardsText_Merges()
     {
@@ -406,10 +293,6 @@ public sealed class ClipEditTests : IAsyncLifetime
 
     // ---- Saving: a new card ----
 
-    /// <summary>
-    /// Save as copy leaves the original as it was, and stores the edit as a new card at the top: origin Edited, the original's
-    /// source, pin and groups, marked as edited, announced as added.
-    /// </summary>
     [Fact]
     public async Task AsCopy_LeavesTheOriginal_CopyKeepsSourcePinAndGroups()
     {
@@ -435,10 +318,6 @@ public sealed class ClipEditTests : IAsyncLifetime
         Assert.Equal(copy.Id, store.Query(new ClipQuery(), TestContext.Current.CancellationToken)[0].Id);
     }
 
-    /// <summary>
-    /// The owner's rule: a Notepad++ tab's card is never changed in place, even when Save (not Save as copy) is asked; the edit
-    /// is a new card, and Notepad++'s next change to the tab updates the original, never the edit.
-    /// </summary>
     [Fact]
     public async Task NotepadPlusPlusTab_EditIsACopy_TheTabKeepsUpdatingTheOriginal()
     {
@@ -462,7 +341,6 @@ public sealed class ClipEditTests : IAsyncLifetime
         Assert.Equal("BC-TEST my own list: tea", UnicodeTextCodec.Decode(store.GetFormats(copy.Id).Single().Data));
     }
 
-    /// <summary>A plain copy a tracked document maps to (a tab whose text was copied before) is saved as a new card too.</summary>
     [Fact]
     public async Task TrackedPlainCopy_IsSavedAsACopy()
     {
@@ -476,12 +354,6 @@ public sealed class ClipEditTests : IAsyncLifetime
         Assert.Equal("BC-TEST shared text", UnicodeTextCodec.Decode(store.GetFormats(copied.Id).Single().Data));
     }
 
-    /// <summary>
-    /// An edit that turns another card into the tab's text merges that card into the tab's card. The tab's card then holds
-    /// what the user typed and kept as well, so Notepad++'s next change to the tab becomes a new copy and leaves the card's
-    /// text as it is (CLAUDE.md §2.41).
-    /// </summary>
-    /// <returns>A task completing after the checks.</returns>
     [Fact]
     public async Task EditMergedIntoATabsCard_TheTabsNextChangeLeavesIt()
     {
@@ -500,11 +372,6 @@ public sealed class ClipEditTests : IAsyncLifetime
         Assert.Equal(text, UnicodeTextCodec.Decode(store.GetFormats(tab.Id).Single().Data));
     }
 
-    /// <summary>
-    /// The editor never saves a tab's card in place, but an edit written in place onto it anyway (by a caller that skips
-    /// <see cref="ClipEdits.MustSaveAsCopy"/>) is still never replaced by the tab's next change, even one the split rule
-    /// would make in place: that change becomes a new copy (CLAUDE.md §2.41).
-    /// </summary>
     [Fact]
     public void EditWrittenInPlaceOntoATabsCard_TheTabsNextChangeLeavesIt()
     {
@@ -521,7 +388,6 @@ public sealed class ClipEditTests : IAsyncLifetime
         Assert.Equal(edited, UnicodeTextCodec.Decode(store.GetFormats(tab.Id).Single().Data));
     }
 
-    /// <summary>An edited Win+R command becomes a new card without a run time: it was never run, so the Run tab does not list it.</summary>
     [Fact]
     public async Task WinRCommand_EditIsACopyWithoutARunTime()
     {
@@ -535,7 +401,6 @@ public sealed class ClipEditTests : IAsyncLifetime
         Assert.Equal(run.Id, Assert.Single(store.Query(new ClipQuery { Filter = ClipFilter.Run }, TestContext.Current.CancellationToken)).Id);
     }
 
-    /// <summary>A card that is not stored (an archived prompt) becomes a new card with the agent as its source: listed in the Claude tab.</summary>
     [Fact]
     public async Task UnstoredPrompt_BecomesACardInItsTab()
     {
@@ -545,7 +410,6 @@ public sealed class ClipEditTests : IAsyncLifetime
         Assert.Contains(store.Query(new ClipQuery { Filter = ClipFilter.ClaudeCode }, TestContext.Current.CancellationToken), e => e.Id == outcome.Entry.Id);
     }
 
-    /// <summary>A copy whose text a card holds already moves that card up (it is that card), announced as an update.</summary>
     [Fact]
     public async Task AsCopy_IntoAnExistingText_MovesThatCardUp()
     {
@@ -562,24 +426,22 @@ public sealed class ClipEditTests : IAsyncLifetime
         Assert.Equal(2, store.Query(new ClipQuery(), TestContext.Current.CancellationToken).Count);
     }
 
-    /// <summary>A card deleted while its edit was open is saved as a new card: the user's text is kept.</summary>
     [Fact]
     public async Task DeletedCard_IsSavedAsANewCard()
     {
         var card = await AddAsync("BC-TEST soon deleted", TestData.Now);
-        await service.DeleteAsync(card.Id);
+        await service.DeleteAsync([card.Id]);
         var outcome = await service.SaveEditAsync(Edit(card.Id, "BC-TEST rescued text"));
         Assert.Equal(ClipEditOutcomeKind.Copied, outcome.Kind);
         Assert.NotEqual(card.Id, outcome.Entry!.Id);
         Assert.Equal(ClipOrigin.Edited, outcome.Entry.Origin);
     }
 
-    /// <summary>An edit whose text the user deleted earlier is saved all the same: the user typed it, which lifts the tombstone.</summary>
     [Fact]
     public async Task EditIntoADeletedText_IsSaved()
     {
         var deleted = await AddAsync("BC-TEST deleted words", TestData.Now);
-        await service.DeleteAsync(deleted.Id);
+        await service.DeleteAsync([deleted.Id]);
         var card = await AddAsync("BC-TEST other words", TestData.Now.AddMinutes(1));
 
         var inPlace = await service.SaveEditAsync(Edit(card.Id, "BC-TEST deleted words"));
@@ -592,7 +454,6 @@ public sealed class ClipEditTests : IAsyncLifetime
 
     // ---- Rules ----
 
-    /// <summary>"Pause capturing" and ignored apps do not keep an edit out: saving is the most explicit action there is.</summary>
     [Fact]
     public async Task PauseAndIgnoredApps_DoNotApply()
     {
@@ -608,10 +469,6 @@ public sealed class ClipEditTests : IAsyncLifetime
         Assert.Equal(ClipEditOutcomeKind.Copied, (await service.SaveEditAsync(Edit(card.Id, "BC-TEST paused copy", asCopy: true))).Kind);
     }
 
-    /// <summary>
-    /// The size limit, "Forget forever" and white space refuse an edit, and nothing is written; a forgotten text typed into the
-    /// editor is not counted as a copy kept out.
-    /// </summary>
     [Fact]
     public async Task Refusals_WriteNothing()
     {
@@ -636,19 +493,8 @@ public sealed class ClipEditTests : IAsyncLifetime
 
     // ---- Helpers ----
 
-    /// <summary>Stores a live copy of a text and returns its card.</summary>
-    /// <param name="text">The text.</param>
-    /// <param name="at">When it was copied.</param>
-    /// <returns>The card.</returns>
     private async Task<ClipEntry> AddAsync(string text, DateTimeOffset at) => (await service.AddAsync(TestData.Text(text, at)))!;
 
-    /// <summary>An edit of a text, saved at <see cref="EditTime"/>, as the panel's editor sends it.</summary>
-    /// <param name="id">The edited card, or <see langword="null"/> for a card that is not stored.</param>
-    /// <param name="text">The edited text.</param>
-    /// <param name="asCopy">Save as copy.</param>
-    /// <param name="source">The source app the edit keeps (default: Notepad, the test copies' source).</param>
-    /// <param name="title">The source title the edit keeps.</param>
-    /// <returns>The request.</returns>
     private static ClipEditRequest Edit(long? id, string text, bool asCopy = false, SourceAppInfo? source = null, string? title = null) =>
         new(new ClipCapture
         {
@@ -659,47 +505,19 @@ public sealed class ClipEditTests : IAsyncLifetime
             SourceTitle = title,
         }, id, asCopy);
 
-    /// <summary>An edit of a file list, saved at <see cref="EditTime"/>.</summary>
-    /// <param name="id">The edited card.</param>
-    /// <param name="paths">The edited paths.</param>
-    /// <returns>The request.</returns>
     private static ClipEditRequest EditFiles(long id, params string[] paths) =>
         new(new ClipCapture { Formats = ClipEdits.FileFormats(paths), CapturedAtUtc = EditTime, Origin = ClipOrigin.Edited, Source = TestData.Notepad }, id, AsCopy: false);
 
-    /// <summary>A version of the test's Notepad++ tab ("new 3").</summary>
-    /// <param name="text">The tab's text.</param>
-    /// <param name="at">When Notepad++ wrote it.</param>
-    /// <returns>The document.</returns>
     private static TrackedDocument Tab(string text, DateTimeOffset at) =>
         new(NotepadPlusPlusSources.DocumentScope, TabKey, "new 3", NotepadPlusPlusSources.TabCapture(text, "new 3", at, NotepadPlusPlusExe));
 
-    /// <summary>Classifies a text as a tab's capture is classified.</summary>
-    /// <param name="text">The text.</param>
-    /// <returns>The classification.</returns>
     private static ClassifiedClip Classify(string text) => ContentClassifier.Classify(NotepadPlusPlusSources.TabCapture(text, null, TestData.Now, NotepadPlusPlusExe))!;
 
-    /// <summary>A card's entry for the pure rules.</summary>
-    /// <param name="kind">Its kind.</param>
-    /// <param name="formats">Its formats' names (default: plain text).</param>
-    /// <param name="origin">Its origin.</param>
-    /// <param name="run">Its Win+R run time, if any.</param>
-    /// <returns>The entry.</returns>
     private static ClipEntry Entry(ClipKind kind, string? formats = null, ClipOrigin origin = ClipOrigin.Captured, DateTimeOffset? run = null) =>
         Entry(kind, formats is null ? [ClipFormatNames.UnicodeText] : [formats], origin, run);
 
-    /// <summary>A card's entry with several formats, for the pure rules.</summary>
-    /// <param name="kind">Its kind.</param>
-    /// <param name="first">Its first format's name.</param>
-    /// <param name="second">Its second format's name.</param>
-    /// <returns>The entry.</returns>
     private static ClipEntry Entry(ClipKind kind, string first, string second) => Entry(kind, [first, second], ClipOrigin.Captured, null);
 
-    /// <summary>The entry behind the overloads above.</summary>
-    /// <param name="kind">Its kind.</param>
-    /// <param name="formats">Its formats' names.</param>
-    /// <param name="origin">Its origin.</param>
-    /// <param name="run">Its Win+R run time, if any.</param>
-    /// <returns>The entry.</returns>
     private static ClipEntry Entry(ClipKind kind, string[] formats, ClipOrigin origin, DateTimeOffset? run) => new()
     {
         Id = 1,

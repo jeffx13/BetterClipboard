@@ -4,39 +4,26 @@ using static BetterClipboard.Windows.Interop.NativeMethods;
 
 namespace BetterClipboard.Windows.Clipboard;
 
-/// <summary>
-/// Maps clipboard format IDs to the canonical names BetterClipboard persists, and back.
-/// </summary>
-/// <remarks>
-/// Standard formats (1–17) have fixed IDs and no registered name, so they get <c>CF_*</c> names here.
-/// Registered formats (0xC000–0xFFFF) are session atoms: the same name maps to a different ID after a
-/// reboot, which is why only names are stored and IDs are re-resolved (and re-registered — idempotent)
-/// at paste time. Private (0x0200–0x02FF) and GDI-object (0x0300–0x03FF) ranges are meaningful only to
-/// the process that set them and are never captured.
-/// </remarks>
+/// <summary>The names formats are stored by. Those only the program that set them can read are never kept.</summary>
 internal static class ClipboardFormatRegistry
 {
-    /// <summary><c>CF_TEXT</c>: ANSI text, synthesized from <c>CF_UNICODETEXT</c>.</summary>
+    /// <summary>For tests: every window station has numbers of its own for the registered formats.</summary>
+    internal static void Forget()
+    {
+        RegisteredNames.Clear();
+        RegisteredIds.Clear();
+    }
+
     internal const uint CF_TEXT = 1;
-    /// <summary><c>CF_BITMAP</c>: GDI HBITMAP handle (not HGLOBAL memory).</summary>
-    internal const uint CF_BITMAP = 2;
-    /// <summary><c>CF_METAFILEPICT</c>: metafile picture handle (not HGLOBAL memory).</summary>
-    internal const uint CF_METAFILEPICT = 3;
-    /// <summary><c>CF_OEMTEXT</c>: OEM text, synthesized.</summary>
+    private const uint CF_BITMAP = 2;
+    private const uint CF_METAFILEPICT = 3;
     internal const uint CF_OEMTEXT = 7;
-    /// <summary><c>CF_DIB</c>.</summary>
     internal const uint CF_DIB = 8;
-    /// <summary><c>CF_PALETTE</c>: GDI palette handle.</summary>
-    internal const uint CF_PALETTE = 9;
-    /// <summary><c>CF_UNICODETEXT</c>.</summary>
+    private const uint CF_PALETTE = 9;
     internal const uint CF_UNICODETEXT = 13;
-    /// <summary><c>CF_ENHMETAFILE</c>: HENHMETAFILE handle.</summary>
-    internal const uint CF_ENHMETAFILE = 14;
-    /// <summary><c>CF_HDROP</c>.</summary>
+    private const uint CF_ENHMETAFILE = 14;
     internal const uint CF_HDROP = 15;
-    /// <summary><c>CF_LOCALE</c>.</summary>
     internal const uint CF_LOCALE = 16;
-    /// <summary><c>CF_DIBV5</c>.</summary>
     internal const uint CF_DIBV5 = 17;
 
     private static readonly Dictionary<uint, string> StandardNames = new()
@@ -53,11 +40,7 @@ internal static class ClipboardFormatRegistry
     private static readonly ConcurrentDictionary<uint, string> RegisteredNames = new();
     private static readonly ConcurrentDictionary<string, uint> RegisteredIds = new(StringComparer.Ordinal);
 
-    /// <summary>
-    /// Resolves a format ID to its canonical name.
-    /// </summary>
-    /// <param name="id">Format ID from <c>EnumClipboardFormats</c>.</param>
-    /// <returns>The canonical name, or <see langword="null"/> for private/GDI/display formats that must not be captured.</returns>
+    /// <returns>Null for a format that is never kept.</returns>
     public static string? GetName(uint id)
     {
         if (StandardNames.TryGetValue(id, out var standard))
@@ -98,17 +81,6 @@ internal static class ClipboardFormatRegistry
         return name;
     }
 
-    internal static void ResetForTests()
-    {
-        RegisteredNames.Clear();
-        RegisteredIds.Clear();
-    }
-
-    /// <summary>
-    /// Resolves a canonical name to a format ID, registering the name when needed.
-    /// </summary>
-    /// <param name="name">Canonical format name.</param>
-    /// <returns>The ID, or 0 when registration failed (the atom table is exhausted — practically never).</returns>
     public static uint GetOrRegisterId(string name)
     {
         if (StandardIds.TryGetValue(name, out var standard))
@@ -131,13 +103,7 @@ internal static class ClipboardFormatRegistry
         return id;
     }
 
-    /// <summary>
-    /// Returns whether a format's handle is a GDI/metafile object rather than HGLOBAL memory. Such
-    /// handles cannot be copied as bytes and are always synthesized from a memory format we do keep
-    /// (<c>CF_BITMAP</c> ← <c>CF_DIB</c>, <c>CF_ENHMETAFILE</c> ← <c>CF_METAFILEPICT</c>).
-    /// </summary>
-    /// <param name="id">Format ID.</param>
-    /// <returns><see langword="true"/> for handle formats.</returns>
+    /// <summary>Handles instead of bytes. Windows makes them from a format that is kept.</summary>
     public static bool IsHandleFormat(uint id) =>
         id is CF_BITMAP or CF_METAFILEPICT or CF_PALETTE or CF_ENHMETAFILE or 0x0080 or 0x0082 or 0x0083 or 0x008E
         || id is >= 0x0300 and <= 0x03FF;

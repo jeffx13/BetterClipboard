@@ -1,523 +1,59 @@
-# BetterClipboard — CLAUDE.md
+# BetterClipboard
 
-BetterClipboard replaces Windows' Win+V clipboard history (25 items, wiped at every restart, 4 MB per item, no search) with a
-persistent, searchable, encrypted clipboard manager for Windows 11 and Windows 10 2004+: .NET 10 + WinUI 3. It takes Win+V over,
-imports what Windows still remembers, and gives other apps' histories tabs of their own (ShareX, Snipping Tool, Notepad++,
-Win+R, PowerShell, Command Prompt, Claude Code, Codex, Everything). Editions: the PowerShell installer (per user, for every
-user, or with UI access), the portable zip, a Chocolatey package (built, not published) and the Microsoft Store edition (the
-same code as an MSIX package).
+A clipboard history for Windows (.NET 10, WinUI 3, encrypted SQLite) that takes over Win+V. It began as a fork of
+`Nucs/BetterClipboard` and goes its own way: single features are taken over from there when the owner asks for them. It is
+installed only through Scoop, from the zip of a GitHub release.
 
-## This file
-- Current state only: what exists and what is decided, as dash lines of one to three lines, in the present tense. No dates,
-  versions, measurements, QA records or history: those belong in commit messages (extensive, per the global rules).
-- A feature line ends with its tag (§N.N); code comments cite it as `CLAUDE.md §N.N`. A new feature takes the next free number
-  (§2.88 on). A changed feature edits its line; a removed one deletes it.
-- The design notes, verified facts and history behind every tag, up to this rewrite: `git show a8393fb:CLAUDE.md`.
-- Longer write-ups live in `docs/`: `ditto.md`, `rich-previews.md`, `app-formats.md`, `microsoft-store.md`, `store-listing.md`
-  (the Store listing kit), `chocolatey.md`, `code-signing.md`, `localization.md`, `release-notes-languages.md`,
-  `password-managers.md`, and the docs site's guides in `docs/website-src/guides/`.
+## Layout
 
-## Project
-### Layout
-- `src/BetterClipboard.Core` (net10.0): everything OS-agnostic, pure and unit-tested: models, codecs, the encrypted store
-  (`Storage/`), keys (`Security/`), capture (`Services/`), FUZZ (`Search/`), the bclip protocol (`Cli/`), integration logic,
-  settings, diagnostics, presentation rules, updates, localization catalogs, editions, text view, editing, titles.
-- `src/BetterClipboard.Windows` (net10.0-windows10.0.26100.0): every Windows call: `Interop/` (LibraryImport), the clipboard,
-  hotkeys and hooks, paste injection, placement, shell surfaces, UI access, WIC imaging, Windows' history import, tray, fonts,
-  the bclip pipe server, integration watchers and IPC clients, update installers, Store packaging, the crash watcher.
-- `src/BetterClipboard.App` (WinUI 3, unpackaged, self-contained; no AI/ML/Search/Widgets packages): `Program.Main` (single
-  instance, command-line modes), `AppController` (composition root, one partial per feature), `Views/ClipboardFlyout*` (the
-  panel), `SettingsWindow`, `LanguageWindow`, `StoreSetupWindow`, `UpdateView`/`UpdateDialog`, `UiCallbacks.cs`.
-- `src/BetterClipboard.Cli`: `bclip.exe`, published self-contained next to `BetterClipboard.exe`; the Store package's console alias.
-- `tests/BetterClipboard.Core.Tests` and `tests/BetterClipboard.Windows.Tests`: xunit.v3 on Microsoft.Testing.Platform. Core runs
-  one class at a time; Windows tests drive the real clipboard only inside a private window station, and every test reads English.
-- `tools/`: `probes/` (research probes and WinUI labs, metadata only), `release/` (packaging, dev installs, Store, Chocolatey,
-  release notes), `localization/catalog.py`, `readme/` (photos, hero GIF, gallery, Store frames, demo data, translation check),
-  `e2e/`, `launch_dev.py`, `make_icon.py`, `make_flags.py`, `make_store_assets.py`.
-- `packaging/chocolatey` (package template), `packaging/msix` (manifest template, `identity.json`, logos, listing assets).
-- `install.ps1` (the installer, Windows PowerShell 5.1 and 7), `.github/workflows/` (`ci.yml`, `release.yml`, `chocolatey.yml`,
-  `store.yml`, `docs.yml`), `docs/website-src` (the docfx site), `docs/translations/` (README in four more languages),
-  `docs/release-notes/<version>/` (release-note translations).
-- Shared build config: `Directory.Build.props` (docs on, nullable, version, Product/Company for every project, the Store build's
-  own obj/bin under `artifacts/store-build`), `Directory.Packages.props` (central versions), `global.json` (SDK 10.0.1xx and the
-  Microsoft.Testing.Platform runner, which xunit.v3 needs on .NET 10).
+- `src/BetterClipboard.Core`: everything that needs no Windows call, so that it can be tested without one: the history and
+  its store (`Services`, `Storage`, `Security`), search, settings, the texts and rules of what is shown (`Presentation`),
+  what each other program's files say, `bclip`'s protocol.
+- `src/BetterClipboard.Windows`: every Windows call: clipboard, shortcuts, pasting, tray, pictures, other programs' files.
+- `src/BetterClipboard.App`: the program. `AppController` ties the parts together; `Panel`, `Viewer` (also the floats) and
+  `Settings` are its windows.
+- `src/BetterClipboard.Cli`: `bclip`, which asks the running app through a pipe.
+- `tests`: one project each for Core and Windows. `dev`: scripts; `dev/ui` drives the app unseen.
+- `dev/lessons.md`: what Windows, WinUI and SQLite do that nobody expects. Read it before working on one of them.
 
-### Threads
-- UI thread (WinUI dispatcher): controller, panel, Settings, view models. Every other thread posts through
-  `TryEnqueueGuarded`.
-- Clipboard STA message window (AboveNormal): format listener, immediate read, 2-s watchdog. Input message window: RegisterHotKey
-  and the takeover hook. Tray: a hidden top-level window. Commands thread: named events of second launches.
-- History worker: one consumer channel; every store write goes through it (classify, analyze pictures, upsert, prune, events).
-  Reads hit SQLite (WAL) from the thread pool.
-- One watcher or thread per integration, only while its switch is on; the update timer on the pool; the bclip pipe only while
-  Command line is on; the crash watcher is a process of its own.
-- Nothing heavy on a hook thread (Windows silently drops slow low-level hooks); the clipboard thread copies bytes and closes.
+Related code lies together: a list's reader, watcher and rules share a folder, a window's parts are partial classes.
 
-### Data and overrides
-- `%LOCALAPPDATA%\BetterClipboard\`: `stores\{id}\history.db` + `history.key`, `settings.json`, `logs\betterclipboard-*.log`
-  (14 days), `installer.json`, `updates\`, `dev-builds\`, `error-reports\` (20 at most, 30 days). Every edition uses this
-  folder; it stays after an uninstall.
-- The Store edition's update switch leaves `logs\betterclipboard-store-update.log` (its helper's, logged again and deleted by
-  the next start) and, when File Explorer started the new version, `store-update.start` (its arguments, taken once within
-  2 minutes) (§2.47).
-- `BETTERCLIPBOARD_DATA_DIR` moves the data and scopes the instance (own lock, events, pipe, no takeover hook next to the real app):
-  use it for every experiment.
-- Overrides honored by every instance: `BETTERCLIPBOARD_SHAREX_DIR`, `_SCREENSHOTS_DIR`, `_RUNMRU_KEY`, `_PSREADLINE_DIR`,
-  `_CLAUDE_DIR`, `_CODEX_DIR`, `_NOTEPADPP_DIR`, `_EVERYTHING_INSTANCE`; by isolated instances only: `_UPDATE_FEED`,
-  `_ERROR_REPORTS_URL` (a stand-in Worker; without it an isolated instance keeps, asks and sends no error report).
-- Test switches: `BETTERCLIPBOARD_CLIPBOARD_TESTS=1` (real clipboard), `BETTERCLIPBOARD_HOOK_TESTS=1` (real hooks),
-  `BETTERCLIPBOARD_EVERYTHING_EXE` (a real portable Everything).
+## Commands
 
-### Build, test, run
-- `dotnet build BetterClipboard.sln`; `dotnet test --solution BetterClipboard.sln` (never `-v q`: it reports zero tests). Test
-  executables also run directly: `<Tests>.exe -class <FQN> -showliveoutput`.
-- The solution build puts the app in `src/BetterClipboard.App/bin/x64/Debug/net10.0-windows10.0.26100.0/win-x64/`; a
-  project-level build writes elsewhere, so end-to-end scripts would run a stale exe. The running exe is locked: `--exit` first.
-- App switches: plain start (opens Settings, or activates the running copy), `--background` (tray only), `--show-flyout`,
-  `--exit` (drains queued captures).
-- Internal modes, recognized first in `Program.Main`: `--set-hotkeys [--validate]`, `--set-update-check on|off`,
-  `--set-error-reports off|ask|automatic`, `--read-console-history <pid>`, `--apply-portable-update …`, `--restart-after
-  pid:ticks`, `--all-users-startup`, `--clipboard-sequence`, `--store-update-from NAME --store-update-attempt N` (the Store
-  edition's start into a deferred update: a contract with every released Store version), `--watch-crashes …` (the crash
-  watcher, with `--reports DIR
-  --edition E` while reports are kept), which restarts the app with `--crash-watch` [`--restore-panel`], and its helper
-  `--read-frozen-stack pid:ticks FILE`.
-- `python tools/launch_dev.py` runs a copy of the build next to the installed app (own data folder, Alt+Win+V, the user's
-  environment); `--exit`, `--exit --clean`.
-- Release checks: `release_notes.py check`, `test-release-notes.py`, `test-update.ps1`, `test-iex.ps1`, `test-all-users.ps1`
-  (CI or a disposable VM only), `test-submit-store.ps1`, `test-store-listing.py`, `docs/website-src/build.ps1 -Strict`.
-- Dev builds for this PC: `tools/release/publish-dev.ps1` (skill `local-dev`); the installed app's update button offers them.
+- `pwsh dev/check.ps1`: build and test everything. `pwsh dev/check.ps1 search,markdown`: only the tests with one of these
+  words in their names, in a few seconds. `-Full`: also the analyzers, the translations and all screens.
+- `pwsh dev/ui.ps1 panel,settings`: the scenarios of `dev/ui/Scenarios.cs`; look at their pictures in `artifacts/ui`.
+- `python dev/catalog.py missing`: texts without a translation; `add` takes them.
+- `pwsh dev/package.ps1 0.2.17`: what a release holds. Pushing an annotated tag `v0.2.17` publishes one; its message is the
+  release's notes.
 
-## Features
+## Never touch the owner's data
 
-### Capture
-- Every clipboard change is read at once on `WM_CLIPBOARDUPDATE` (no debounce): copies ≥ 2 ms apart are all kept; overwritten
-  ones are counted, and the last copy of a burst is always kept (§2.3).
-- The source app is the clipboard owner's window, else the window in front, never BetterClipboard's own ("Unknown app") (§2.3).
-- Own writes are skipped by sequence number, and so is a change that leaves BetterClipboard's window the owner (Explorer's rename
-  box rewrites the clipboard at every paste) (§2.3, §2.59).
-- A locked clipboard is retried for up to 10 s, a newer change winning; a late read logs who held it, content-free (§2.3).
-- Privacy markers are honored before any content is read: `ExcludeClipboardContentFromMonitorProcessing`, `Clipboard Viewer
-  Ignore`, `CanIncludeInClipboardHistory = 0` (an unreadable value excludes) (§2.3).
-- Kept formats: text, file lists with their drop effect, HTML, RTF, URL, PNG and the original DIB; app-private formats only with
-  *Preserve app-specific formats*; a byte budget is checked before copying; GDI handles and synthesized twins are never kept (§2.3).
-- The same content is one entry: a re-copy moves it to the top with the newest formats; pictures dedupe by decoded pixels, so
-  a DIB and a PNG of one picture merge (§2.3, §2.6).
-- Whitespace-only text without a picture is never recorded, from any channel; it stays on the clipboard (§2.3).
-- Pause capturing, ignored apps (seeded with ~65 password-manager and authenticator process names, new names arriving once,
-  deleted ones staying deleted), *Record images*, *Record copied files* and the size limit apply to every live channel (§2.8).
-- Capture reliability counters in Settings; a 2-s watchdog catches a missed change and re-registers the listener (§2.3).
-- Paths copied as text (every line a path) are listed in the Files tab too, by a precision-first detector; the kind stays text
-  (§2.13).
+- A run gets its own `BETTERCLIPBOARD_DATA_DIR`: it then has its own history, pipe and shortcuts, and `--exit` ends only it.
+  `BETTERCLIPBOARD_HEADLESS` (debug builds) also keeps it off the screen, the clipboard and the keys.
+- `BETTERCLIPBOARD_SHAREX_DIR`, `_SCREENSHOTS_DIR`, `_NOTEPADPP_DIR`, `_PSREADLINE_DIR`, `_CLAUDE_DIR`, `_CODEX_DIR`,
+  `_EVERYTHING_INSTANCE` and `_RUNMRU_KEY` point it at stand-ins for the other programs.
+- Tests use the clipboard only through `IsolatedClipboard`: a copy on the real one pushes an entry out of Windows' own history
+  for good.
+- Tests of the real key hooks run on CI, or here with `BETTERCLIPBOARD_HOOK_TESTS=1`.
 
-### Storage, encryption, privacy
-- SQLite3 Multiple Ciphers (ChaCha20-Poly1305) under Microsoft.Data.Sqlite; FTS5 trigram index for substring search in every
-  script; WAL; schema changes are additive so older builds still open the file; a newer schema is refused (§2.6).
-- The key: a random 32-byte DEK sealed with DPAPI (CurrentUser) and an HKDF binding of MachineGuid + the user's SID, which also
-  names the store folder. A store that cannot be opened is renamed `*.unreadable-<time>` and a new one starts: never deleted
-  (§2.6.1).
-- Retention: no item limit and a 16 GB size budget by default, items up to 64 MB, age limit off; pinned and grouped items are
-  never pruned; unpinning or leaving the last group restarts an item's retention clock without moving it (§2.60, §2.11).
-- Budget warnings: a tray notification at 90, 92, 94, 96, 98 % and full, each once (click → Settings at the budget); Settings ›
-  History shows a "Now:" line under every limit and a bar (§2.60).
-- Tombstones keep deleted content out of imports and catch-ups for 30 days; a new live copy lifts them (§2.6).
-- *Forget forever…*: deletes the entry and its look-alikes (line endings, outer whitespace) and keeps every future copy out on
-  every channel; the frozen SHA-256 fingerprint lives only in the encrypted store; Settings › Privacy lists them with *Allow
-  again* (§2.12).
-- Logs never hold clipboard content, keys or identifiers; logs and `bclip` stay English (§2.8, §2.37).
-- The requests the app makes by itself: the daily update check of GitHub's public release list (never in the Store edition),
-  and the error reports the user allows (§2.8, §2.86).
-- Error reports, opt in, every edition: asked once in a window of its own that shows the report as it would be sent; then sent
-  automatically, after asking each time, or never (Settings › Privacy, `install.ps1 -NoErrorReports`); a crash or a freeze, with
-  its stack, goes as JSON to `https://reports.nucs.dev`, a Cloudflare Worker (§2.86).
-- Every report window's first step has an optional "What were you doing?" box, sent as the report's `note` and shown in its
-  preview; one written over the question's example waits for the next report. A launch by hand opens reports that wait for an
-  answer instead of Settings: the Store edition's notification click is such a launch (§2.86).
+## Threads
 
-### Win+V and shortcuts
-- Win+V is taken with `RegisterHotKey` when free, else a low-level hook that swallows the chord and taps an unassigned key so Start
-  stays closed; quitting gives Win+V back at once (§2.4).
-- *Release from Explorer* (the installer's default) writes Win+letter keys to `DisabledHotkeys` and restarts Explorer once:
-  plain `RegisterHotKey`, also over elevated windows (§2.4, §2.25).
-- Up to 8 shortcuts; the shortcut box records any combination pressed (also ones other programs own), names every key, refuses
-  unsafe ones with a reason, and keeps a "Used before" list (§2.25, §2.26).
-- Over Start or Search the panel opens beside it (Start stays open, pastes go into its search box); over Quick settings, the
-  notification center or Task View, or without room, the surface closes first like Esc (§2.61).
-- A copy installed with `-UIAccess` opens the panel above Start and Search (§2.63).
+- The UI thread has the windows and `AppController`. Others reach it through `TryEnqueueGuarded`; timers and window events
+  start with `UiCallbacks.Run`: an exception that leaves such a callback ends the program (`SourceTests` checks both).
+- One worker makes every change to the history, in the order asked for; reading happens anywhere.
+- The clipboard, the key hooks and some watchers have a window on a thread of their own (`MessageWindowThread`). A hook only
+  notes what happened and returns: Windows drops a slow one without a word.
 
-### The panel
-- Always ready: the window is cloaked, never hidden, kept drawn and current, so a summon only moves and uncloaks it; a warm-up
-  builds it after start; lists are patched in place, never cleared, and play no animations (§2.27).
-- It leaves the keyboard with the app by default (*Leave the keyboard with your app*): the app keeps its focus and its open
-  rename; a hook gives the panel its keys, typing searches, the caret is drawn, Ctrl+A selects the search (§2.59, §2.74).
-- *Panel position*: next to the text cursor (Win32 caret, or the accessibility caret of Chromium, Firefox and consoles), next to
-  the mouse, centered on the main screen, or centered on the screen under the mouse (§2.38, §2.64).
-- Resizable, the size remembered per DIPs; the minimum follows the header buttons shown; a background drag moves it (§2.23, §2.5).
-- Leaving it closes it (also while a viewer, peek or menu shows); a peek never opens over a resting mouse (§2.56).
-- The pin keeps the panel open after pasting, always on top: item after item goes into the app last used (§2.55).
-- *Buttons in the panel*: show, hide and order the pin, Updates, Pause, Groups and Clear (Clear hidden by default); the gear
-  stays last (§2.55, §2.58).
-- *Background transparency*: 0–100, 50 being Windows' own acrylic; the glass stays glass while another app has the keyboard
-  (§2.58).
-- *Lines per card* 1–40 (default 4); previews hold up to 16,000 characters and 40 file names (§2.57).
-- *Always open in All* (off): every close returns the panel to All; otherwise it opens in the tab last chosen (§2.70, §2.28).
-- Theme: Windows', light or dark; *Text font* for copied text, one for all or one per place (§2.79).
-- Tooltips, the rating banner and every popup keep the search box's keyboard; only popups may take it (§2.66).
+## What has to hold
 
-### Getting around
-- Tabs: All, Pinned, Text, Images, Links, Files, then each integration's tab while it is on and has something; Left/Right go round
-  the shown tabs; a right-click moves, hides (or hides with its rows) and shows tabs again (§2.28, §2.40, §2.42).
-- The tab strip scrolls sideways (arrows, wheel, drag) and keeps the shown tab in view (§2.23).
-- Every load selects the newest copy; in the plain history the pins sit just above it, out of view, reached by Up or scrolling
-  (§2.28).
-- The mouse selects the row under it only after a real move; hovering never scrolls (§2.28).
-- Up from the top row walks into the groups column: one group or none shown, each step shows what it lands on; several merged,
-  Space/Enter add or remove groups (§2.28, §2.31).
-- A tab change nobody asked for (WinUI selecting by itself) is undone and logged (§2.72).
-- Keys: Enter paste, Shift+Enter paste as plain text, Ctrl+1…9 paste the nth row, Ctrl+P pin, Del delete, F2 edit, Ctrl+T title,
-  F3 view, Ctrl+G groups column, Ctrl+F search box, Ctrl+Enter / Ctrl+Shift+Enter run a Win+R command, Alt+C/W/E/F search
-  toggles, Esc (closes a popup, then clears the search, then closes), Menu / Shift+F10 the card menu (§2.28, §2.11).
-
-### Search
-- The list follows the search 0.4 s after the last key; Enter cuts the wait short and pastes the best match; arrow keys pressed
-  meanwhile are replayed on the results; Esc and × clear at once (§2.76).
-- Classic search: words ANDed over the indexed text (32 K characters); toggles inside the box: Aa (match case), W (VS Code's
-  whole-word rule), .* (.NET regex, non-backtracking first, 250 ms limit, the error outlined red) (§2.6.2).
-- FUZZ (Alt+F, a three-state toggle): accents, look-alike punctuation, typos, separators, camel humps, letters in order, English
-  sounds-alike and the wrong keyboard layout; best matches first, or FUZZ ↑ weighing match and recency as one score (§2.78).
-- Titles first: when the search matches some card's title, only titled matches show until no title matches (§2.73).
-- Toggles are remembered; the text is cleared at every summon; empty states name the toggles in effect (§2.6.2).
-- Not covered by the toggles: `bclip search` and the Everything tab's picks (Everything searches those) (§2.6.2, §2.78).
-
-### Cards
-- A card shows its kind's glyph, a caption (app · time · details), its text in the code font (every text card is monospace),
-  picture thumbnails and color swatches; cut-off cards show a "⋯" line and the eye (§2.50, §2.57).
-- *What cards show* (Settings › Panel): a box for each of a card's 17 parts, in three groups with a box of their own (first line,
-  what you added, content), under sample cards of every kind. Without words in the first line the type icon and the marks
-  stand beside the content; a card with nothing else left shows its content; the viewer's header stays whole (§2.87).
-- Card menu: Paste, Paste as plain text (file lists: Paste paths as text), Copy only, Pin/Unpin, Groups, View, Edit, Title…,
-  Delete, Forget forever…, plus kind actions (Open link; Run / Run as administrator; a picture's file actions) (§2.11, §2.49).
-- Titles: a title of the user's own at the start or end of the first row or on a second line, optionally instead of the app's
-  name, bold by default; searchable; follows copies and edits like pins and groups; Settings › Panel › Card titles sets the
-  defaults (§2.73).
-- Edit (F2): the text viewer turned editor; cards only the clipboard gave change in place, cards another app keeps (Notepad++
-  tabs, Win+R runs, every integration) save as a new card of origin Edited; unsaved drafts are kept in the store, also through
-  an exit; outside changes ask before reloading (§2.71).
-- Delete keeps a tombstone; Clear history (Settings, or the hidden-by-default trash) keeps pinned and grouped items unless
-  "everything" is chosen (§2.6, §2.11).
-
-### Pasting
-- Enter writes the clipboard off the UI thread, re-activates the target while BetterClipboard still owns the foreground, and
-  injects Ctrl+V once the window's input thread answers: nothing runs between the Enter and the Ctrl+V; the rest of putting
-  the panel away follows (§2.5, §2.52).
-- A paste never types "v": Ctrl stays down until the window took the V, and keys typed meanwhile are held back and replayed
-  after the paste (§2.54).
-- Formats are read ahead while a card is selected; plain text strips formats; a stored "cut" becomes "copy" (§2.5, §2.52).
-- Into a window running as administrator a non-elevated copy injects nothing: the item stays on the clipboard with one
-  notification per window (§2.5).
-- *Paste after choosing an item* (on) and *Move pasted items to the top* (on); a choice that pastes nothing logs why (§2.52).
-
-### Groups
-- The groups column (the ribbon button or Ctrl+G) grows the panel to the left; "+" makes a group with a name and one of 192
-  icons in eight sections, searchable by name and search words in every language (§2.11, §2.81).
-- Drag cards onto an icon to add them; a card shows its groups' glyphs; Ctrl/Shift+click show several groups merged as one list
-  in the usual order; grouped items are never pruned (§2.11).
-- Group icon menu: Add to view / Remove from view, Rename…, Change icon…, Delete group (its items stay) (§2.11).
-
-### Pictures
-- Hover peek over the drawn picture (Settings › Panel › Peek on hover: switch, delay, Shift) and the eye's viewer: full size,
-  wheel zoom toward the cursor, drag to pan, Esc / click outside / X to close (§2.24, §2.77).
-- Pictures shown from their stored PNG, or their bitmap with a BMP header (§2.53).
-- A screenshot read from a file keeps its path, size, dates and format; its menu offers Copy path, Copy image as a file, Open
-  file, Open folder while the file exists; every picture offers *Save to temp and ›* the same four (`%TEMP%\BetterClipboard`,
-  cleaned after 30 days by default); the viewer shows the file on a band above the picture (§2.49).
-
-### Long texts
-- The text peek (off by default, 2-s delay when on) and the text viewer (the eye, F3, View): Formatted / As copied views,
-  Markdown drawn in the code font with tables fitted to the width, 22 languages recognized and colored, XML and JSON re-indented,
-  Wrap, line numbers, language picker, text size 50–300 %, pages of 64,000 characters for huge code (§2.50).
-
-### Tabs for other apps
-- ShareX: every screenshot ShareX saves enters the history at once (its folders and name patterns reproduced, its own clipboard
-  copy merged by pixels); a catch-up at start; the ShareX tab while ShareX is installed; upload credentials never read (§2.10).
-- Snipping: every picture Windows saves into the Screenshots folder (Snipping Tool's auto-save, Win+PrtScn) once its file is
-  complete; never locks the writer out; the tab shows once it has a picture (§2.22, §2.36).
-- Notepad++: its unsaved "new" tabs as cards updated in place while the tab alone holds the card (a new copy once a fifth of the
-  text is lost, or once a copy, an import, an edit or another tab holds the card too), renamed with the tab; the files it opens
-  as path cards; asked through plugin messages after an Authenticode owner check; nothing written to it (§2.41).
-- Run: every Win+R command kept beyond Windows' 26; Ctrl+Enter runs it again, Ctrl+Shift+Enter as administrator where Windows
-  can elevate it (grayed otherwise); Windows' list is never written (§2.17).
-- Pwsh: PowerShell's own history files (every host), read live when the tab opens with every sharing mode; Cmd: open Command
-  Prompt windows' history read by a helper process and kept; both live views, a command stored only when used (§2.19).
-- Claude and Codex: every prompt the user sends to Claude Code or Codex, read from the agents' files as they write (watchers,
-  a hot poll, a reconcile), kept in an encrypted archive that is not history (§2.21).
-- Everything: files and folders opened from Everything's results, live over its IPC after an Authenticode owner check, its saved
-  run history while it is not running; Show in Everything on file cards (§2.14).
-- The merged tabs order every row by its newest activity, one row per content; a kept item shows at the newer of its two times
-  (§2.44).
-- Delete in a live tab hides the item until it comes again; every list of the user's own choices is unlimited unless a limit is
-  set in its card (0 = unlimited) (§2.62).
-- Every integration has a Settings card with a status line and *Delete stored…* (parts, counts, examples; source apps' files
-  never touched) (§2.43).
-
-### Windows' own history
-- Import at start (on) and on request: WinRT history plus the decrypted on-disk pins; each Windows pin comes over once, so a
-  local unpin or delete stands (§2.7).
-- Settings › Windows clipboard: a switch for Windows' own history (the Store edition opens Windows' page instead) and *Import from
-  Windows* (§2.7, §2.47).
-
-### Settings
-- Sections: Shortcut, Panel, Pasting, Capture, History, Privacy, Windows clipboard, Integrations, App, Updates, Third party (Works
-  with, Built with: every shipped component and integrated app with its official link) (§2.65, §2.20).
-- A search box under the title bar filters the page (fuzzy fallback, translator keywords, the English of every text), Ctrl+F,
-  0.4-s wait (§2.43, §2.76).
-- Windows' own title bar; Settings is never kept in memory after it closes, and the app restarts itself silently a few seconds
-  later to give back what Settings loaded (§2.45, §2.46).
-- App section: Language, Start with Windows, Restart after a crash, Keep the panel in memory (never keep … for 1 s–7 days …
-  never release, the default), Data folder, About (§2.37, §2.34, §2.85, §2.69).
-
-### Languages
-- English, Simplified Chinese, Russian, Spanish and Hebrew; one embedded catalog per language keyed by the English text, with
-  CLDR plurals, a description per row and a flag; a new language is a new catalog file (§2.37).
-- A picker with flags asks at every start until a language is chosen; Settings switches it with *Restart now* (§2.37).
-- Hebrew reads right to left inside left-to-right windows; WinUI's own text and dates follow the chosen language (§2.37).
-
-### Command line (`bclip`)
-- Off by default (Settings › Privacy › Command line): while on, any program of the user can read the history. It talks to the
-  running app over a per-user pipe that denies the network; the app stays the only key holder (§2.9).
-- Commands: list, search, grep, get, copy, put, pin, unpin, delete (many ids), forget, wait, status (with the size budget),
-  prompts, prompt, file, help, version; `--json` everywhere; exit codes 0/1/2/3/4/130 (§2.9).
-- *Add bclip to PATH* (Settings) or `install.ps1 -AddToPath`; the uninstall removes it (§2.9).
-
-### Updates
-- The update button in the header (accent while an update waits) and its dialog: notes below the buttons, Update and restart,
-  Later, Skip this version; nothing installs without approval (§2.29).
-- Checked once a day from GitHub's public release list (cached with an ETag, retried with backoff); *Check for updates
-  automatically* and `-NoUpdateCheck` switch it off (§2.29).
-- A verified download (GitHub's asset digest + `SHA256SUMS.txt`) and the new release's own `install.ps1 -Update`, which swaps the
-  folder and restarts the app; a copy in Program Files asks for administrator rights once (§2.29, §2.63).
-- Portable copies update themselves in their own folder, file by file, all or nothing (§2.48).
-- A newer copy started by hand takes over from an older one; Start with Windows follows the copy that runs (§2.48).
-- Chocolatey and all-users copies never check by themselves and copy their command instead; the Store edition updates through
-  the Store (§2.29, §2.34, §2.47).
-- Dev builds: a copy the installer installed also offers newer builds of `%LOCALAPPDATA%\BetterClipboard\dev-builds` (it opens the
-  64 newest by the version in their names, so kept old builds hide nothing); a dev build is always offered GitHub's latest
-  release as the way back (§2.39).
-- The update tip at the button on day 1, 3, 7 and every 7th day while an update waits (never when checks are off) (§2.30).
-- Release notes in the reader's language where translated (ENG / 简体中文 line, translations hidden in the body) (§2.67).
-
-### Install and editions
-- `install.ps1` (the README's `irm | iex` or a script block): verified download for the OS architecture, a folder swap, Start
-  menu shortcut, Run entry, Installed-apps entry, Win+V taken over; a re-run keeps what Settings changed (§3.1, §2.25).
-- Installer options: `-Version`, `-Hotkey`, `-NoTakeOverWinV`, `-NoStartup`, `-NoShortcut`, `-NoLaunch`, `-AddToPath`,
-  `-NoUpdateCheck`, `-NoErrorReports`, `-Package`, `-InstallDir`, `-AllUsers`, `-UIAccess`/`-NoUIAccess`, `-Uninstall
-  [-RemoveData]`, `-KeepWinVReleased`.
-- For every user (`-AllUsers`): Program Files with protected rights, the machine Run entry each user can decline, self-elevating
-  uninstall (§2.34).
-- With UI access (`-UIAccess`): a certificate made for this PC alone signs the program; the process lowers itself to Medium at
-  start (§2.63).
-- Microsoft Store edition: the same app as MSIX (package version (X+1).Y.Z.0); a welcome with consent before anything is recorded;
-  moves another copy's history over and uninstalls it, checked first, all or nothing; shares the data folder; no network but the
-  error reports the user allows; a startup task; bclip as its console alias; asks once for a rating after 100 pastes and 14
-  days (§2.47, §2.75, §2.86).
-- Store updates on Windows 11 24H2 and later: the manifest's `uap17:UpdateWhileInUse` "defer" keeps Windows from closing a
-  running copy; the app asks Windows every 10 minutes whether an update waits and restarts into it through a helper outside
-  the package once nothing of it shows and keyboard and mouse rested a minute, backing off when a switch does not take (§2.47).
-- Chocolatey package `betterclipboard`: embeds the release's .7z per architecture, built and tested in CI, not yet published
-  (§3.2).
-- Whatever closes BetterClipboard for an install or an update starts it again for every user it ran for, in their session (§2.83).
-
-### Reliability
-- Windows' request to close (package update or removal, Restart Manager) is answered; every exit ends itself after 15 s; every
-  close from Windows or another program ends the app, only the user's close may be refused (§2.82).
-- Every UI callback WinUI does not route to its unhandled-exception event runs through a guard that logs and goes on (§2.84).
-- Crash recovery: a watcher process restarts the app after a crash or a one-minute freeze (with the panel if it was on screen,
-  once per ten minutes), giving up at the fifth within ten minutes with an icon that starts it (§2.85); while error reports are
-  kept it reads a frozen UI thread's stack first (a helper through the runtime's own DAC) and keeps a report of each (§2.86).
-- The silent restart after Settings keeps the shortcuts, the tray icon and every copy through the switch (§2.46).
-- Memory is given back after each use (compacting collections; working-set trim per *Keep the panel in memory*) (§2.45, §2.69).
-- Speed: ReadyToRun releases, tab lookups after the summon, slow summons and pastes log their stages (§2.53, §2.52).
-- The tray icon re-adds itself after Explorer restarts or adds it late; tray menu: Open clipboard, Pause/Resume capturing,
-  Settings…, Update to…, Exit (§2.48).
-- A notification is taken down before its tray icon goes (an exit, a hand-over, a crash's leftover): Windows 11 keeps a deleted
-  icon's notification on screen, orphaned, with newer ones behind it. Each one's showing, click and timeout is logged (§2.48).
-
-### Documentation, README, releases, Store listing
-- The docs site (docfx on GitHub Pages): README.md cut into pages plus hand-written guides, llms.txt; English only; built and
-  checked by `docs.yml` (§2.51).
-- README.md and four translations (Chinese, Russian, Spanish, Hebrew) with the hero GIF, a gallery, the Store badge and a Privacy
-  section that lists every source and network use (§3.4, §4).
-- Releases: an annotated tag's message is the notes; `release.yml` composes the body, tests, packages zips/.7z/SHA256SUMS,
-  publishes, attaches the Chocolatey package and submits the Store packages with their symbols (§3.1, §3.5).
-- The Store listing kit (`docs/store-listing.md`) is the source of every listing text and its headline-frame screenshots (§3.5).
-
-## Decided, not built
-- Import from Ditto, read-only, in Settings › Integrations (pins, groups, `ClipOrigin.Ditto` with the Windows import's rules)
-  (§2.32, `docs/ditto.md`).
-- Rich previews for Word, Teams, LibreOffice and web copies in three steps; the owner picks (§2.33, `docs/rich-previews.md`).
-- Preserve app-specific formats done right: small semantic formats in both modes and editor markers first, then reading less
-  (confirm with the owner first; the picture rule and the switch's future are theirs) (§2.80, `docs/app-formats.md`).
-- A PATH folder holding only a `bclip` launcher, so other programs stop loading the app's DLLs from the PATH (§2.9).
-- One log written safely by two processes (port BetterTaskManager's `AppendOnlyFile` into `AppLog`) (§2.47, §2.85).
-- The Store pipeline signing in through GitHub's OIDC instead of the client secret (§3.5).
-- The stashed in-memory AI conversation (`git stash` "AI conversation (CLAUDE.md 2.35)…"): its strings need catalog entries when
-  restored.
-- README lines for every feature built since the README was last synced: only on the owner's word (§4).
-
-## Known gaps
-- On Windows older than 11 24H2 (which ignores the defer), a Store update reaching a copy that Modern Standby keeps suspended
-  still ends it as hung ~30 s later, one hang in the Store's report, before the new version starts (§2.82).
-- Keys typed within ~15–30 ms of Win+V reach the app below (needs a key buffer in the hook) (§2.27).
-- Error reports under *Ask each time*: the notification is the tray balloon (Windows' 5 s, not in the notification center), and a
-  report over an hour old at a start gets none; a launch by hand opens waiting reports, which go at 30 days (§2.86).
-- A copy that crashes while a notification shows leaves it orphaned (Windows 11 has already dropped the icon): its click only
-  takes it away, newer ones wait behind it. The crash watcher's restart waits 10 s before notifying, so a crash loop leaves
-  none; a later crash still can (§2.48, §2.86).
-- A native crash's report has no stack (its exit code only); a frozen copy with UI access or started elevated cannot be read
-  (§2.86).
-- A failed update's reason shows only in a notification and the log; the dialog then shows the plain offer again (§2.29).
-- Startup ends silently when another process holds the store's `-shm` file (§2.29).
-- A hand-made Ctrl+V into Explorer's rename box records the copy again (§2.59).
-- Settings opened by a second launch (a script) leaves the panel on top of it (§2.59).
-- Windows Terminal, Explorer's address bar and the Settings app keep their caret from MSAA: the panel opens at the mouse (§2.64).
-- Cards dragged onto a group can keep a selection bar until a restart (§2.11).
-- DirectWrite breaks a line before the "+" of a shortcut name outside the Delete stored dialog (§2.43).
-- Failures of Settings' Allow again, Clear… and Delete everything… show only in the log (§2.12).
-- ShareX's watcher still opens files with `FileShare.Read` (§2.10).
-- Flaky tests: `QuickSuccessiveCopies_AreAllCaptured` (load), `PromptArchiveTests`' timing and rename-race tests, a real-DPAPI
-  store test meeting another class's pool clearing, `RescanRacingTheWatch_RecordsOnce` (fixed wait); on CI
-  `gh run rerun <id> --failed`, then make the test wait on a condition.
-- The README still states some old facts (item limit, "searches instantly", "up to the 100 newest", the current screen as the
-  typing one, Settings' old sections): changed only on the owner's word (§4).
-
-## Conventions (must follow)
-
-### The owner's PC and data
-- Never disturb the installed app: experiments run with their own `BETTERCLIPBOARD_DATA_DIR`, `--exit` only with that variable
-  set, and scripts compare the `BetterClipboard.exe` process ids before and after.
-- Never test an update, register a package, run the Store edition's setup or an uninstall flow, add a certificate to the trusted
-  roots or install with `-UIAccess` on the owner's PC, unless they ask for exactly that: use a claude-desktops Windows desktop.
-- Never print clipboard content, prompts, commands or paths in probes, logs or test output; test data is prefixed `BC-TEST`.
-- Clipboard tests use the private window station (`IsolatedClipboardCollection`): the real clipboard pushes items out of the
-  user's RAM-only Win+V history for good. Win+R tests use a scratch key (`BETTERCLIPBOARD_RUNMRU_KEY`).
-- UI tests: only in a quiet moment (the terminal in front twice, no input for ≥ 3 s), keys only while the test window is in front,
-  `SelectionItemPattern` on cards (never Invoke: it pastes), `PasteOnSelect` off, screenshots with `PrintWindow` only.
-- Photos for the README and the Store come from claude-desktops desktops with demo data, never the owner's screen.
-- Nothing automatic may undo a choice the user made (imports, catch-ups, installer re-runs, seeding, normalization); never cap
-  a list of the user's choices silently: unlimited unless they set a limit.
-- Push, tag, release, merge and Store submission only on the owner's explicit word, each one; ticking an agreement or pressing
-  Submit in Partner Center only when they delegate that action.
-
-### Code
-- Documentation is mandatory: XML docs on every member (consequence, not paraphrase), every param/return/exception, why-comments
-  on non-obvious bodies; CS1591 is an error. Count doc warnings on a `--no-incremental` build.
-- Inside `BetterClipboard.*`, `Windows.X` means `BetterClipboard.Windows.X`: write `using Windows.X;` or `global::Windows.X`.
-- P/Invoke: `LibraryImport`, blittable signatures, `GetLastPInvokeError` first; no exception leaves a WndProc or hook callback.
-- Glyphs as `\uE8xx` in C# and `&#xE8xx;` in XAML, checked by rendering; sweep new C# files for raw private-use characters (the
-  Edit and Write tools can produce them).
-- Every queued UI callback uses `TryEnqueueGuarded`; timer ticks and `AppWindow` handlers are `=> UiCallbacks.Run(…)`; backdrop
-  overrides catch and report (`CallbackGuardTests` enforce it).
-- No shell start (`Process.Start` with UseShellExecute) on the UI thread: run it on the pool; UI-access copies start themselves
-  through `QuietProcess.StartThroughShell[Async]`; background starts use `QuietProcess` (no busy pointer, no inherited handles).
-- Every exit goes through `ExitAsync` (it stops the crash watcher first); the app's own exit codes stay below 0x80000000; nothing
-  may hold the UI thread for a minute; work that would begin during an exit checks `ClosingDown`.
-- A window never refuses a close from Windows or another program (`WindowCloseWatch`, `EndSessionWatch`; the panel's rule is
-  `WindowCloseWatch.LetsGo`); test a new window with Task Manager's *End task*: both processes end, no Application Hang event.
-- A background start (`--background`, the silent restart) never shows anything; a question goes into `SilentRestartRules`.
-- `Packaging/StoreUpdateHelper.cs` is never compiled into the app: embedded C# 5 for Windows PowerShell 5.1's `Add-Type`
-  (mscorlib and System.dll only, comments on lines of their own, no multi-line string); `StoreUpdateSwitchTests` check both sides.
-- A hook's owner stays reachable while its hook is installed (its thread's `MessageHandler`, a static, or a `GCHandle` while
-  hooked); what starts a `MessageWindowThread` from the UI thread is made through `CreateOnce` (its wait lets a summon re-enter),
-  never with `??=` (`HookOwnerSourceTests`): the panel's input through `FocuslessPanelInput.Shared`, the paste guard through
-  `PasteKeyGuard.TryGetShared`.
-- Never add a member to an enum `settings.json` stores by name: an older version would set the whole file aside; add a refining
-  member or a leniently read name. Settings members are additive; an older version drops unknown ones when it saves.
-- Store schema changes stay additive (`CREATE … IF NOT EXISTS`, columns after a check); the forget fingerprint, the prompt keys
-  and the key derivation are frozen; bump `PathDetector.RulesVersion` with any rule change that turns a verdict.
-- Clipboard writes go through `ClipboardMonitor.WriteAsync`; nothing goes between a paste's Enter and its Ctrl+V, or between the
-  shortcut and the panel (later work queues after them).
-- A modifier BetterClipboard injects stays down until the window took the key, with the user's keys held back meanwhile; never
-  judge another thread's key state (ping its window with `WM_NULL`); decide UIPI before injecting.
-- A new network request needs the owner's word, a Settings switch, an installer option and the README's Privacy paragraph first;
-  everyday network failures log at Info.
-- Every third party is credited in `ThirdPartyCatalog` and `THIRD-PARTY-NOTICES.md`; a new integration's entry is added by hand.
-- Shipped assemblies keep one Product/Version from `Directory.Build.props`; a new one joins `$ownFiles` and the symbol lists in
-  both packaging scripts; PDBs are portable with `/_/` paths and checked by `symbols.ps1`.
-- The Store edition never writes Windows settings through the registry (a private hive): it uses the startup task or opens
-  Windows' Settings page; it records nothing before the welcome's Start; edition-only cards are removed, not collapsed.
-
-### WinUI and the panel
-- The panel is concealed, never hidden: every way out is `PutAway` then `FinishPuttingAway`; "is it up" is `IsOpen`; never
-  `Items.Clear()` (patch with `ApplyEntries`/`ReplaceItems`); lists get an empty `TransitionCollection`.
-- A popup of the panel counts in `openPopups` from its opening to its close and must be closable by `ConcealIfUserLeft`; keys
-  typed into popups pass `Root_PreviewKeyDown` and must be skipped there.
-- The panel may run without the keyboard: a new key goes into `HandleKeyWithoutFocus` and `Root_PreviewKeyDown` (and
-  `FocuslessKeyRules`); a control the user types into lives in a popup or calls `TakeKeyboard(reason)`; "in front" is
-  `IsInFront`; a key that starts a program awaits `TakeKeyboardBeforeLaunchAsync`.
-- A pinned panel stays open: uses end with `Dismiss`/`PutAwayForPaste`, only the user's close calls `CloseByUser`, the paste target
-  is `PasteTargetWindow`; a new hideable header button joins `PanelButton` and the Settings card.
-- A pointer event is not proof the mouse moved: compare `ScreenPointer.Cursor()` with a recorded spot; hovering never scrolls.
-- Nothing goes over Start or the shell's surfaces: stand beside them or close them like Esc; check `IsTopmost` after asking for it.
-- Every element of the card template binds its visibility to the card's `Look` (`CardLayout`'s rules, `CardLook`'s XAML values): a
-  new one needs a `CardPart` with a group, a label, a sample that shows it (`CardSamples`) and its twin in
-  `CardSamplesView.xaml`; `CardLayoutTests` and `CardPartsTests` fail until all are there. Names of parts are stored: never rename.
-- x:Bind on a `Window` starts at its first activation (call `Bindings?.Initialize()` for a window shown without one); no x:Bind on
-  a `Run` in a `DataTemplate`; popup colors come from App.xaml styles, never `Application.Current.Resources` in code.
-- A closing window removes every handler on itself and its timers (`SettingsWindow.OnClosed`); no title-bar extension on a window
-  that opens and closes often; `BitmapImage` to its `Image` before its source; no spell checker in search/shortcut/name boxes.
-- A WinUI template copied into App.xaml (`SearchBoxTextBoxStyle`) is diffed against the new `generic.xaml` after a WinUI upgrade;
-  re-run `callback_exception_lab` and `dpi_move_lab` after a Windows App SDK upgrade.
-- Windows reads fonts once per process: name fonts through `IsFontDrawable`; WinUI ends the app when its last window closes.
-
-### Localization and the README
-- Every UI text goes through `UiText` keyed by its English text with an `en.json` row and its description (`catalog.py add -d …`,
-  `add-plural` for counts); whole phrases, `UiText.Plural`, `JoinLine` for joined pieces; stored words are translated where shown.
-- A new string gets its Chinese, Russian, Spanish and Hebrew too; update failures are `UpdateMessages` constants; before a release
-  run the check for text that bypasses the catalogs (`docs/localization.md`).
-- Logs and `bclip` stay English; never pass `UiText` output to `AppLog`.
-- The owner decides when a feature reaches the README: name the would-be lines in the reply, write them only when asked; a README
-  change goes into its four translations in the same commit and passes `tools/readme/check-translations.py`.
-- Keep README anchors other files and released notes link (`#privacy`, `#use`, `#updates`, …); a section that leaves the README
-  becomes a docs-site guide of the same name; `docs/website-src/build.ps1 -Strict` must pass.
-
-### Tests
-- Wait on conditions, never a fixed delay followed by "not yet"/"at least N"; busy-wait gaps on a `Stopwatch`; xunit's order
-  follows the assembly's path, so a test that fails in one folder may only have met another order.
-- Real-hook tests are opt-in outside CI; a registry watch test owns its parent key; file-based probes need `--no-cache` after
-  their referenced project changed; mutation checks restore with `cp`/`touch`, never `mv` of an older copy.
-- Theory rows that need a comment go into a `TheoryData` property: the documentation hook climbs only over lines ending in `]`;
-  run its `find_gaps` yourself on work done in a scratchpad worktree (the hook skips it).
-
-### Installer, PowerShell, Windows
-- `install.ps1 -Update -Package -PackageSha256 -InstallDir -ResultPath -LogPath` and the portable helper's switches are contracts
-  with every released app: never rename, remove or make mandatory; `test-update.ps1` guards them.
-- No validation attributes in `install.ps1`'s param block (`irm | iex` breaks); every parameter of a mode belongs to its
-  parameter set.
-- Never `New-Item -Force` on a registry key that may exist (it wipes the key); HKLM writes through the 64-bit view.
-- A Windows PowerShell started from PowerShell 7 or bash gets no `PSModulePath`; workflow scripts end every path with `exit`;
-  `gh release` gets `--repo`; never pipe a script into `Select-Object -First`; `Start-Process -Wait` waits for the whole tree.
-- A process counts as running only while it has a thread; a script counting copies leaves the crash watcher (`--watch-crashes`)
-  out.
-- `git config` inside a worktree changes the shared repository: use `git -c …` per command; repository files are LF (write with
-  bytes or `newline=''`); check line endings with `git ls-files --eol`.
-
-### Releases and the Store
-- Notes drafts live in commit messages after a line starting "RELEASE NOTES (draft for the annotated tag vX.Y.Z"; the newest wins;
-  the tag is annotated with them; a new draft updates its translations' stamps (`release_notes.py check`/`stamp`).
-- Notes follow the earlier releases' shape (title line, install command, bold lead-ins, **Fixed**, the downloads table), nothing
-  about older versions, wrapped at 117 columns; the Store's "What's new" stays ≤ 1,500 characters.
-- A release PR merges with a merge commit (`--match-head-commit` with the full sha, from outside the repo), never a squash; while
-  a release PR is open, every change goes to its branch.
-- CI publishes x64 only: reproduce second-architecture faults with `package.ps1 -Stage Publish` for both before a release.
-- The Store package version is computed (`(X+1).Y.Z.0`), never set by hand; the listing changes through the kit and one import,
-  checked by export + `--check`; the Additional Testing Information page is pasted by hand; no tag or submit while a manual
-  submission is pending; never edit an API-made submission before it is committed.
-- Chocolatey's first push is a package-only fix or a new stable tag, never the old `.nupkg` attached to an early release page.
-- Code signing is paused (`SIGNPATH_PAUSED`); the wiring stays so signing can resume (`docs/code-signing.md`).
-
-### Desktops and QA
-- GUI and Windows QA run in claude-desktops desktops (skill `claude-desktops`); delete them afterwards and check that the worker's
-  gateway survived the delete.
-- In a desktop: start helpers with `launch` through `cmd /c … > log`, never `Start-Process -RedirectStandardOutput` from
-  `run_command`; write files into existing folders; give drags a dozen points; MCP calls are seconds apart, so time-sensitive
-  checks run as a script inside the desktop.
+- What is stored must stay readable: settings and table columns are only added, names of stored enum values stay, and
+  `ForgetFingerprint`, the prompts' keys and `MachineBinding` keep giving the same results. A history that cannot be read is
+  set aside, never deleted.
+- Nothing automatic undoes what the user did: imports and catch-ups bring back nothing deleted, forgotten or never recorded.
+- Copied content, commands and paths of the user stay out of the log.
+- Every text of the interface goes through `UiText` (in markup `{l:Tr Text='…'}`) with its English as the key, as a whole
+  sentence, and gets its four translations. The log and `bclip` are English.
+- The panel is cloaked, not hidden, and usually has no keyboard focus: the hook hands it the keys. Whatever it does with a key
+  goes through `PanelView.OnKey`, which serves both cases.
+- Comments give a reason the code cannot show.

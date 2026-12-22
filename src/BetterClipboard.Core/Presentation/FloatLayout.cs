@@ -16,11 +16,10 @@ public static class FloatLayout
     private const double TextWidthShare = 0.4;
     private const double TextHeightShare = 0.6;
     private const double MinWidthDip = 96;
-    private const double MinHeightDip = 64;
+    private const double MinHeightDip = 44;
     private const double GapDip = 12;
     private const double CascadeDip = 32;
     private const int CascadeSteps = 8;
-    private const int DecodeStep = 128;
 
     public static (int Width, int Height) MinimumPixels(double scale) =>
         ((int)Math.Ceiling(MinWidthDip * scale), (int)Math.Ceiling(MinHeightDip * scale));
@@ -34,20 +33,6 @@ public static class FloatLayout
 
         int end = char.IsHighSurrogate(text[MaxTextChars - 1]) ? MaxTextChars - 1 : MaxTextChars;
         return (text[..end], true);
-    }
-
-    public static int DecodeWidth(int imageWidth, int imageHeight, double viewportWidth, double viewportHeight, double zoom)
-    {
-        if (viewportWidth <= 0 || viewportHeight <= 0)
-        {
-            return 0;
-        }
-
-        double width = Math.Max(1, imageWidth);
-        double height = Math.Max(1, imageHeight);
-        double shown = width * Math.Min(viewportWidth / width, viewportHeight / height) * ClampZoom(zoom);
-        int stepped = (int)Math.Ceiling(shown / DecodeStep) * DecodeStep;
-        return (int)Math.Min(width, Math.Max(DecodeStep, stepped));
     }
 
     public static (int Width, int Height) PictureSize(int imageWidth, int imageHeight, FloatRect workArea, double scale)

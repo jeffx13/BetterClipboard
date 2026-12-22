@@ -2,14 +2,7 @@ using System.Buffers.Binary;
 
 namespace BetterClipboard.Windows.Imaging;
 
-/// <summary>
-/// Byte-level helpers for device-independent bitmaps (<c>CF_DIB</c>/<c>CF_DIBV5</c>): a DIB is a BMP file
-/// without its 14-byte <c>BITMAPFILEHEADER</c>.
-/// </summary>
-/// <remarks>
-/// Clipboard DIBs come from arbitrary producers, so every offset is validated and malformed input raises
-/// <see cref="FormatException"/> (callers treat that as "no thumbnail") instead of reading out of bounds.
-/// </remarks>
+/// <summary>Bitmaps from the clipboard: BMP files without their first 14 bytes. They come from any program, so every offset is checked.</summary>
 public static class DibImage
 {
     private const int FileHeaderSize = 14;
@@ -17,12 +10,6 @@ public static class DibImage
     private const uint BI_ALPHABITFIELDS = 6;
     private const int BitmapV5HeaderSize = 124;
 
-    /// <summary>
-    /// Wraps a DIB in a <c>BITMAPFILEHEADER</c> so image decoders (WIC) can read it as a .bmp file.
-    /// </summary>
-    /// <param name="dib">Raw <c>CF_DIB</c>/<c>CF_DIBV5</c> bytes.</param>
-    /// <returns>A complete BMP file.</returns>
-    /// <exception cref="FormatException">The header is malformed or truncated.</exception>
     public static byte[] ToBmpFile(ReadOnlySpan<byte> dib)
     {
         int pixelOffset = GetPixelDataOffset(dib);
@@ -35,12 +22,6 @@ public static class DibImage
         return file;
     }
 
-    /// <summary>
-    /// Computes where the pixel array starts inside a DIB: header + optional bit masks + color table.
-    /// </summary>
-    /// <param name="dib">Raw DIB bytes.</param>
-    /// <returns>Offset of the first pixel byte.</returns>
-    /// <exception cref="FormatException">The header is malformed or truncated.</exception>
     public static int GetPixelDataOffset(ReadOnlySpan<byte> dib)
     {
         if (dib.Length < 12)
@@ -102,20 +83,6 @@ public static class DibImage
         return offset;
     }
 
-    /// <summary>
-    /// Builds a 32-bpp bottom-up <c>CF_DIBV5</c> (sRGB, straight alpha) from top-down BGRA pixels —
-    /// the format that preserves transparency when pasting into Office, browsers and design tools.
-    /// </summary>
-    /// <remarks>
-    /// Bottom-up (positive height) is used deliberately: some older consumers mishandle top-down DIBs.
-    /// The system synthesizes <c>CF_DIB</c> and <c>CF_BITMAP</c> from this for apps that want those.
-    /// </remarks>
-    /// <param name="bgra">Top-down BGRA8 pixels with straight (non-premultiplied) alpha, <c>width*height*4</c> bytes.</param>
-    /// <param name="width">Width in pixels (&gt; 0).</param>
-    /// <param name="height">Height in pixels (&gt; 0).</param>
-    /// <returns>The DIBV5 bytes.</returns>
-    /// <exception cref="ArgumentOutOfRangeException">Dimensions are not positive or too large.</exception>
-    /// <exception cref="ArgumentException">The pixel buffer length does not match the dimensions.</exception>
     public static byte[] CreateDibV5(ReadOnlySpan<byte> bgra, int width, int height)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);

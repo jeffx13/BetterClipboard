@@ -1,23 +1,12 @@
 namespace BetterClipboard.Core.Shells;
 
 /// <summary>
-/// Decides which running <c>cmd.exe</c> processes are windows a person typed into, and which were started by tools.
-/// Only the former are read for the Cmd tab: every read costs a helper process, and on a developer's machine tools
-/// start cmd constantly (158 of them were running on 2026-10-01, every one under node, claude, codex or chrome —
-/// CLAUDE.md §2.16).
+/// Which cmd.exe processes are windows somebody types in. Tools start cmd all the time, and every look at one costs a helper
+/// process. One whose parent has ended counts as a window: a wrong guess costs one look at an empty list.
 /// </summary>
-/// <remarks>
-/// The rule walks up the parent chain through shells (cmd, PowerShell, the console host), which pass on whatever
-/// started them, to the first other process: a known place people open shells from (<see cref="Hosts"/>: Explorer,
-/// Win+R, Windows Terminal, IDEs and terminal emulators, Task Manager, BetterClipboard's own Run tab) makes it
-/// interactive; anything else (a build tool, an AI agent, a browser) does not. A parent that has exited counts as
-/// interactive — a window someone started with <c>start cmd</c> from a cmd they then closed — since tools rarely
-/// leave a cmd running behind them, and a wrong guess only costs one read of an empty history.
-/// </remarks>
 public static class InteractiveConsoles
 {
-    /// <summary>Processes people open shells from (image names, case-insensitive).</summary>
-    public static readonly IReadOnlySet<string> Hosts = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    private static readonly IReadOnlySet<string> Hosts = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
         "explorer.exe",           // Start menu, Win+R, a shortcut, the address bar
         "WindowsTerminal.exe",    // Windows Terminal (and its Preview) starts each tab's shell itself
@@ -50,8 +39,7 @@ public static class InteractiveConsoles
         "powershell_ise.exe",
     };
 
-    /// <summary>Processes that pass on whatever started them (a cmd inside a cmd, PowerShell, the console host).</summary>
-    public static readonly IReadOnlySet<string> PassThrough = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    private static readonly IReadOnlySet<string> PassThrough = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
         "cmd.exe",
         "powershell.exe",
@@ -59,19 +47,10 @@ public static class InteractiveConsoles
         "conhost.exe",
     };
 
-    /// <summary>Longest parent chain followed (a guard against a cycle through a reused process id).</summary>
     public const int MaxDepth = 16;
 
-    /// <summary>
-    /// Whether a process is an interactive shell window (see class remarks).
-    /// </summary>
-    /// <param name="processId">The process (a cmd.exe).</param>
-    /// <param name="processes">A snapshot: process id → image name and parent id.</param>
-    /// <returns><see langword="true"/> when it should be read.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="processes"/> is <see langword="null"/>.</exception>
     public static bool IsInteractive(uint processId, IReadOnlyDictionary<uint, (string Name, uint Parent)> processes)
     {
-        ArgumentNullException.ThrowIfNull(processes);
         if (!processes.TryGetValue(processId, out var current))
         {
             return false;

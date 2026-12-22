@@ -5,52 +5,23 @@ using BetterClipboard.Windows.Interop;
 namespace BetterClipboard.Windows.Shell;
 
 /// <summary>
-/// Reads a console window's command history — what <c>doskey /history</c> shows, the only history <c>cmd.exe</c>
-/// has — for the panel's Cmd tab. The reading half runs in a throwaway helper process (<see cref="HelperSwitch"/>);
-/// the app only starts it and parses its output.
+/// Reads the last commands of a console window, the only history cmd has. A process attached to a console dies with it when the
+/// user closes the window, so a second BetterClipboard.exe does this.
 /// </summary>
-/// <remarks>
-/// <para>
-/// <b>Why a helper.</b> The history lives in the console host's memory and is only readable from inside that console
-/// (<c>AttachConsole</c>, then <c>GetConsoleCommandHistoryW</c>). A process attached to a console when it closes is
-/// terminated with it — measured: exit 0xC000013A within 15 ms, whatever its control handler does (CLAUDE.md
-/// §2.16). The user closing a cmd window at the wrong millisecond must never end BetterClipboard, so a helper — a
-/// second <c>BetterClipboard.exe</c> that does nothing else — attaches instead, and its death costs nothing.
-/// </para>
-/// <para>
-/// <b>Wire format.</b> The helper writes each command as UTF-8 followed by a NUL byte (a command can contain neither
-/// a NUL nor a line break) and exits 0; any failure exits non-zero with nothing written. Nothing reaches a log.
-/// </para>
-/// </remarks>
 public static class ConsoleCommandHistory
 {
-    /// <summary>The command-line switch that turns <c>BetterClipboard.exe</c> into the helper: <c>--read-console-history &lt;pid&gt;</c>.</summary>
     public const string HelperSwitch = "--read-console-history";
 
-    /// <summary>The program whose history is read: the Command Prompt.</summary>
     public const string CmdExeName = "cmd.exe";
 
-    /// <summary>Exit code: read and written.</summary>
     public const int ExitOk = 0;
 
-    /// <summary>Exit code: bad arguments.</summary>
     public const int ExitUsage = 2;
 
-    /// <summary>Exit code: the console could not be attached (the process ended, has no console, or is not ours).</summary>
-    public const int ExitNotAttached = 3;
+    private const int ExitNotAttached = 3;
 
-    /// <summary>
-    /// The helper's whole job (called from <c>Program.Main</c> before anything else starts): attach to the console of
-    /// the process named on the command line, read its cmd history, detach, write it.
-    /// </summary>
-    /// <param name="args">The helper's command line: <see cref="HelperSwitch"/> and a process id.</param>
-    /// <param name="output">Where to write (the inherited standard output, opened before attaching).</param>
-    /// <returns>The exit code (<see cref="ExitOk"/>, <see cref="ExitUsage"/>, <see cref="ExitNotAttached"/>).</returns>
-    /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
     public static int RunHelper(IReadOnlyList<string> args, Stream output)
     {
-        ArgumentNullException.ThrowIfNull(args);
-        ArgumentNullException.ThrowIfNull(output);
         if (args.Count != 2 || args[0] != HelperSwitch
             || !uint.TryParse(args[1], NumberStyles.None, CultureInfo.InvariantCulture, out var processId) || processId == 0)
         {
@@ -69,18 +40,10 @@ public static class ConsoleCommandHistory
         return ExitOk;
     }
 
-    /// <summary>
-    /// Attaches to the console <paramref name="processId"/> uses, reads <paramref name="exeName"/>'s command history,
-    /// and detaches. <b>Only in a throwaway process</b> (see class remarks): if the console closes meanwhile, the
-    /// calling process is terminated.
-    /// </summary>
-    /// <param name="processId">A process using the console (the cmd.exe itself).</param>
-    /// <param name="exeName">The program whose history to read.</param>
-    /// <returns>The commands, oldest first (possibly empty), or <see langword="null"/> when the console could not be attached.</returns>
-    public static IReadOnlyList<string>? ReadAttached(uint processId, string exeName)
+    /// <returns>Oldest first; null when it could not be attached.</returns>
+    private static IReadOnlyList<string>? ReadAttached(uint processId, string exeName)
     {
-        // A process can be attached to one console only. The app's own exe is a GUI program with none, but a caller
-        // that has one (a test host) must leave it first.
+        // A process has one console at most, and tests run with one.
         NativeMethods.FreeConsole();
         if (!NativeMethods.AttachConsole(processId))
         {
@@ -99,13 +62,8 @@ public static class ConsoleCommandHistory
         }
     }
 
-    /// <summary>Writes commands in the helper's wire format (UTF-8, each followed by a NUL byte).</summary>
-    /// <param name="commands">The commands.</param>
-    /// <returns>The bytes.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="commands"/> is <see langword="null"/>.</exception>
     public static byte[] Encode(IReadOnlyList<string> commands)
     {
-        ArgumentNullException.ThrowIfNull(commands);
         using var buffer = new MemoryStream();
         foreach (var command in commands)
         {
@@ -118,9 +76,6 @@ public static class ConsoleCommandHistory
         return buffer.ToArray();
     }
 
-    /// <summary>Reads the helper's output back into commands.</summary>
-    /// <param name="output">What the helper wrote.</param>
-    /// <returns>The commands, oldest first; blank ones dropped.</returns>
     public static IReadOnlyList<string> Decode(ReadOnlySpan<byte> output)
     {
         var commands = new List<string>();
@@ -140,15 +95,12 @@ public static class ConsoleCommandHistory
         return commands;
     }
 
-    /// <summary>Reads the attached console's command history for one program.</summary>
-    /// <param name="exeName">The program's exe name.</param>
-    /// <returns>The commands, oldest first (empty when there are none).</returns>
+    /// <returns>Oldest first.</returns>
     private static unsafe List<string> Read(string exeName)
     {
         fixed (char* name = exeName)
         {
-            // The two calls are not atomic: a command added in between makes the second one fail for a too-small
-            // buffer, so ask with room to spare and retry once with the new size.
+            // A command may be added between the two calls, which makes the second one fail.
             for (int attempt = 0; attempt < 2; attempt++)
             {
                 uint length = NativeMethods.GetConsoleCommandHistoryLength(name);

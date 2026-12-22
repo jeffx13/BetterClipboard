@@ -14,7 +14,7 @@ public sealed class TrimCopiedTextTests : IAsyncLifetime
     private const string Trimmed = "  indented line  \nsecond";
 
     private readonly IsolatedClipboard isolation = new();
-    private readonly string dataDirectory = Path.Combine(Path.GetTempPath(), "BetterClipboard.Tests", Guid.NewGuid().ToString("N"));
+    private readonly TempDirectory temp = new();
     private readonly List<ClipCapture> captures = [];
     private volatile CaptureRules rules = new() { TrimCopiedText = true };
     private ClipHistoryService history = null!;
@@ -24,9 +24,8 @@ public sealed class TrimCopiedTextTests : IAsyncLifetime
 
     public ValueTask InitializeAsync()
     {
-        ClipboardFormatRegistry.ResetForTests();
-        var store = new ClipStore(Path.Combine(dataDirectory, "history.db"));
-        store.Initialize();
+        ClipboardFormatRegistry.Forget();
+        var store = temp.OpenStore();
         history = new ClipHistoryService(store, null, () => rules);
         history.Start();
         monitor = new ClipboardMonitor(() => new CaptureOptions(), new SourceAppResolver()) { IsolatedDesktop = isolation.Desktop };
@@ -37,7 +36,7 @@ public sealed class TrimCopiedTextTests : IAsyncLifetime
                 captures.Add(capture);
             }
 
-            history.TryEnqueueCapture(capture);
+            history.AddAsync(capture);
         };
         writeBack = new TrimWriteBack(history, monitor);
         monitor.Start();
@@ -51,16 +50,9 @@ public sealed class TrimCopiedTextTests : IAsyncLifetime
         writeBack.Dispose();
         monitor.Dispose();
         await history.DisposeAsync();
-        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
         isolation.Dispose();
-        ClipboardFormatRegistry.ResetForTests();
-        try
-        {
-            Directory.Delete(dataDirectory, recursive: true);
-        }
-        catch (IOException)
-        {
-        }
+        ClipboardFormatRegistry.Forget();
+        temp.Dispose();
     }
 
     [Fact]

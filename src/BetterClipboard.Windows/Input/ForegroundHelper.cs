@@ -1,29 +1,25 @@
+using BetterClipboard.Windows.Diagnostics;
 using static BetterClipboard.Windows.Interop.NativeMethods;
 
 namespace BetterClipboard.Windows.Input;
 
 /// <summary>
-/// Reliable window activation despite Windows' foreground-lock rules.
+/// Windows lets few programs bring a window to the front, so harder tricks follow when the plain call fails: an empty input, then
+/// sharing the input of the thread in front.
 /// </summary>
-/// <remarks>
-/// <c>SetForegroundWindow</c> only succeeds when the caller is allowed to steal focus (it owns the
-/// foreground, received the last input event, got a <c>WM_HOTKEY</c>, …). A process woken by a
-/// low-level hook qualifies for none of those, so escalating tricks are tried in order: plain call →
-/// no-op <c>SendInput</c> ("we received the last input") → <c>AttachThreadInput</c> to the current
-/// foreground thread. Each step is verified with <c>GetForegroundWindow</c>.
-/// </remarks>
 public static class ForegroundHelper
 {
-    /// <summary>
-    /// Brings <paramref name="hwnd"/> to the foreground (restoring it if minimized).
-    /// </summary>
-    /// <param name="hwnd">Top-level window.</param>
-    /// <returns><see langword="true"/> when the window is the foreground window afterwards.</returns>
     public static bool Activate(nint hwnd)
     {
         if (hwnd == 0 || !IsWindow(hwnd))
         {
             return false;
+        }
+
+        if (Headless.IsOn)
+        {
+            Headless.Foreground = hwnd;
+            return true;
         }
 
         if (IsIconic(hwnd))
@@ -42,7 +38,7 @@ public static class ForegroundHelper
             return true;
         }
 
-        nint foreground = GetForegroundWindow();
+        nint foreground = Current();
         uint foregroundThread = foreground == 0 ? 0 : GetWindowThreadProcessId(foreground, out _);
         uint self = GetCurrentThreadId();
         if (foregroundThread != 0 && foregroundThread != self && AttachThreadInput(self, foregroundThread, true))
@@ -54,8 +50,7 @@ public static class ForegroundHelper
             }
             finally
             {
-                // Always detach: a lingering attachment merges our input queue with another app's and
-                // makes both hang when either stops pumping messages.
+                // Always: two threads that share their input hang together.
                 AttachThreadInput(self, foregroundThread, false);
             }
         }
@@ -63,14 +58,6 @@ public static class ForegroundHelper
         return IsForeground(hwnd);
     }
 
-    /// <summary>
-    /// Waits (polling) until <paramref name="hwnd"/> is the foreground window.
-    /// </summary>
-    /// <param name="hwnd">Window.</param>
-    /// <param name="timeout">Maximum wait.</param>
-    /// <param name="cancellationToken">Cancels the wait.</param>
-    /// <returns><see langword="true"/> when it became foreground within the timeout.</returns>
-    /// <exception cref="OperationCanceledException">The token was cancelled.</exception>
     public static async Task<bool> WaitForForegroundAsync(nint hwnd, TimeSpan timeout, CancellationToken cancellationToken = default)
     {
         var deadline = DateTime.UtcNow + timeout;
@@ -87,56 +74,18 @@ public static class ForegroundHelper
         return IsForeground(hwnd);
     }
 
-    /// <summary>
-    /// Whether <paramref name="hwnd"/> is the foreground window, or owns it: a popup window of <paramref name="hwnd"/>
-    /// (a menu, a flyout that leaves the window's bounds) counts as the window itself, so "the user is still here" does
-    /// not turn false while one of its own popups has the keyboard.
-    /// </summary>
-    /// <param name="hwnd">Window.</param>
-    /// <returns><see langword="true"/> when foreground.</returns>
+    /// <summary>A window's own menu in front counts as the window.</summary>
     public static bool IsForeground(nint hwnd)
     {
-        nint foreground = GetForegroundWindow();
+        nint foreground = Current();
         return foreground == hwnd || (foreground != 0 && GetAncestor(foreground, GA_ROOTOWNER) == hwnd);
     }
 
-    /// <summary>
-    /// Whether a window other than <paramref name="hwnd"/> (or a popup it owns) is in front: the user went somewhere else.
-    /// </summary>
-    /// <remarks>
-    /// The cautious question to ask before sending keys to a window that was in front a moment ago (a paste that waited for
-    /// the window's input thread, CLAUDE.md §2.54). It is <see langword="false"/> in the moments in which Windows has no
-    /// foreground window at all — during a switch, and while another program attaches to the window's thread
-    /// (<c>AttachThreadInput</c>) — so neither is taken for the user leaving, unlike <c>!</c><see cref="IsForeground"/>.
-    /// </remarks>
-    /// <param name="hwnd">The window that should be in front.</param>
-    /// <returns><see langword="true"/> only when a foreground window exists and is neither <paramref name="hwnd"/> nor owned by it.</returns>
     public static bool IsAnotherWindowInForeground(nint hwnd)
     {
-        nint foreground = GetForegroundWindow();
+        nint foreground = Current();
         return foreground != 0 && foreground != hwnd && GetAncestor(foreground, GA_ROOTOWNER) != hwnd;
     }
 
-    /// <summary>
-    /// Whether a window of another process is in front: the user really is somewhere else.
-    /// </summary>
-    /// <remarks>
-    /// The cautious question to ask before closing something because "the user left". It is <see langword="false"/>
-    /// while the keyboard is in any window of this process — a popup included, whoever owns it, which
-    /// <see cref="IsForeground"/> gets right only for popups owned by the window asked about — and also in the moments
-    /// during a switch in which Windows has no foreground window at all, so a transition is never taken for leaving.
-    /// </remarks>
-    /// <returns><see langword="true"/> only when a foreground window exists and belongs to another process.</returns>
-    public static bool IsAnotherProcessInForeground()
-    {
-        nint foreground = GetForegroundWindow();
-        if (foreground == 0)
-        {
-            return false;
-        }
-
-        // The thread id is not needed; the call's out value is.
-        _ = GetWindowThreadProcessId(foreground, out uint processId);
-        return processId != 0 && processId != (uint)Environment.ProcessId;
-    }
+    private static nint Current() => Headless.IsOn ? Headless.Foreground : GetForegroundWindow();
 }

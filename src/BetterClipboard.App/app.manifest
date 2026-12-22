@@ -1,8 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!--
-  Application manifest. PerMonitorV2 DPI awareness is essential: the flyout is positioned in physical
-  pixels next to the caret on whichever monitor it is, and must render crisply at every scale factor.
--->
 <assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1">
   <assemblyIdentity version="1.0.0.0" name="BetterClipboard.app"/>
 
@@ -13,13 +9,6 @@
     </application>
   </compatibility>
 
-  <!--
-    The caller's rights, and no UI access. install.ps1 -UIAccess rewrites uiAccess to "true" in the installed copy and signs
-    it with a certificate it makes for that PC (CLAUDE.md §2.63): its panel then opens above Start and Search. Never "true"
-    here: Windows refuses to start a program that asks for UI access unless it lives in Program Files and is signed with a
-    certificate the PC trusts, so every build would fail to start. 64-bit programs get no UAC file and registry
-    virtualization, so naming asInvoker changes nothing else.
-  -->
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
     <security>
       <requestedPrivileges>
@@ -32,11 +21,7 @@
     <windowsSettings>
       <dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">PerMonitorV2</dpiAwareness>
       <longPathAware xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">true</longPathAware>
-      <!--
-        The segment heap (Windows 10 2004+, the app's minimum) for the process heap, where WinUI, WinRT, WIC and SQLite
-        allocate their native memory: it gives freed memory back to Windows, where the classic heap kept it committed after a
-        burst (a Settings window, a reload of the panel's cards). UWP and Edge run on it. CLAUDE.md §2.45.
-      -->
+      <!-- This heap gives freed memory back to Windows; the classic one keeps it. -->
       <heapType xmlns="http://schemas.microsoft.com/SMI/2020/WindowsSettings">SegmentHeap</heapType>
     </windowsSettings>
   </application>

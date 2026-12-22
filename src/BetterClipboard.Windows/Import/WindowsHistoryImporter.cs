@@ -1,245 +1,165 @@
+using System.Globalization;
 using System.Runtime.InteropServices.WindowsRuntime;
 using System.Text;
 using BetterClipboard.Core.Content;
 using BetterClipboard.Core.Diagnostics;
 using BetterClipboard.Core.Model;
+using BetterClipboard.Core.Services;
 using BetterClipboard.Windows.Imaging;
 using Windows.ApplicationModel.DataTransfer;
-using Windows.Storage.Streams;
 using WinRtClipboard = Windows.ApplicationModel.DataTransfer.Clipboard;
 
 namespace BetterClipboard.Windows.Import;
 
-/// <summary>
-/// Result of reading Windows' own clipboard history.
-/// </summary>
-/// <param name="Captures">Items converted to captures (history items first, then on-disk pins).</param>
-/// <param name="HistoryEnabled">Whether Windows clipboard history (Win+V) is turned on.</param>
-/// <param name="HistoryStatus">Status of the WinRT history call, for diagnostics.</param>
-/// <param name="PinnedOnDisk">How many pinned items were found in Windows' on-disk store.</param>
-public sealed record WindowsImportResult(IReadOnlyList<ClipCapture> Captures, bool HistoryEnabled, string HistoryStatus, int PinnedOnDisk);
-
-/// <summary>
-/// Pulls everything Windows still remembers into BetterClipboard: the live Win+V history (WinRT
-/// <c>Clipboard.GetHistoryItemsAsync</c>) plus the pinned items from the encrypted on-disk store.
-/// </summary>
-/// <remarks>
-/// <para>
-/// The WinRT call works from a background, unpackaged desktop process (verified — the "must be in the
-/// foreground" rule applies to UWP/AppContainer callers), so the import runs silently at startup.
-/// </para>
-/// <para>
-/// WinRT history items carry no pinned flag; pins are recognized by matching timestamps with the
-/// on-disk store (same second). The disk store is read regardless, so pins are still imported when the
-/// user has turned Windows history off after switching to BetterClipboard. Duplicates between the two
-/// sources collapse in the store by content hash; imports never reorder existing entries.
-/// </para>
-/// <para>
-/// This reader reports every pin at every call. Whether a pin is applied is the history service's decision: each Windows
-/// pin comes over once (<see cref="Core.Services.WindowsPinLedger"/>), because Windows keeps its pins for good and the
-/// owner's unpin of an item pinned in Windows since March 2026 was undone at every start until 2026-11-14.
-/// </para>
-/// </remarks>
-public sealed class WindowsHistoryImporter
+public enum WindowsHistoryStatus
 {
+    Read,
+    TurnedOff,
+    Denied,
+    Failed,
+}
 
-    private readonly WindowsPinnedStore pinnedStore;
+/// <summary>Brings over what Windows' own clipboard history (Win+V) and its pins hold.</summary>
+public sealed class WindowsHistoryImporter(ClipHistoryService history, WindowsPinnedStore? pinnedStore = null)
+{
+    private const string SeenState = "windows.pins";
 
-    /// <summary>
-    /// Creates an importer.
-    /// </summary>
-    /// <param name="pinnedStore">Pinned-store reader; defaults to the current user's store.</param>
-    public WindowsHistoryImporter(WindowsPinnedStore? pinnedStore = null) => this.pinnedStore = pinnedStore ?? new WindowsPinnedStore();
+    private static readonly TimeSpan WindowsIsLate = TimeSpan.FromSeconds(10);
 
-    /// <summary>
-    /// Reads and converts Windows' clipboard history and pins. Individual unreadable items are skipped.
-    /// </summary>
-    /// <param name="includeHistory">Read the WinRT history (disable in tests to read only the pinned store).</param>
-    /// <param name="cancellationToken">Cancels between items.</param>
-    /// <returns>The converted captures and diagnostics.</returns>
-    /// <exception cref="OperationCanceledException">The token was cancelled.</exception>
-    public async Task<WindowsImportResult> ReadAllAsync(bool includeHistory = true, CancellationToken cancellationToken = default)
+    private readonly WindowsPinnedStore pinnedStore = pinnedStore ?? new WindowsPinnedStore();
+
+    public DateTimeOffset? SeenUntil => history.Store.GetStateValue(SeenState) switch
+    {
+        null => null,
+        var text when long.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out long time) => DateTimeOffset.FromUnixTimeMilliseconds(time),
+        _ => DateTimeOffset.UtcNow, // version 0.2.16 and before kept something else here, and had imported at every start
+    };
+
+    public void See(DateTimeOffset at) => _ = history.SetStateValueAsync(SeenState, at.ToUnixTimeMilliseconds().ToString(CultureInfo.InvariantCulture));
+
+    /// <param name="seenUntil">Leaves out what was copied before; null brings everything.</param>
+    public Task<(int Created, WindowsHistoryStatus Status)> ImportAsync(DateTimeOffset? seenUntil) => Task.Run(async () =>
+    {
+        var after = seenUntil + WindowsIsLate ?? DateTimeOffset.MinValue;
+        var (captures, status) = await ReadHistoryAsync(after).ConfigureAwait(false);
+        captures.AddRange(await ReadPinnedAsync(after).ConfigureAwait(false));
+        int created = await history.ImportAsync(captures).ConfigureAwait(false);
+        AppLog.Info($"Windows' history ({status}): {captures.Count} items to import, {created} of them new.");
+        return (created, status);
+    });
+
+    internal async Task<IReadOnlyList<ClipCapture>> ReadPinnedAsync(DateTimeOffset after)
     {
         var captures = new List<ClipCapture>();
-        var pinnedTimestamps = pinnedStore.ReadPinnedTimestamps();
-        bool enabled = false;
-        string status = "skipped";
-
-        if (includeHistory)
+        foreach (var item in pinnedStore.ReadItems().Where(item => item.Timestamp > after))
         {
-            try
+            var formats = new List<ClipFormatData>();
+            foreach (var format in item.Formats)
             {
-                enabled = WinRtClipboard.IsHistoryEnabled();
-                if (enabled)
+                try
                 {
-                    var result = await WinRtClipboard.GetHistoryItemsAsync().AsTask(cancellationToken).ConfigureAwait(false);
-                    status = result.Status.ToString();
-                    if (result.Status == ClipboardHistoryItemsResultStatus.Success)
+                    formats.AddRange(format.Name switch
                     {
-                        foreach (var item in result.Items)
-                        {
-                            cancellationToken.ThrowIfCancellationRequested();
-                            bool pinned = pinnedTimestamps.Contains(WindowsPinnedStore.TruncateToSeconds(item.Timestamp));
-                            if (await TryConvertAsync(item, pinned, cancellationToken).ConfigureAwait(false) is { } capture)
-                            {
-                                captures.Add(capture);
-                            }
-                        }
-                    }
+                        "Text" => [new ClipFormatData(ClipFormatNames.UnicodeText, UnicodeTextCodec.Encode(TextOf(format)))],
+                        "HTML Format" => [new ClipFormatData(ClipFormatNames.Html, Encoding.UTF8.GetBytes(TextOf(format)))],
+                        "Rich Text Format" => [new ClipFormatData(ClipFormatNames.Rtf, Encoding.Latin1.GetBytes(TextOf(format)))],
+                        "Bitmap" => await ImageCodec.ToClipboardFormatsAsync(format.Data, CancellationToken.None).ConfigureAwait(false),
+                        _ => [],
+                    });
                 }
-                else
+                catch (Exception ex)
                 {
-                    status = "ClipboardHistoryDisabled";
+                    AppLog.Warn($"Reading '{format.Name}' of an item pinned in Windows failed: {ex.Message}");
                 }
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+
+            if (formats.Count > 0)
             {
-                status = "Error: " + ex.Message;
-                AppLog.Warn($"Reading Windows clipboard history failed: {ex.Message}");
+                captures.Add(new ClipCapture { Formats = formats, CapturedAtUtc = item.Timestamp, Origin = ClipOrigin.WindowsPinned, Pin = true });
             }
         }
 
-        var pinnedItems = pinnedStore.ReadItems();
-        foreach (var pinned in pinnedItems)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (await TryConvertPinnedAsync(pinned, cancellationToken).ConfigureAwait(false) is { } capture)
-            {
-                captures.Add(capture);
-            }
-        }
+        return captures;
 
-        return new WindowsImportResult(captures, enabled, status, pinnedItems.Count);
+        static string TextOf(WindowsPinnedFormat format) => Encoding.Unicode.GetString(format.Data).TrimEnd('\0');
     }
 
-    /// <summary>Converts one WinRT history item.</summary>
-    /// <param name="item">History item.</param>
-    /// <param name="pinned">Whether it is pinned in Win+V.</param>
-    /// <param name="cancellationToken">Cancellation.</param>
-    /// <returns>The capture, or <see langword="null"/> when nothing convertible was found or reading failed.</returns>
-    private static async Task<ClipCapture?> TryConvertAsync(ClipboardHistoryItem item, bool pinned, CancellationToken cancellationToken)
+    private static async Task<(List<ClipCapture> Captures, WindowsHistoryStatus Status)> ReadHistoryAsync(DateTimeOffset after)
     {
+        var captures = new List<ClipCapture>();
         try
         {
-            var content = item.Content;
-            var formats = new List<ClipFormatData>();
-            if (content.Contains(StandardDataFormats.StorageItems))
+            if (!WinRtClipboard.IsHistoryEnabled())
             {
-                var storageItems = await content.GetStorageItemsAsync().AsTask(cancellationToken).ConfigureAwait(false);
-                var paths = storageItems.Select(s => s.Path).Where(p => !string.IsNullOrEmpty(p)).ToList();
-                if (paths.Count > 0)
+                return (captures, WindowsHistoryStatus.TurnedOff);
+            }
+
+            var read = await WinRtClipboard.GetHistoryItemsAsync().AsTask().ConfigureAwait(false);
+            foreach (var item in read.Items.Where(item => item.Timestamp > after))
+            {
+                try
                 {
-                    formats.Add(new ClipFormatData(ClipFormatNames.HDrop, DropFilesCodec.Encode(paths)));
+                    if (await ReadFormatsAsync(item.Content).ConfigureAwait(false) is { Count: > 0 } formats)
+                    {
+                        captures.Add(new ClipCapture { Formats = formats, CapturedAtUtc = item.Timestamp.ToUniversalTime(), Origin = ClipOrigin.WindowsHistory });
+                    }
+                }
+                catch (Exception ex)
+                {
+                    AppLog.Warn($"Reading an item of Windows' history failed: {ex.Message}");
                 }
             }
 
-            if (content.Contains(StandardDataFormats.Text))
+            return (captures, read.Status switch
             {
-                var text = await content.GetTextAsync().AsTask(cancellationToken).ConfigureAwait(false);
-                formats.Add(new ClipFormatData(ClipFormatNames.UnicodeText, UnicodeTextCodec.Encode(text)));
-            }
-
-            if (content.Contains(StandardDataFormats.Html))
-            {
-                // Already in CF_HTML form (header + fragment); its byte offsets are UTF-8 based, so re-encode as UTF-8.
-                var html = await content.GetHtmlFormatAsync().AsTask(cancellationToken).ConfigureAwait(false);
-                if (!string.IsNullOrEmpty(html))
-                {
-                    formats.Add(new ClipFormatData(ClipFormatNames.Html, Encoding.UTF8.GetBytes(html)));
-                }
-            }
-
-            if (content.Contains(StandardDataFormats.Rtf))
-            {
-                // RTF is 7-bit with escapes; Latin-1 maps chars 0–255 back to the original bytes.
-                var rtf = await content.GetRtfAsync().AsTask(cancellationToken).ConfigureAwait(false);
-                if (!string.IsNullOrEmpty(rtf))
-                {
-                    formats.Add(new ClipFormatData(ClipFormatNames.Rtf, Encoding.Latin1.GetBytes(rtf)));
-                }
-            }
-
-            if (content.Contains(StandardDataFormats.Bitmap))
-            {
-                var reference = await content.GetBitmapAsync().AsTask(cancellationToken).ConfigureAwait(false);
-                using var stream = await reference.OpenReadAsync().AsTask(cancellationToken).ConfigureAwait(false);
-                var encoded = await ReadAllAsync(stream, cancellationToken).ConfigureAwait(false);
-                formats.AddRange(await ImageCodec.ToClipboardFormatsAsync(encoded, cancellationToken).ConfigureAwait(false));
-            }
-
-            return formats.Count == 0 ? null : new ClipCapture
-            {
-                Formats = formats,
-                CapturedAtUtc = item.Timestamp.ToUniversalTime(),
-
-                // Windows does not record which app produced a history item, so none is claimed: the
-                // panel shows imported items with just their time (v0.1.0 showed a made-up
-                // "Windows clipboard history" source here — ClipStore clears it from old rows).
-                Source = null,
-                Origin = ClipOrigin.WindowsHistory,
-                Pin = pinned,
-            };
+                ClipboardHistoryItemsResultStatus.Success => WindowsHistoryStatus.Read,
+                ClipboardHistoryItemsResultStatus.AccessDenied => WindowsHistoryStatus.Denied,
+                _ => WindowsHistoryStatus.TurnedOff,
+            });
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex)
         {
-            AppLog.Warn($"Skipped one Windows history item: {ex.Message}");
-            return null;
+            AppLog.Warn($"Reading Windows' history failed: {ex.Message}");
+            return (captures, WindowsHistoryStatus.Failed);
         }
     }
 
-    /// <summary>Converts one decrypted on-disk pinned item.</summary>
-    /// <param name="item">Pinned item.</param>
-    /// <param name="cancellationToken">Cancellation.</param>
-    /// <returns>The capture, or <see langword="null"/> when no known format was present.</returns>
-    private static async Task<ClipCapture?> TryConvertPinnedAsync(WindowsPinnedItem item, CancellationToken cancellationToken)
+    private static async Task<List<ClipFormatData>> ReadFormatsAsync(DataPackageView content)
     {
         var formats = new List<ClipFormatData>();
-        foreach (var format in item.Formats)
+        if (content.Contains(StandardDataFormats.StorageItems))
         {
-            try
+            var paths = (await content.GetStorageItemsAsync()).Select(item => item.Path).Where(path => !string.IsNullOrEmpty(path)).ToList();
+            if (paths.Count > 0)
             {
-                switch (format.Name)
-                {
-                    case "Text":
-                        // dataType "String" = UTF-16LE without terminator.
-                        formats.Add(new ClipFormatData(ClipFormatNames.UnicodeText, UnicodeTextCodec.Encode(Encoding.Unicode.GetString(format.Data).TrimEnd('\0'))));
-                        break;
-                    case "HTML Format":
-                        formats.Add(new ClipFormatData(ClipFormatNames.Html, Encoding.UTF8.GetBytes(Encoding.Unicode.GetString(format.Data).TrimEnd('\0'))));
-                        break;
-                    case "Rich Text Format":
-                        formats.Add(new ClipFormatData(ClipFormatNames.Rtf, Encoding.Latin1.GetBytes(Encoding.Unicode.GetString(format.Data).TrimEnd('\0'))));
-                        break;
-                    case "Bitmap":
-                        formats.AddRange(await ImageCodec.ToClipboardFormatsAsync(format.Data, cancellationToken).ConfigureAwait(false));
-                        break;
-                }
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                AppLog.Warn($"Skipped pinned format '{format.Name}': {ex.Message}");
+                formats.Add(new ClipFormatData(ClipFormatNames.HDrop, DropFilesCodec.Encode(paths)));
             }
         }
 
-        return formats.Count == 0 ? null : new ClipCapture
+        if (content.Contains(StandardDataFormats.Text))
         {
-            Formats = formats,
-            CapturedAtUtc = item.Timestamp,
-            Source = null, // the pinned store does not record the producing app either (see above)
-            Origin = ClipOrigin.WindowsPinned,
-            Pin = true,
-        };
-    }
+            formats.Add(new ClipFormatData(ClipFormatNames.UnicodeText, UnicodeTextCodec.Encode(await content.GetTextAsync())));
+        }
 
-    /// <summary>Reads an entire WinRT stream.</summary>
-    /// <param name="stream">Stream positioned at 0.</param>
-    /// <param name="cancellationToken">Cancellation.</param>
-    /// <returns>The bytes.</returns>
-    private static async Task<byte[]> ReadAllAsync(IRandomAccessStreamWithContentType stream, CancellationToken cancellationToken)
-    {
-        var size = (uint)stream.Size;
-        var buffer = await stream.ReadAsync(new global::Windows.Storage.Streams.Buffer(size), size, InputStreamOptions.None)
-            .AsTask(cancellationToken).ConfigureAwait(false);
-        return buffer.ToArray();
+        if (content.Contains(StandardDataFormats.Html) && await content.GetHtmlFormatAsync() is { Length: > 0 } html)
+        {
+            // Its header counts UTF-8 bytes.
+            formats.Add(new ClipFormatData(ClipFormatNames.Html, Encoding.UTF8.GetBytes(html)));
+        }
+
+        if (content.Contains(StandardDataFormats.Rtf) && await content.GetRtfAsync() is { Length: > 0 } rtf)
+        {
+            formats.Add(new ClipFormatData(ClipFormatNames.Rtf, Encoding.Latin1.GetBytes(rtf)));
+        }
+
+        if (content.Contains(StandardDataFormats.Bitmap))
+        {
+            using var stream = await (await content.GetBitmapAsync()).OpenReadAsync();
+            using var picture = new MemoryStream();
+            await stream.AsStreamForRead().CopyToAsync(picture).ConfigureAwait(false);
+            formats.AddRange(await ImageCodec.ToClipboardFormatsAsync(picture.ToArray(), CancellationToken.None).ConfigureAwait(false));
+        }
+
+        return formats;
     }
 }

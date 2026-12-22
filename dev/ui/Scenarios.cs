@@ -1,0 +1,812 @@
+using System.Diagnostics;
+using System.Text;
+using BetterClipboard.App.Panel;
+using BetterClipboard.App.Settings;
+using BetterClipboard.Core.Content;
+using BetterClipboard.Core.Input;
+using BetterClipboard.Core.Localization;
+using BetterClipboard.Core.Model;
+using BetterClipboard.Core.Presentation;
+using BetterClipboard.Core.Settings;
+using BetterClipboard.Core.Storage;
+using BetterClipboard.Windows.Diagnostics;
+using BetterClipboard.Windows.Input;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Media;
+
+namespace BetterClipboard.App.Dev;
+
+internal static class Scenarios
+{
+    private const uint Right = 0x27;
+    private const uint Down = 0x28;
+    private const uint End = 0x23;
+    private const uint Delete = 0x2E;
+    private const uint Enter = 0x0D;
+    private const uint Escape = 0x1B;
+    private const uint MenuKey = 0x5D;
+    private const uint F4 = 0x73;
+    private const uint F5 = 0x74;
+    private const uint F10 = 0x79;
+
+    public static readonly Dictionary<string, Func<Harness, Task>> All = new()
+    {
+        ["panel"] = h => PanelAsync(h, ""),
+        ["panel-light"] = h => PanelAsync(Light(h), "-light"),
+        ["open"] = OpenAsync,
+        ["deleting"] = DeletingAsync,
+        ["pasting"] = PastingAsync,
+        ["keys"] = KeysAsync,
+        ["trouble"] = TroubleAsync,
+        ["staying"] = StayingAsync,
+        ["floating"] = FloatingAsync,
+        ["beside-start"] = BesideStartAsync,
+        ["closing"] = ClosingAsync,
+        ["editing"] = EditingAsync,
+        ["limits"] = LimitsAsync,
+        ["boxes"] = h => BoxesAsync(h, ""),
+        ["boxes-light"] = h => BoxesAsync(Light(h), "-light"),
+        ["boxes-he"] = h => BoxesAsync(In("he", h), "-he"),
+        ["boxes-ru"] = h => BoxesAsync(In("ru", h), "-ru"),
+        ["empty"] = EmptyAsync,
+        ["bclip"] = BclipAsync,
+        ["edges"] = EdgesAsync,
+        ["long"] = LongAsync,
+        ["viewer"] = h => ViewerAsync(h, ""),
+        ["viewer-light"] = h => ViewerAsync(Light(h), "-light"),
+        ["settings"] = h => SettingsAsync(h, ""),
+        ["settings-light"] = h => SettingsAsync(Light(h), "-light"),
+        ["viewer-he"] = h => ViewerAsync(In("he", h), "-he"),
+        ["panel-he"] = h => PanelAsync(In("he", h), "-he"),
+        ["panel-ru"] = h => PanelAsync(In("ru", h), "-ru"),
+        ["panel-es"] = h => PanelAsync(In("es", h), "-es"),
+        ["panel-zh"] = h => PanelAsync(In("zh-Hans", h), "-zh"),
+        ["settings-he"] = h => SettingsAsync(In("he", h), "-he"),
+        ["settings-ru"] = h => SettingsAsync(In("ru", h), "-ru"),
+        ["settings-es"] = h => SettingsAsync(In("es", h), "-es"),
+        ["settings-zh"] = h => SettingsAsync(In("zh-Hans", h), "-zh"),
+    };
+
+    private static Harness Light(Harness h)
+    {
+        h.Set(s => s with { Theme = AppTheme.Light });
+        return h;
+    }
+
+    private static Harness In(string language, Harness h)
+    {
+        h.Set(s => s with { InterfaceLanguage = language });
+        return h;
+    }
+
+    private static async Task PanelAsync(Harness h, string look)
+    {
+        await h.SeedDemoAsync();
+        var panel = await h.OpenPanelAsync();
+        var view = panel.View;
+        await h.ShotAsync("panel" + look);
+        h.Inspect("panel" + look, view);
+
+        h.Key(Down);
+        h.Key(Down);
+        await h.ShotAsync("panel-second" + look);
+
+        h.Key(Down, HotkeyModifiers.Shift);
+        h.Key(Down, HotkeyModifiers.Shift);
+        await h.ShotAsync("panel-several" + look);
+
+        h.Type("garden");
+        await h.SettleAsync(700);
+        await h.ShotAsync("panel-search" + look);
+        h.Type("zzz");
+        await h.SettleAsync(700);
+        await h.ShotAsync("panel-search-none" + look);
+        h.Key(0x1B);
+        await h.SettleAsync(500);
+
+        await h.ShotMenuAsync("panel-menu" + look, () => h.Key(0x5D));
+        await h.ShotMenuAsync("panel-more" + look, () => h.Key(0x79));
+
+        h.Set(s => s with { KeepPanelOpen = true, IsCapturePaused = true });
+        await h.ShotAsync("panel-pinned-paused" + look);
+
+        h.Key(0x2E);
+        await h.ShotAsync("panel-undo" + look);
+    }
+
+    /// <summary>However the panel opens, the newest item is selected and stands at the top.</summary>
+    private static async Task OpenAsync(Harness h)
+    {
+        await h.SeedDemoAsync();
+        await CheckAsync("first opening");
+        h.Key(Down);
+        h.Panel.CloseByUser();
+        await h.AddTextAsync("copied while the panel was away");
+        await CheckAsync("right after a copy", "copied while");
+        h.Panel.CloseByUser();
+        await h.SettleAsync(1000);
+        await h.AddTextAsync("copied long before");
+        await h.SettleAsync(1000);
+        await CheckAsync("a while after a copy", "copied long");
+        h.Key(End, HotkeyModifiers.Control);
+        await h.SettleAsync();
+        h.Panel.CloseByUser();
+        await h.SettleAsync();
+        await CheckAsync("closed at the end of the list", "copied long");
+
+        async Task CheckAsync(string when, string? start = null)
+        {
+            var list = (await h.OpenPanelAsync()).View.List;
+            await h.SettleAsync(500);
+            double top = h.TopOf(list.Selected!);
+            h.Log($"{when}: '{list.Selected!.Entry.Preview}' at {top:0}, item {list.Items.IndexOf(list.Selected)} of {list.Items.Count}");
+            h.Check(Math.Abs(top) < 2, $"{when}: the selected item stands {top:0} below the top");
+            h.Check(start is null || list.Selected.Entry.Preview.StartsWith(start, StringComparison.Ordinal), $"{when}: '{list.Selected.Entry.Preview}' is selected");
+        }
+    }
+
+    private static async Task<PanelList> RowsAsync(Harness h, int rows)
+    {
+        await h.SeedDemoAsync();
+        for (int i = rows; i > 0; i--)
+        {
+            await h.AddTextAsync($"qrow {i}", minutesAgo: i / 100.0);
+        }
+
+        var list = (await h.OpenPanelAsync()).View.List;
+        await h.SettleAsync(500);
+        h.Check(Name(list.Selected) == "qrow 1", $"'{Name(list.Selected)}' is selected at the start");
+        return list;
+    }
+
+    private static string? Name(PanelItem? item) => item?.Entry.Preview;
+
+    private static string Rows(PanelList list) => string.Join(' ', list.Items.Select(Name).Where(name => name!.StartsWith("qrow ", StringComparison.Ordinal)).Select(name => name![5..]));
+
+    private static async Task<string> StoredRowsAsync(Harness h) =>
+        string.Join(' ', (await h.App.History.GetSearchTextsAsync(new() { Limit = 1000 })).Select(row => row.Text.Trim()).Where(text => text.StartsWith("qrow ", StringComparison.Ordinal)).Select(text => text[5..]).Order());
+
+    /// <summary>Deletes can be undone until the panel goes; pinned and grouped items and what a search does not show are safe.</summary>
+    private static async Task DeletingAsync(Harness h)
+    {
+        var list = await RowsAsync(h, 9);
+        h.Key(Delete);
+        h.Key(Delete);
+        h.Check(Rows(list) == "3 4 5 6 7 8 9" && Name(list.Selected) == "qrow 3", $"after two deletes: {Rows(list)}, '{Name(list.Selected)}' selected");
+        await h.AddTextAsync("copied meanwhile");
+        await h.SettleAsync(500);
+        h.Check(Rows(list) == "3 4 5 6 7 8 9" && Name(list.Selected) == "qrow 3", $"after a copy: {Rows(list)}, '{Name(list.Selected)}' selected");
+        h.Check(await StoredRowsAsync(h) == "1 2 3 4 5 6 7 8 9", "deleted before the time to undo was over");
+        h.Key('Z', HotkeyModifiers.Control);
+        await h.SettleAsync(500);
+        h.Check(Rows(list) == "1 2 3 4 5 6 7 8 9" && Name(list.Selected) == "qrow 1", $"after undo: {Rows(list)}, '{Name(list.Selected)}' selected");
+
+        h.Key(Down, HotkeyModifiers.Shift);
+        h.Check(list.Chosen.Count == 2, $"Shift+Down selects {list.Chosen.Count}");
+        list.Toggle(list.Items.First(item => Name(item) == "qrow 5"));
+        h.Check(string.Join(' ', list.Chosen.Select(Name)) == "qrow 1 qrow 2 qrow 5", "Ctrl+click adds one: " + string.Join(' ', list.Chosen.Select(Name)));
+        h.Key(Escape);
+        h.Check(list.Chosen.Count == 1 && h.Panel.IsOpen, "Esc gives up the selection first");
+
+        await h.App.History.SetPinnedAsync(list.Items.First(item => Name(item) == "qrow 3").Id, true);
+        var group = (await h.App.History.GetGroupsAsync())[0];
+        await h.App.History.AddToGroupAsync([list.Items.First(item => Name(item) == "qrow 4").Id], group.Id);
+        long before = (await h.App.History.GetStatsAsync()).Count;
+        h.Type("qrow");
+        h.Key('D', HotkeyModifiers.Control | HotkeyModifiers.Shift);
+        await h.SettleAsync(700);
+        h.Check(Rows(list) == "3 4", $"left by Delete listed: {Rows(list)}");
+        h.Panel.CloseByUser();
+        await h.SettleAsync(700);
+        h.Check(await StoredRowsAsync(h) == "3 4", $"stored after the panel closed: {await StoredRowsAsync(h)}");
+        h.Check((await h.App.History.GetStatsAsync()).Count == before - 7, $"{before - (await h.App.History.GetStatsAsync()).Count} deleted, not 7");
+    }
+
+    /// <summary>Enter right after typing pastes what the typed text finds, and several items go in one paste.</summary>
+    private static async Task PastingAsync(Harness h)
+    {
+        var list = await RowsAsync(h, 9);
+        h.Type("qrow 7");
+        h.Key(Enter);
+        await PastedAsync("qrow 7", "typing and Enter at once");
+        h.Check(!await PasteKeyGuard.TryGetShared()!.EngageAsync(), "this run holds back the keys of whoever works on the PC");
+
+        await h.OpenPanelAsync();
+        h.Key('3', HotkeyModifiers.Control);
+        await PastedAsync(Name(list.Items[2])!, "Ctrl+3");
+
+        await h.OpenPanelAsync();
+        h.Key(Escape);
+        h.Check(!h.Panel.IsOpen, "Esc closes an idle panel");
+
+        await h.OpenPanelAsync();
+        string first = Name(list.Selected)!;
+        h.Key(Down, HotkeyModifiers.Shift);
+        string second = Name(list.Selected)!;
+        h.Key(Enter);
+        await PastedAsync($"{first}\r\n{second}", "two items");
+
+        h.Set(s => s with { KeepPanelOpen = true });
+        await h.OpenPanelAsync();
+        string kept = Name(list.Selected)!;
+        h.Key(Enter);
+        await PastedAsync(kept, "a pinned panel");
+        h.Check(h.Panel.IsOpen, "the pinned panel closed after a paste");
+
+        async Task PastedAsync(string wanted, string how)
+        {
+            await Harness.UntilAsync(() => Headless.KeysSent > 0);
+            await h.SettleAsync();
+            h.Check(Headless.KeysSent > 0, $"{how}: no Ctrl+V");
+            string? written = h.TakeWritten();
+            h.Check(written?.ReplaceLineEndings() == wanted.ReplaceLineEndings(), $"{how}: '{Harness.Short(written)}' instead of '{Harness.Short(wanted)}'");
+        }
+    }
+
+    /// <summary>The user's own keys work and are the ones shown; what a key types counts, not where it is.</summary>
+    private static async Task KeysAsync(Harness h)
+    {
+        var list = await RowsAsync(h, 4);
+        var view = h.Panel.View;
+        h.Set(s => s with
+        {
+            PanelShortcuts = new Dictionary<string, IReadOnlyList<string>>
+            {
+                [PanelShortcuts.Pin] = ["Ctrl+K"],
+                [PanelShortcuts.QuickPaste] = ["F5", "F6"],
+                [PanelShortcuts.Paste] = ["Ctrl+Shift+V"],
+                [PanelShortcuts.View] = [],
+            },
+        });
+        await h.SettleAsync();
+
+        h.Key('P', HotkeyModifiers.Control);
+        await h.SettleAsync(500);
+        h.Check(!list.Selected!.Entry.IsPinned, "Ctrl+P still pins");
+        h.Key(MenuKey);
+        await h.SettleAsync(500);
+        string menu = h.MenuText();
+        h.Check(menu.Contains("Paste Ctrl+Shift+V |") && menu.Contains("Pin Ctrl+K") && menu.Contains("| View |") && menu.Contains("Delete Delete"), "keys in the menu: " + menu);
+        h.Check(h.Panel.HasKeyboard, "a menu opened by key cannot be walked by key");
+        view.ClosePopups();
+        await h.SettleAsync(500);
+        h.Check(((string)ToolTipService.GetToolTip(Harness.Find<Button>(view, "ViewButton"))) == "View", "a key in the tip of View");
+
+        h.Key('K', HotkeyModifiers.Control);
+        await h.SettleAsync(500);
+        h.Check(list.Items.First(item => Name(item) == "qrow 1").Entry.IsPinned, "Ctrl+K does not pin");
+        h.Key(F5 + 1);
+        await PastedAsync(Name(list.Items[1]), "the second key for item 1 to 9");
+        await h.OpenPanelAsync();
+        string? selected = Name(list.Selected);
+        h.Key('V', HotkeyModifiers.Control | HotkeyModifiers.Shift);
+        await PastedAsync(selected, "own keys for Paste");
+
+        // A German keyboard has "#" where a US one has "/", and "/" on Shift+7.
+        await h.OpenPanelAsync();
+        h.Check(h.Panel.TakesKeys, "the panel took the keyboard");
+        h.Key(0xBF, text: "#");
+        h.Check(Harness.Find<TextBox>(view, "SearchBox").Text == "#" && h.Panel.TakesKeys, "# is not typed");
+        h.Key(0x08);
+        h.Key('7', HotkeyModifiers.Shift, "/");
+        await h.SettleAsync();
+        h.Check(Harness.Find<TextBox>(view, "SearchBox").Text.Length == 0 && h.Panel.HasKeyboard, "/ does not go to the search box");
+        h.Key(0xBF);
+        h.Check(!view.OnKey(0xBF, HotkeyModifiers.None, repeat: false), "/ cannot be searched for");
+
+        h.Key(0x79);
+        await h.SettleAsync(500);
+        menu = h.MenuText();
+        h.Check(menu.Contains("Pause recording") && menu.Contains("Clear history…"), "More by key: " + menu);
+        view.ClosePopups();
+        h.Panel.CloseByUser();
+        await h.SettleAsync();
+
+        // With a search typed, the arrows change the tab where no text cursor is, and after a step through the list.
+        await h.OpenPanelAsync();
+        h.Type("qrow");
+        h.Key(Right);
+        h.Check(CurrentTab() == ClipFilter.Pinned, $"Right, with a search typed, goes to {CurrentTab()}");
+        h.Key('F', HotkeyModifiers.Control);
+        await h.SettleAsync();
+        h.Check(!view.OnKey(Right, HotkeyModifiers.None, repeat: false), "Right does not move the text cursor");
+        h.Key(Down);
+        h.Check(view.OnKey(Right, HotkeyModifiers.None, repeat: false), "Right moves the text cursor after a step through the list");
+
+        ClipFilter CurrentTab() => Harness.Member<ClipFilter>(view, "tab");
+
+        async Task PastedAsync(string? wanted, string how)
+        {
+            await h.SettleAsync(700);
+            string? written = h.TakeWritten();
+            h.Check(written?.ReplaceLineEndings() == wanted?.ReplaceLineEndings(), $"{how}: '{written}' instead of '{wanted}'");
+        }
+    }
+
+    /// <summary>What goes wrong is told, and nothing is lost by it.</summary>
+    private static async Task TroubleAsync(Harness h)
+    {
+        var list = await RowsAsync(h, 3);
+        Headless.ClipboardIsHeld = true;
+        h.Key(Enter);
+        await h.SettleAsync(700);
+        h.Check(h.Panel.IsOpen && h.Note()?.StartsWith("The clipboard did not take it", StringComparison.Ordinal) == true, $"a refused paste: open {h.Panel.IsOpen}, '{h.Note()}'");
+        h.Check(Headless.KeysSent == 0, "Ctrl+V was sent although the clipboard was refused");
+        await h.ShotAsync("trouble-paste");
+        Headless.ClipboardIsHeld = false;
+        h.Key(Enter);
+        await Harness.UntilAsync(() => Headless.KeysSent > 0);
+        await h.SettleAsync();
+        h.Check(!h.Panel.IsOpen && h.TakeWritten() == "qrow 1", "the second try did not paste");
+
+        await h.OpenPanelAsync();
+        await (Task)Harness.Call(h.Panel.View, "OpenAsync", Path.Combine(h.App.Paths.DataDirectory, "no such file.txt"))!;
+        await h.SettleAsync();
+        h.Check(h.Panel.IsOpen && h.Note()?.StartsWith("Could not open it", StringComparison.Ordinal) == true, $"a file that is gone: open {h.Panel.IsOpen}, '{h.Note()}'");
+        h.Panel.CloseByUser();
+        await h.SettleAsync(500);
+
+        // The text of a picture can take seconds to read. By then the panel may be closed, or open for something else.
+        await h.SeedPictureAsync();
+        var reading = new TaskCompletionSource<string>();
+        h.App.History.PictureReader = (_, _) => reading.Task;
+        await h.OpenPanelAsync();
+        h.Check(list.Selected!.Kind == ClipKind.Image, "the picture is not the newest item");
+        h.Key('T', HotkeyModifiers.Control);
+        await h.SettleAsync();
+        h.Panel.CloseByUser();
+        await h.SettleAsync();
+        await h.OpenPanelAsync();
+        reading.SetResult("words in the picture");
+        await h.SettleAsync(700);
+        h.Check(h.Panel.IsOpen && h.TakeWritten() is null, "text read for an earlier opening was pasted");
+
+        h.Panel.CloseByUser();
+        string settings = Path.Combine(h.App.Paths.DataDirectory, "settings.json");
+        File.SetAttributes(settings, FileAttributes.ReadOnly);
+        var window = await h.OpenSettingsAsync("History");
+        Harness.Click(Harness.Find<ToggleSwitch>(window.View, "Pause recording"));
+        await h.SettleAsync(700);
+        h.Check(h.App.Settings.Current.IsCapturePaused && Harness.Find<InfoBar>(window.View, "Problem").IsOpen, "a failed save is not told");
+        await h.ShotAsync("trouble-settings");
+        File.SetAttributes(settings, FileAttributes.Normal);
+        Harness.Click(Harness.Find<ToggleSwitch>(window.View, "Pause recording"));
+        await h.SettleAsync(700);
+        h.Check(!Harness.Member<InfoBar>(window.View, "Problem").IsOpen, "the message stays after a save that worked");
+    }
+
+    /// <summary>A pinned panel stays right while other things happen.</summary>
+    private static async Task StayingAsync(Harness h)
+    {
+        h.Set(s => s with { KeepPanelOpen = true });
+        var list = await RowsAsync(h, 3);
+        await Task.WhenAll(h.AddTextAsync("quick one"), h.AddTextAsync("quick two"), h.AddTextAsync("quick three"));
+        await h.SettleAsync(600);
+        h.Check(list.Items.Count(item => Name(item)!.StartsWith("quick ", StringComparison.Ordinal)) == 3, $"after three quick copies: {string.Join(", ", list.Items.Take(4).Select(Name))}");
+        for (int i = 0; i < 6; i++)
+        {
+            await h.AddTextAsync($"later {i}");
+            await Task.Delay(60);
+        }
+
+        await h.SettleAsync(600);
+        h.Check(Name(list.Items.First(item => !item.Entry.IsPinned)) == "later 5" && list.Items.Count(item => Name(item)!.StartsWith("later ", StringComparison.Ordinal)) == 6, $"after copies during loading: {string.Join(", ", list.Items.Take(7).Select(Name))}");
+
+        h.App.TogglePause();
+        await h.SettleAsync();
+        h.Check(h.Note() == "Recording is paused.", $"paused elsewhere: '{h.Note()}'");
+        h.App.TogglePause();
+        await h.SettleAsync();
+        h.Check(h.Note() is null, $"resumed elsewhere: '{h.Note()}'");
+
+        h.App.ShowFlyout(ForegroundContext.CursorOnly());
+        await h.SettleAsync();
+        h.Key(Enter);
+        await Harness.UntilAsync(() => Headless.KeysSent > 0);
+        await h.SettleAsync();
+        int once = Headless.KeysSent;
+        h.Check(once > 0 && h.TakeWritten() is not null, "opened again from the tray, the pinned panel forgot where to paste");
+
+        h.Panel.View.OnKey('1', HotkeyModifiers.Control, repeat: false);
+        h.Panel.View.OnKey('1', HotkeyModifiers.Control, repeat: true);
+        await Harness.UntilAsync(() => Headless.KeysSent > 0);
+        await h.SettleAsync();
+        h.Panel.View.OnKey('1', HotkeyModifiers.Control, repeat: true);
+        await h.SettleAsync(700);
+        h.Check(Headless.KeysSent == once, $"a held Ctrl+1 sent {Headless.KeysSent} keys, one paste {once}");
+        h.TakeWritten();
+
+        h.Panel.AppWindow.Resize(new(h.Panel.AppWindow.Size.Width - 150, h.Panel.AppWindow.Size.Height));
+        await h.ShotAsync("staying-narrow");
+
+        h.Panel.View.ShowItemMenu(list.Items[0], h.Panel.View, new(60, 60));
+        await h.SettleAsync();
+        h.Check(h.MenuText().Length > 0, "no menu");
+        Harness.Call(h.Panel, "PutAwayAfterLaunch");
+        await h.SettleAsync();
+        h.Check(h.Panel.IsOpen && h.MenuText().Length == 0, "a pinned panel's menu stays when the user goes to another app");
+        h.Set(s => s with { KeepPanelOpen = false });
+        await h.SettleAsync();
+        h.Check(!h.Panel.IsOpen, "no longer pinned, the panel stays although nothing would close it");
+    }
+
+    /// <summary>Start stays open beside the panel and gets the paste. It goes when the panel needs the keyboard or finds no room.</summary>
+    private static async Task BesideStartAsync(Harness h)
+    {
+        await RowsAsync(h, 3);
+        h.Panel.CloseByUser();
+        await h.SettleAsync();
+        nint shell = Native.GetShellWindow();
+        var (screen, scale) = MonitorLookup.FromWindow(shell);
+        var start = new ScreenRect(screen.Left, screen.Top + 100, screen.Right - (int)(400 * scale), screen.Bottom);
+        var over = ForegroundContext.ForWindow(shell) with { IsShellSurface = true, SearchBounds = start };
+
+        h.App.ShowFlyout(over);
+        await h.SettleAsync();
+        var (corner, size) = (h.Panel.AppWindow.Position, h.Panel.AppWindow.Size);
+        h.Check(h.Panel.TakesKeys && corner.X > start.Right && corner.X + size.Width <= screen.Right, $"beside Start: at {corner.X}, {size.Width} wide, keys {h.Panel.TakesKeys}");
+        h.Key(Enter);
+        await Harness.UntilAsync(() => Headless.KeysSent > 0);
+        await h.SettleAsync();
+        h.Check(Headless.Foreground == shell && h.TakeWritten() is not null, "Start's search box got no paste");
+
+        h.App.ShowFlyout(over);
+        await h.SettleAsync();
+        h.Key('F', HotkeyModifiers.Control);
+        await h.SettleAsync();
+        h.Check(h.Panel.HasKeyboard && h.App.PasteTarget!.SearchBounds is null, "the panel takes the keyboard while Start is open");
+        h.Panel.CloseByUser();
+        await h.SettleAsync();
+
+        h.App.ShowFlyout(over with { SearchBounds = screen });
+        await h.SettleAsync();
+        h.Check(h.Panel.IsOpen && h.App.PasteTarget!.SearchBounds is null, "without room beside it, Start stays open");
+    }
+
+    /// <summary>Floating items copy what they show, and the viewer's text and pictures can be used by key.</summary>
+    private static async Task FloatingAsync(Harness h)
+    {
+        await h.AddTextAsync("git status --short && git log --oneline -5", minutesAgo: 1);
+        await h.AddTextAsync(string.Join('\n', Enumerable.Range(1, 60).Select(i => $"Line {i} of a note that floats.")));
+        var list = (await h.OpenPanelAsync()).View.List;
+        long note = list.Selected!.Id;
+        h.Key(F4);
+        await h.SettleAsync(700);
+        h.Check(!h.Panel.IsOpen, "the panel stays when an item floats");
+        await h.App.History.DeleteAsync([note]);
+        var floats = Harness.Member<List<Viewer.FloatWindow>>(h.App, "floats");
+        await (Task)Harness.Call(floats[0], "CopyAsync")!;
+        h.Check(h.TakeWritten()?.StartsWith("Line 1 of a note", StringComparison.Ordinal) == true, "a floating item does not copy what it shows");
+        await h.OpenPanelAsync();
+        h.Key(F4);
+        await h.ShotAsync("floats");
+        foreach (var one in floats)
+        {
+            var (wanted, real) = (Harness.Member<FloatRect>(one, "bounds"), one.AppWindow.ClientSize);
+            h.Check(real.Width == wanted.Width && real.Height == wanted.Height, $"a floating item is {real.Width} x {real.Height} instead of {wanted.Width} x {wanted.Height}");
+        }
+
+        var close = Harness.Find<Button>((FrameworkElement)floats[1].Content, "Close");
+        h.Check(close.ActualWidth >= 24 && close.Opacity == 1, "the close button hides");
+        Harness.Click(close);
+        await h.SettleAsync();
+        h.Check(floats.Count == 1, "Close does not close");
+
+        await h.SeedPictureAsync();
+        await h.OpenPanelAsync();
+        h.Key(0x72);
+        await h.SettleAsync(700);
+        var picture = h.Panel.Viewer!.View;
+        var scroller = Harness.Find<ScrollViewer>(picture, "PictureScroller");
+        float before = scroller.ZoomFactor;
+        Harness.Call(picture, "ZoomPicture", 1.25, null);
+        await h.SettleAsync(300);
+        h.Check(scroller.ZoomFactor > before && scroller.IsTabStop, $"zoom {before} then {scroller.ZoomFactor}");
+        await h.ShotAsync("viewer-zoomed");
+    }
+
+    /// <summary>Alt+F4 closes only the panel; when Windows or another program closes the app's windows, the app ends by itself.</summary>
+    private static async Task ClosingAsync(Harness h)
+    {
+        await h.AddTextAsync("something");
+        var panel = await h.OpenPanelAsync();
+        Native.SendClose(panel.Handle);
+        await h.SettleAsync();
+        h.Check(!panel.IsOpen, "Alt+F4 leaves the panel open");
+        await h.OpenPanelAsync();
+        h.Check(panel.IsOpen && h.Panel == panel, "after Alt+F4 the panel does not come back");
+        await h.ShotAsync("closing");
+        if (h.HasFailed)
+        {
+            return;
+        }
+
+        await Task.Run(() => Native.SendClose(panel.Handle));
+        await Task.Delay(TimeSpan.FromSeconds(10));
+        h.Fail("the app went on for 10 s after another program closed it");
+    }
+
+    /// <summary>What was typed into the editor is never lost: saved, kept as a draft, or saved as a new item when the old one is gone.</summary>
+    private static async Task EditingAsync(Harness h)
+    {
+        var list = await RowsAsync(h, 3);
+        var item = list.Selected!;
+        var box = await OpenAsync();
+        box.Text = "qrow 1 changed";
+        await h.SettleAsync();
+        Harness.Click(Harness.Find<Button>(h.Panel.Viewer!.View, "SaveButton"));
+        await h.SettleAsync(700);
+        h.Check(!h.Panel.Viewer.IsOpen && h.Panel.IsOpen, "saving did not go back to the panel");
+        h.Check(Name(list.Selected) == "qrow 1 changed", $"'{Name(list.Selected)}' is selected after saving");
+        h.Check(Rows(list) == "1 changed 2 3", $"after saving: {Rows(list)}");
+
+        item = list.Selected!;
+        box = await OpenAsync();
+        box.Text = "qrow 1 not saved";
+        h.Panel.Viewer.CloseByUser();
+        await h.SettleAsync();
+        h.Check(await StoredRowsAsync(h) == "1 changed 2 3", "closing the editor saved the text");
+        box = await OpenAsync();
+        h.Check(box.Text == "qrow 1 not saved", $"the draft came back as '{box.Text}'");
+        await h.ShotAsync("editor-draft");
+
+        await h.App.History.DeleteAsync([item.Id]);
+        await h.SettleAsync(500);
+        await h.ShotAsync("editor-deleted");
+        h.Panel.Viewer.CloseByUser();
+        await h.SettleAsync(700);
+        h.Check(await StoredRowsAsync(h) == "1 not saved 2 3", $"typed into a deleted item: {await StoredRowsAsync(h)}");
+
+        async Task<TextBox> OpenAsync()
+        {
+            h.Panel.OpenViewer(item, edit: true);
+            await h.SettleAsync(500);
+            return Harness.Find<TextBox>(h.Panel.Viewer!.View, "Box");
+        }
+    }
+
+    /// <summary>A smaller limit asks before it deletes, and what was typed in Settings is kept.</summary>
+    private static async Task LimitsAsync(Harness h)
+    {
+        await h.AddTextAsync("qrow old", minutesAgo: 60 * 24 * 40);
+        await h.AddTextAsync("qrow new");
+        var window = await h.OpenSettingsAsync("History");
+        var age = Harness.Find<ComboBox>(window.View, "Keep items for");
+        age.SelectedItem = "30 days";
+        await h.SettleAsync(700);
+        await h.ShotAsync("settings-limit");
+        Harness.Click(Harness.InPopup(window.View.XamlRoot, "Cancel"));
+        await h.SettleAsync(500);
+        h.Check(h.App.Settings.Current.RetentionDays == 0 && (string)age.SelectedItem == "Forever", $"after Cancel: {h.App.Settings.Current.RetentionDays} days, '{age.SelectedItem}'");
+        h.Check(await StoredRowsAsync(h) == "new old", "Cancel deleted something");
+        age.SelectedItem = "30 days";
+        await h.SettleAsync(700);
+        Harness.Click(Harness.InPopup(window.View.XamlRoot, "Delete"));
+        await h.SettleAsync(1000);
+        h.Check(h.App.Settings.Current.RetentionDays == 30 && await StoredRowsAsync(h) == "new", $"after Delete: {h.App.Settings.Current.RetentionDays} days, {await StoredRowsAsync(h)}");
+
+        await h.OpenSettingsAsync("Privacy");
+        Harness.Find<TextBox>(window.View, "Ignored apps").Text = "keepass\rmy secret app";
+        await h.OpenSettingsAsync("General");
+        h.Check(string.Join('|', h.App.Settings.Current.IgnoredApps) == "keepass|my secret app", "ignored apps: " + string.Join('|', h.App.Settings.Current.IgnoredApps));
+    }
+
+    /// <summary>The questions of the panel and of Settings.</summary>
+    private static async Task BoxesAsync(Harness h, string look)
+    {
+        await h.SeedDemoAsync();
+        var view = (await h.OpenPanelAsync()).View;
+        SettingsView? settings = null;
+        h.Key(Down);
+        h.Key('T', HotkeyModifiers.Control | HotkeyModifiers.Shift);
+        await h.SettleAsync();
+        await h.ShotAsync("box-title" + look);
+        h.Inspect("box-title" + look, view);
+        var input = VisualTreeHelper.GetOpenPopupsForXamlRoot(view.XamlRoot).SelectMany(popup => Harness.Tree(popup.Child)).OfType<TextBox>().Single();
+        input.Text = "Files for the garden";
+        Harness.Click(Named("Save"));
+        await h.SettleAsync(500);
+        h.Check(view.List.Selected!.Entry.Title == "Files for the garden", $"the title is '{view.List.Selected.Entry.Title}'");
+
+        await PanelBoxAsync("group", () => h.Key('G', HotkeyModifiers.Control), "New group…");
+        await PanelBoxAsync("forget", () => h.Key(MenuKey), "Forget forever…");
+        await PanelBoxAsync("clear", () => h.Key(F10), "Clear history…");
+
+        h.Panel.CloseByUser();
+        settings = (await h.OpenSettingsAsync("History")).View;
+        await SettingsBoxAsync("export", "Export…");
+        Harness.Click(Named("Continue"));
+        await h.SettleAsync();
+        await h.ShotAsync("box-export-problem" + look);
+        await CancelAsync();
+        await SettingsBoxAsync("clear-settings", "Clear…");
+        await CancelAsync();
+
+        await h.OpenSettingsAsync("Apps");
+        await h.SettleAsync(500);
+        Harness.Click(Harness.Find<DropDownButton>(settings, UiText.Translate("Choose a list")));
+        await h.SettleAsync();
+        await h.ShotAsync("box-stored-lists" + look);
+        Harness.Click(VisualTreeHelper.GetOpenPopupsForXamlRoot(settings.XamlRoot).SelectMany(popup => Harness.Tree(popup.Child)).OfType<MenuFlyoutItem>().First());
+        await h.SettleAsync();
+        await h.ShotAsync("box-stored" + look);
+        h.Inspect("box-stored" + look, settings);
+        await CancelAsync();
+
+        FrameworkElement Named(string english) => Harness.InPopup((settings ?? (FrameworkElement)view).XamlRoot, UiText.Translate(english));
+
+        async Task PanelBoxAsync(string name, Action openMenu, string choice)
+        {
+            openMenu();
+            await h.SettleAsync();
+            Harness.Click(Named(choice));
+            await h.SettleAsync();
+            await h.ShotAsync($"box-{name}{look}");
+            h.Inspect($"box-{name}{look}", view);
+            view.ClosePopups();
+            await h.SettleAsync();
+        }
+
+        async Task SettingsBoxAsync(string name, string button)
+        {
+            Harness.Click(Harness.Find<Button>(settings!, UiText.Translate(button)));
+            await h.SettleAsync();
+            await h.ShotAsync($"box-{name}{look}");
+            h.Inspect($"box-{name}{look}", settings!);
+        }
+
+        async Task CancelAsync()
+        {
+            Harness.Click(Named("Cancel"));
+            await h.SettleAsync(500);
+        }
+    }
+
+    /// <summary>The real bclip asks this program through the pipe.</summary>
+    private static async Task BclipAsync(Harness h)
+    {
+        await h.AddTextAsync("Order the seedlings", minutesAgo: 2);
+        await h.AddTextAsync("Repair the greenhouse door", minutesAgo: 1);
+        await ExpectAsync(3, "Command-line access is off", "list");
+
+        h.App.Settings.Update(s => s with { EnableCommandLine = true });
+        await h.SettleAsync();
+        await ExpectAsync(0, "Repair the greenhouse door", "list");
+        await ExpectAsync(0, "\"Order the seedlings\"", "search", "seed", "--json");
+        await ExpectAsync(1, "", "search", "tractor");
+        await ExpectAsync(0, "Order the seedlings", "get", "-r", "2");
+        await ExpectAsync(0, "", "put", "From a script: ünï 文");
+        h.Check(h.TakeWritten() is "From a script: ünï 文", "bclip put wrote something else to the clipboard");
+        await ExpectAsync(0, "From a script: ünï 文", "get");
+        await ExpectAsync(0, "", "pin", "-r", "1");
+        await ExpectAsync(0, "From a script", "list", "--filter", "pinned");
+        await ExpectAsync(0, "", "delete", "1");
+        h.Check(await h.App.History.GetEntryAsync(1) is null, "bclip delete left the item");
+        await ExpectAsync(0, AppController.Version, "status");
+
+        async Task ExpectAsync(int code, string output, params string[] arguments)
+        {
+            var start = new ProcessStartInfo(Path.GetFullPath("../../../../../../BetterClipboard.Cli/bin/Debug/net10.0-windows/bclip.exe", AppContext.BaseDirectory), arguments)
+            {
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                StandardOutputEncoding = Encoding.UTF8,
+                StandardErrorEncoding = Encoding.UTF8,
+            };
+            using var bclip = Process.Start(start)!;
+            var printed = Task.WhenAll(bclip.StandardOutput.ReadToEndAsync(), bclip.StandardError.ReadToEndAsync());
+            string all = string.Concat(await printed.WaitAsync(TimeSpan.FromSeconds(30)));
+            await bclip.WaitForExitAsync();
+            h.Check(bclip.ExitCode == code && all.Contains(output, StringComparison.Ordinal), $"bclip {string.Join(' ', arguments)}: code {bclip.ExitCode}, {all}");
+        }
+    }
+
+    private static async Task EmptyAsync(Harness h)
+    {
+        await h.OpenPanelAsync();
+        await h.ShotAsync("empty");
+    }
+
+    /// <summary>Content that breaks layouts: one endless word, right-to-left text, emoji, blank lines, a huge text.</summary>
+    private static async Task EdgesAsync(Harness h)
+    {
+        await h.AddTextAsync(new string('W', 400), minutesAgo: 9);
+        await h.AddTextAsync("\u05e9\u05dc\u05d5\u05dd \u05e2\u05d5\u05dc\u05dd, this is \u05de\u05e2\u05d5\u05e8\u05d1 text", minutesAgo: 8);
+        await h.AddTextAsync("\U0001F468\u200D\U0001F469\u200D\U0001F467\u200D\U0001F466 emoji \U0001F680 family", minutesAgo: 7);
+        await h.AddTextAsync("\n\n\n   \n\nblank lines first\n\n\nand between", minutesAgo: 6);
+        await h.AddTextAsync(string.Join('\n', Enumerable.Range(1, 20000).Select(i => $"{i} line of a very large text that goes on")), "An application with a remarkably long name that never ends", minutesAgo: 5);
+        await h.AddTextAsync("#FF8800", minutesAgo: 4);
+        await h.AddTextAsync("x", minutesAgo: 3);
+        await h.AddTextAsync("\u4f60\u597d\uff0c\u4e16\u754c\u3002\u526a\u8d34\u677f", minutesAgo: 60 * 30);
+        var panel = await h.OpenPanelAsync();
+        await h.ShotAsync("edges");
+        h.Inspect("edges", panel.View);
+        h.Key(End, HotkeyModifiers.Control);
+        await h.ShotAsync("edges-end");
+        panel.AppWindow.Resize(new(100, 100));
+        await h.ShotAsync("edges-smallest");
+    }
+
+    /// <summary>How long texts take to open for reading and for editing.</summary>
+    private static async Task LongAsync(Harness h)
+    {
+        foreach (int length in new[] { 60_000, 250_000, 900_000 })
+        {
+            await h.AddTextAsync(string.Concat(Enumerable.Range(1, length / 50).Select(i => $"{i,7} the quick brown fox jumps over the lazy dog\n")));
+        }
+
+        var panel = await h.OpenPanelAsync();
+        var items = panel.View.List.Items.Reverse().ToList();
+        panel.OpenViewer(items[0], edit: false);
+        await h.SettleAsync(1000);
+        foreach (var item in items)
+        {
+            foreach (bool edit in new[] { false, true })
+            {
+                var time = System.Diagnostics.Stopwatch.StartNew();
+                await panel.Viewer!.ShowAsync(item, edit);
+                long shown = time.ElapsedMilliseconds;
+                await h.SettleAsync(1);
+                h.Log($"{item.Entry.SizeBytes / 2:N0} characters, {(edit ? "edit" : "view")}: open after {shown} ms, idle after {time.ElapsedMilliseconds} ms");
+                await h.SettleAsync(500);
+                if (edit)
+                {
+                    time.Restart();
+                    Harness.Find<TextBox>(panel.Viewer.View, "Box").SelectedText = "a";
+                    await h.SettleAsync(1);
+                    h.Log($"    a letter typed into it: {time.ElapsedMilliseconds} ms");
+                }
+            }
+        }
+    }
+
+    private static async Task ViewerAsync(Harness h, string look)
+    {
+        await h.SeedDemoAsync();
+        await h.AddTextAsync("{\"name\":\"BetterClipboard\",\"tags\":[\"clipboard\",\"history\"],\"limits\":{\"items\":0,\"days\":0}}", "Code");
+        await h.AddTextAsync(string.Join('\n', Enumerable.Range(1, 60).Select(i => $"Line {i}: a longer text, to see how much of it the viewer and the editor show at once.")));
+        await h.AddTextAsync("A short note to fix.");
+        var panel = await h.OpenPanelAsync();
+        foreach (var (name, start) in new[] { ("short", "A short note"), ("long", "Line 1:"), ("code", "{\"name\"") })
+        {
+            var item = panel.View.List.Items.First(i => i.Entry.Preview.StartsWith(start, StringComparison.Ordinal));
+            panel.OpenViewer(item, edit: false);
+            await h.ShotAsync($"viewer-{name}{look}");
+            h.Inspect($"viewer-{name}{look}", panel.Viewer!.View);
+            panel.OpenViewer(item, edit: true);
+            await h.ShotAsync($"editor-{name}{look}");
+            h.Inspect($"editor-{name}{look}", panel.Viewer.View);
+            panel.Viewer.CloseByUser();
+            await h.SettleAsync();
+        }
+
+        h.Type("limits");
+        h.Key(0x72);
+        await h.SettleAsync(1200);
+        string found = Harness.Tree(panel.Viewer!.View).OfType<RichEditBox>().Single().Document.Selection.Text;
+        h.Check(found == "limits", $"View does not show the match in colored text: '{found}'");
+        panel.Viewer.CloseByUser();
+        h.Key(Escape);
+        await h.SettleAsync(500);
+
+        panel.OpenViewer(panel.View.List.Items.First(i => i.Kind == ClipKind.Image), edit: false);
+        await h.ShotAsync("viewer-picture" + look);
+        h.Inspect("viewer-picture" + look, panel.Viewer!.View);
+    }
+
+    private static async Task SettingsAsync(Harness h, string look)
+    {
+        await h.SeedDemoAsync();
+        foreach (string page in new[] { "General", "History", "Privacy", "Shortcuts", "Apps", "About" })
+        {
+            var window = await h.OpenSettingsAsync(page);
+            await h.ShotAsync($"settings-{page.ToLowerInvariant()}{look}");
+            var scroller = Harness.Find<ScrollViewer>(window.View, "Scroller");
+            await h.WholeAsync($"settings-{page.ToLowerInvariant()}-whole{look}", (Microsoft.UI.Xaml.Controls.Panel)scroller.Content);
+            h.Inspect($"settings-{page.ToLowerInvariant()}{look}", window.View);
+        }
+    }
+}

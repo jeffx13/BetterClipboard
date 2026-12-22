@@ -2,16 +2,9 @@ using BetterClipboard.Windows.Shell;
 
 namespace BetterClipboard.Windows.Tests;
 
-/// <summary>
-/// Tests for the user-PATH editing rules behind "Add bclip to PATH" — on the pure value functions, so the
-/// user's real PATH is never touched.
-/// </summary>
+/// <summary>On plain texts, never the user's own PATH.</summary>
 public sealed class UserPathTests
 {
-    /// <summary>
-    /// Appending keeps existing entries verbatim (<c>%VAR%</c> unexpanded, trailing slashes as they were),
-    /// drops empty entries, trims the new folder's trailing slash, and refuses duplicates in any spelling.
-    /// </summary>
     [Fact]
     public void Append_KeepsEntriesVerbatim_AndRefusesDuplicates()
     {

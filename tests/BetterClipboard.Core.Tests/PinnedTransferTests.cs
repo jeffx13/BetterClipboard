@@ -47,7 +47,7 @@ public sealed class PinnedTransferTests : IAsyncLifetime
         var plain = Add(TestData.Text("zeta plain", TestData.Now.AddMinutes(-10), pin: true));
         Add(TestData.Text("not pinned", TestData.Now));
 
-        Assert.NotNull(source.SetTitle(rich.Id, new CardTitle("My snippet \u4e2d", TitlePlace.SecondLine, true)));
+        Assert.NotNull(source.SetTitle(rich.Id, "My snippet \u4e2d"));
         var work = source.CreateGroup("Work", GroupIconCatalog.All[0].Glyph, TestData.Now);
         var home = source.CreateGroup("Home", GroupIconCatalog.All[1].Glyph, TestData.Now);
         Assert.True(source.AddToGroup(rich.Id, work.Id, TestData.Now));
@@ -57,7 +57,7 @@ public sealed class PinnedTransferTests : IAsyncLifetime
         Assert.Equal(3, PinnedTransfer.Export(source, file, Password));
         var result = Import(target, file, Password, TestData.Now.AddDays(1));
 
-        Assert.Equal(new PinnedImportResult(3, 0, 2), result);
+        Assert.Equal(new PinnedImportResult(3, 0), result);
         var imported = TargetClips(new ClipQuery { Filter = ClipFilter.Pinned, Limit = 50 }).OrderBy(e => e.CreatedUtc).ToList();
         Assert.Equal(3, imported.Count);
         Assert.Equal(source.ReadPinned().Clips.Select(c => (c.ContentHash, c.PinnedUtc)), target.ReadPinned().Clips.Select(c => (c.ContentHash, c.PinnedUtc)));
@@ -66,7 +66,7 @@ public sealed class PinnedTransferTests : IAsyncLifetime
         var importedRich = imported.Single(e => e.ContentHash == rich.ContentHash);
         Assert.Equal(rich.CreatedUtc, importedRich.CreatedUtc);
         Assert.Equal(rich.LastUsedUtc, importedRich.LastUsedUtc);
-        Assert.Equal(new CardTitle("My snippet \u4e2d", TitlePlace.SecondLine, true), importedRich.Title);
+        Assert.Equal("My snippet \u4e2d", importedRich.Title);
         Assert.Equal(rich.FormatNames, importedRich.FormatNames);
         Assert.Equal(source.GetFormats(rich.Id).Select(f => (f.Name, Convert.ToHexString(f.Data))), target.GetFormats(importedRich.Id).Select(f => (f.Name, Convert.ToHexString(f.Data))));
         Assert.Equal(["Home", "Work"], target.GetGroups().Where(g => importedRich.GroupIds.Contains(g.Id)).Select(g => g.Name).Order());
@@ -88,15 +88,25 @@ public sealed class PinnedTransferTests : IAsyncLifetime
         Add(TestData.Text("one", TestData.Now.AddMinutes(-2), pin: true));
         Add(TestData.Text("two", TestData.Now.AddMinutes(-1), pin: true));
         string file = Export();
-        Assert.Equal(new PinnedImportResult(2, 0, 0), Import(target, file, Password, TestData.Now));
+        Assert.Equal(new PinnedImportResult(2, 0), Import(target, file, Password, TestData.Now));
 
-        Assert.Equal(new PinnedImportResult(0, 2, 0), Import(target, file, Password, TestData.Now));
+        Assert.Equal(new PinnedImportResult(0, 2), Import(target, file, Password, TestData.Now));
         Assert.Equal(2, target.GetStats().Count);
 
         var existing = TargetClips(new ClipQuery { Limit = 10 }).First(e => e.Preview == "one");
         Assert.True(target.SetPinned(existing.Id, false, TestData.Now));
-        Assert.Equal(new PinnedImportResult(0, 1, 0, 1), Import(target, file, Password, TestData.Now));
+        Assert.Equal(new PinnedImportResult(0, 1, 1), Import(target, file, Password, TestData.Now));
         Assert.True(target.GetEntry(existing.Id)!.IsPinned);
+    }
+
+    [Fact]
+    public void Import_LeavesOutWhatIsForgottenForever()
+    {
+        Add(TestData.Text("BC-TEST password", TestData.Now, pin: true));
+        Add(TestData.Text("BC-TEST note", TestData.Now, pin: true));
+        target.ForgetText("BC-TEST password", null, TestData.Now);
+        Assert.Equal(new PinnedImportResult(1, 1), Import(target, Export(), Password, TestData.Now));
+        Assert.Equal("BC-TEST note", TargetClips(new ClipQuery()).Single().Preview);
     }
 
     [Fact]
@@ -104,29 +114,29 @@ public sealed class PinnedTransferTests : IAsyncLifetime
     {
         var titled = Add(TestData.Text("titled in the file", TestData.Now.AddMinutes(-2), pin: true));
         var kept = Add(TestData.Text("titled in both", TestData.Now.AddMinutes(-1), pin: true));
-        Assert.NotNull(source.SetTitle(titled.Id, new CardTitle("From the file", TitlePlace.Start, false)));
-        Assert.NotNull(source.SetTitle(kept.Id, new CardTitle("File's title", TitlePlace.Start, false)));
+        Assert.NotNull(source.SetTitle(titled.Id, "From the file"));
+        Assert.NotNull(source.SetTitle(kept.Id, "File's title"));
         var work = source.CreateGroup("Work", GroupIconCatalog.All[0].Glyph, TestData.Now);
         Assert.True(source.AddToGroup(titled.Id, work.Id, TestData.Now));
         string file = Export();
 
         var present = Add(target, TestData.Text("titled in the file", TestData.Now.AddMinutes(-5)));
         var own = Add(target, TestData.Text("titled in both", TestData.Now.AddMinutes(-4)));
-        Assert.NotNull(target.SetTitle(own.Id, new CardTitle("Mine", TitlePlace.End, true)));
+        Assert.NotNull(target.SetTitle(own.Id, "Mine"));
         Assert.Equal((false, false), (present.IsPinned, own.IsPinned));
 
-        Assert.Equal(new PinnedImportResult(0, 0, 1, 2), Import(target, file, Password, TestData.Now));
+        Assert.Equal(new PinnedImportResult(0, 0, 2), Import(target, file, Password, TestData.Now));
 
         var gained = target.GetEntry(present.Id)!;
         Assert.True(gained.IsPinned);
-        Assert.Equal(new CardTitle("From the file", TitlePlace.Start, false), gained.Title);
+        Assert.Equal("From the file", gained.Title);
         Assert.Equal(["Work"], target.GetGroups().Where(g => gained.GroupIds.Contains(g.Id)).Select(g => g.Name));
         var mine = target.GetEntry(own.Id)!;
         Assert.True(mine.IsPinned);
-        Assert.Equal(new CardTitle("Mine", TitlePlace.End, true), mine.Title);
+        Assert.Equal("Mine", mine.Title);
         Assert.Equal(2, target.GetStats().Count);
 
-        Assert.Equal(new PinnedImportResult(0, 2, 0, 0), Import(target, file, Password, TestData.Now));
+        Assert.Equal(new PinnedImportResult(0, 2), Import(target, file, Password, TestData.Now));
     }
 
     [Fact]
@@ -221,10 +231,7 @@ public sealed class PinnedTransferTests : IAsyncLifetime
         Assert.Equal(PinnedTransferError.WrongPasswordOrDamaged, (await Assert.ThrowsAsync<PinnedTransferException>(() => history.ImportPinnedAsync(file, "nope"))).Error);
         Assert.Equal(1, (await history.GetStatsAsync()).Count);
 
-        var resets = 0;
-        history.Changed += (_, e) => { if (e.Kind == ClipChangeKind.Reset) { Interlocked.Increment(ref resets); } };
-        Assert.Equal(new PinnedImportResult(0, 1, 0), await history.ImportPinnedAsync(file, Password));
-        Assert.Equal(0, resets);
+        Assert.Equal(new PinnedImportResult(0, 1), await history.ImportPinnedAsync(file, Password));
     }
 
     [Fact]
@@ -306,8 +313,7 @@ public sealed class PinnedTransferTests : IAsyncLifetime
 
     private static ClipStore NewStore(TempDirectory directory)
     {
-        var store = new ClipStore(directory.DatabasePath);
-        store.Initialize();
+        var store = directory.OpenStore();
         return store;
     }
 

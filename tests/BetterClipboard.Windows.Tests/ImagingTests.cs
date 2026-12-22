@@ -5,26 +5,20 @@ using BetterClipboard.Windows.Imaging;
 
 namespace BetterClipboard.Windows.Tests;
 
-/// <summary>
-/// Tests for DIB byte math and WinRT (WIC) imaging, including the "same pixels = same clip" guarantee.
-/// </summary>
 public sealed class ImagingTests
 {
-    /// <summary>A 40-byte header 24-bpp DIB has pixels right after the header.</summary>
     [Fact]
     public void PixelOffset_InfoHeader24bpp()
     {
         Assert.Equal(40, DibImage.GetPixelDataOffset(InfoHeader(bitCount: 24, compression: 0)));
     }
 
-    /// <summary>BI_BITFIELDS with a 40-byte header carries three DWORD masks after it.</summary>
     [Fact]
     public void PixelOffset_BitfieldsMasks()
     {
         Assert.Equal(52, DibImage.GetPixelDataOffset(InfoHeader(bitCount: 32, compression: 3)));
     }
 
-    /// <summary>8-bpp DIBs have a 256-entry palette unless biClrUsed says otherwise.</summary>
     [Fact]
     public void PixelOffset_Palette()
     {
@@ -32,7 +26,6 @@ public sealed class ImagingTests
         Assert.Equal(40 + (16 * 4), DibImage.GetPixelDataOffset(InfoHeader(bitCount: 8, compression: 0, colorsUsed: 16)));
     }
 
-    /// <summary>Malformed/truncated producer data raises FormatException (callers skip the thumbnail).</summary>
     [Fact]
     public void PixelOffset_RejectsGarbage()
     {
@@ -44,7 +37,6 @@ public sealed class ImagingTests
         Assert.Throws<FormatException>(() => DibImage.GetPixelDataOffset(truncatedPalette));
     }
 
-    /// <summary>The BMP wrapper points bfOffBits at the pixel data and records the file size.</summary>
     [Fact]
     public void ToBmpFile_WritesFileHeader()
     {
@@ -56,7 +48,6 @@ public sealed class ImagingTests
         Assert.Equal(14u + 124u, BinaryPrimitives.ReadUInt32LittleEndian(bmp.AsSpan(10)));
     }
 
-    /// <summary>DIBV5 rows are stored bottom-up: the first stored row is the image's last row.</summary>
     [Fact]
     public void CreateDibV5_IsBottomUp()
     {
@@ -69,8 +60,6 @@ public sealed class ImagingTests
         Assert.Throws<ArgumentException>(() => DibImage.CreateDibV5(new byte[3], 1, 1));
     }
 
-    /// <summary>WIC decodes our DIBV5 (via the BMP wrapper): dimensions, thumbnail and pixel hash are produced.</summary>
-    /// <returns>A task.</returns>
     [Fact]
     public async Task Analyze_DecodesDib()
     {
@@ -84,11 +73,6 @@ public sealed class ImagingTests
         Assert.Equal(ContentHasher.ForImagePixels(64, 32, pixels), analysis.PixelHash);
     }
 
-    /// <summary>
-    /// The dedupe guarantee: the same pixels as a DIB and as a PNG (what Windows-history import yields)
-    /// produce the same pixel hash, so they merge into one history entry.
-    /// </summary>
-    /// <returns>A task.</returns>
     [Fact]
     public async Task PixelHash_IsEncodingIndependent()
     {
@@ -102,12 +86,10 @@ public sealed class ImagingTests
         Assert.Equal(fromDib.PixelHash, fromPng.PixelHash);
     }
 
-    /// <summary>The analyzer picks PNG over DIB and never throws on garbage (returns null instead).</summary>
-    /// <returns>A task.</returns>
     [Fact]
     public async Task Analyzer_IsRobust()
     {
-        var analyzer = new WinRtImageAnalyzer();
+        var analyzer = new ClipboardPictures();
         var garbage = new ClipCapture { Formats = [new ClipFormatData(ClipFormatNames.Dib, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])] };
         Assert.Null(await analyzer.AnalyzeAsync(garbage, TestContext.Current.CancellationToken));
 
@@ -117,11 +99,6 @@ public sealed class ImagingTests
         Assert.Equal(8, analysis!.Width);
     }
 
-    /// <summary>Builds a minimal BITMAPINFOHEADER-based DIB (header + palette/masks, 4 bytes of pixels).</summary>
-    /// <param name="bitCount">Bits per pixel.</param>
-    /// <param name="compression">BI_* compression.</param>
-    /// <param name="colorsUsed">biClrUsed.</param>
-    /// <returns>The DIB bytes.</returns>
     private static byte[] InfoHeader(int bitCount, uint compression, uint colorsUsed = 0)
     {
         int extra = compression == 3 ? 12 : bitCount <= 8 ? (int)((colorsUsed == 0 ? 1u << bitCount : colorsUsed) * 4) : 0;
@@ -136,10 +113,7 @@ public sealed class ImagingTests
         return dib;
     }
 
-    /// <summary>Opaque BGRA gradient (opaque so premultiplication cannot change values).</summary>
-    /// <param name="width">Width.</param>
-    /// <param name="height">Height.</param>
-    /// <returns>Top-down BGRA8 pixels.</returns>
+    /// <summary>Opaque, so that premultiplied alpha changes nothing.</summary>
     private static byte[] Gradient(int width, int height)
     {
         var pixels = new byte[width * height * 4];

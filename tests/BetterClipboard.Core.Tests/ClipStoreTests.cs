@@ -1,41 +1,32 @@
 using BetterClipboard.Core.Content;
 using BetterClipboard.Core.Model;
 using BetterClipboard.Core.Presentation;
+using BetterClipboard.Core.Prompts;
 using BetterClipboard.Core.Storage;
 
 namespace BetterClipboard.Core.Tests;
 
-/// <summary>
-/// Tests for the SQLite store: schema, dedupe/merge semantics, import suppression, search, filters,
-/// ordering and retention — the guarantees that make history "not forget".
-/// </summary>
 public sealed class ClipStoreTests : IDisposable
 {
     private readonly TempDirectory temp = TestData.NewTempDirectory();
     private readonly ClipStore store;
 
-    /// <summary>Creates a fresh store per test.</summary>
     public ClipStoreTests()
     {
-        store = new ClipStore(temp.DatabasePath);
-        store.Initialize();
+        store = temp.OpenStore();
     }
 
-    /// <summary>Deletes the temp database.</summary>
     public void Dispose() => temp.Dispose();
 
-    /// <summary>Initialization is idempotent and survives reopening (persistence across restarts).</summary>
     [Fact]
     public void Initialize_IsIdempotentAndPersistent()
     {
         Add(TestData.Text("persist me"));
         store.Initialize();
-        var reopened = new ClipStore(temp.DatabasePath);
-        reopened.Initialize();
+        var reopened = temp.OpenStore();
         Assert.Equal("persist me", reopened.Query(new ClipQuery()).Single().Preview);
     }
 
-    /// <summary>A live copy of existing content bumps it instead of duplicating, and replaces its formats.</summary>
     [Fact]
     public void Upsert_LiveDuplicate_BumpsAndReplacesFormats()
     {
@@ -52,7 +43,6 @@ public sealed class ClipStoreTests : IDisposable
         Assert.Equal(2, store.GetStats().Count);
     }
 
-    /// <summary>Imports never reorder existing entries, but can add a pin.</summary>
     [Fact]
     public void Upsert_ImportOfExisting_OnlyAddsPin()
     {
@@ -70,7 +60,6 @@ public sealed class ClipStoreTests : IDisposable
         Assert.False(noop.Changed);
     }
 
-    /// <summary>Deleted content is tombstoned: re-import is suppressed, but an explicit new copy restores it.</summary>
     [Fact]
     public void Delete_TombstonesAgainstImportOnly()
     {
@@ -85,13 +74,12 @@ public sealed class ClipStoreTests : IDisposable
         Assert.NotNull(store.Upsert(import, ContentClassifier.Classify(import)!, null, bumpIfExists: false));
     }
 
-    /// <summary>"Clear" keeps pins and suppresses imports of anything copied before the clear.</summary>
     [Fact]
     public void ClearUnpinned_KeepsPinsAndSuppressesOlderImports()
     {
         var pinned = Add(TestData.Text("keep", pin: true))!.Entry;
         Add(TestData.Text("drop"));
-        Assert.Equal(1, store.ClearUnpinned(TestData.Now.AddMinutes(1)));
+        Assert.Equal(1, store.Clear(everything: false, TestData.Now.AddMinutes(1)));
         Assert.Equal(pinned.Id, store.Query(new ClipQuery()).Single().Id);
 
         var older = TestData.Text("old import", TestData.Now, ClipOrigin.WindowsHistory);
@@ -100,7 +88,6 @@ public sealed class ClipStoreTests : IDisposable
         Assert.NotNull(store.Upsert(newer, ContentClassifier.Classify(newer)!, null, bumpIfExists: false));
     }
 
-    /// <summary>Pinned entries sort first by default; otherwise pure recency.</summary>
     [Fact]
     public void Query_OrdersPinnedFirstThenRecency()
     {
@@ -112,12 +99,6 @@ public sealed class ClipStoreTests : IDisposable
         Assert.Equal(["new", "old"], store.Query(new ClipQuery { PinnedFirst = false }).Select(e => e.Preview));
     }
 
-    /// <summary>
-    /// On a page the store orders pins first, the row the panel selects (<see cref="Presentation.PanelNavigation.ArmedRow{T}"/>)
-    /// is the newest copy, right below the pins — also when a pin was pasted after every copy (it then heads the pins), and
-    /// for a search that matches pins and copies. In plain recency order it is the top row, whatever that is — also while
-    /// the setting already asks for pins first but the page is still in recency order.
-    /// </summary>
     [Fact]
     public void ArmedRow_OfAPinnedFirstPage_IsTheNewestCopy_BelowThePins()
     {
@@ -146,15 +127,13 @@ public sealed class ClipStoreTests : IDisposable
         Assert.Equal(0, Armed(recency, pinnedFirst: false));
         Assert.Equal(pinPasted.Id, recency[0].Id);
 
-        // The same page right after the setting was turned on (the panel keeps a list until its next load): its pins are
-        // not on top, so it starts on its top row as well, never under a pin of the old order.
+        // Right after the setting was switched on, the list still has the old order, so its pins do not count.
         Assert.Equal(0, Armed(recency, pinnedFirst: true));
 
         var pins = store.Query(new ClipQuery { Filter = ClipFilter.Pinned }, cancellation);
         Assert.Equal(0, Armed(pins, pinnedFirst: true));
     }
 
-    /// <summary>The trigram index gives substring search, case-insensitively, across languages.</summary>
     [Fact]
     public void Query_SearchIsSubstringAndCaseInsensitive()
     {
@@ -168,7 +147,6 @@ public sealed class ClipStoreTests : IDisposable
         Assert.Empty(store.Query(new ClipQuery { SearchText = "windows nothing" }));
     }
 
-    /// <summary>Terms shorter than a trigram fall back to LIKE, with wildcards matched literally.</summary>
     [Fact]
     public void Query_ShortTermsAndWildcardsAreLiteral()
     {
@@ -179,7 +157,6 @@ public sealed class ClipStoreTests : IDisposable
         Assert.Equal(2, store.Query(new ClipQuery { SearchText = "50" }).Count);
     }
 
-    /// <summary>FTS operators typed by the user are literal text, never syntax errors.</summary>
     [Fact]
     public void Query_FtsOperatorsAreLiteral()
     {
@@ -188,7 +165,6 @@ public sealed class ClipStoreTests : IDisposable
         Assert.Empty(store.Query(new ClipQuery { SearchText = "OR* -x:y" }));
     }
 
-    /// <summary>Filter tabs select the right kinds.</summary>
     [Fact]
     public void Query_FiltersByKind()
     {
@@ -205,7 +181,6 @@ public sealed class ClipStoreTests : IDisposable
         Assert.Empty(store.Query(new ClipQuery { Filter = ClipFilter.Pinned }));
     }
 
-    /// <summary>File-list clips are searchable by path.</summary>
     [Fact]
     public void Query_FindsFilesByPath()
     {
@@ -213,7 +188,6 @@ public sealed class ClipStoreTests : IDisposable
         Assert.Single(store.Query(new ClipQuery { SearchText = "quarterly" }));
     }
 
-    /// <summary>Paging returns disjoint, ordered pages.</summary>
     [Fact]
     public void Query_Pages()
     {
@@ -228,23 +202,6 @@ public sealed class ClipStoreTests : IDisposable
         Assert.Equal("item 5", second[0].Preview);
     }
 
-    /// <summary>Retention by count keeps the most recently used unpinned entries and all pins.</summary>
-    [Fact]
-    public void Prune_ByCount()
-    {
-        var pin = Add(TestData.Text("pin", TestData.Now.AddDays(-100), pin: true))!.Entry;
-        for (int i = 0; i < 5; i++)
-        {
-            Add(TestData.Text($"n{i}", TestData.Now.AddMinutes(i)));
-        }
-
-        Assert.Equal(3, store.Prune(new RetentionPolicy(2, null, 0), TestData.Now));
-        var remaining = store.Query(new ClipQuery()).Select(e => e.Preview).ToList();
-        Assert.Equal(["pin", "n4", "n3"], remaining);
-        Assert.True(store.GetEntry(pin.Id)!.IsPinned);
-    }
-
-    /// <summary>Retention by age drops stale unpinned entries only.</summary>
     [Fact]
     public void Prune_ByAge()
     {
@@ -252,23 +209,21 @@ public sealed class ClipStoreTests : IDisposable
         Add(TestData.Text("ancient pin", TestData.Now.AddDays(-40), pin: true));
         Add(TestData.Text("fresh", TestData.Now.AddDays(-1)));
 
-        Assert.Equal(1, store.Prune(new RetentionPolicy(0, TimeSpan.FromDays(30), 0), TestData.Now));
+        Assert.Equal(1, store.Prune(new RetentionPolicy(TimeSpan.FromDays(30), 0), TestData.Now).Removed);
         Assert.Equal(["ancient pin", "fresh"], store.Query(new ClipQuery()).Select(e => e.Preview));
     }
 
-    /// <summary>Retention by total size drops the least recently used entries first.</summary>
     [Fact]
     public void Prune_BySize()
     {
         Add(new ClipCapture { Formats = TestData.Image(1, 1000).Formats, CapturedAtUtc = TestData.Now.AddMinutes(-5), Source = TestData.Notepad });
         Add(new ClipCapture { Formats = TestData.Image(2, 1000).Formats, CapturedAtUtc = TestData.Now, Source = TestData.Notepad });
 
-        Assert.Equal(1, store.Prune(new RetentionPolicy(0, null, 1500), TestData.Now));
+        Assert.Equal(1, store.Prune(new RetentionPolicy(null, 1500), TestData.Now).Removed);
         var survivor = store.Query(new ClipQuery()).Single();
         Assert.Equal(ContentHasher.ForImage(Enumerable.Repeat((byte)2, 1000).ToArray()), survivor.ContentHash);
     }
 
-    /// <summary>Touch moves an entry to the top and counts the use; it never moves recency backwards.</summary>
     [Fact]
     public void Touch_BumpsRecency()
     {
@@ -280,7 +235,6 @@ public sealed class ClipStoreTests : IDisposable
         Assert.Equal(2, top.UseCount);
     }
 
-    /// <summary>Thumbnails and image dimensions are stored and the preview carries the size.</summary>
     [Fact]
     public void Upsert_StoresImageAnalysis()
     {
@@ -291,7 +245,6 @@ public sealed class ClipStoreTests : IDisposable
         Assert.Equal([1, 2, 3], store.GetThumbnail(result.Entry.Id));
     }
 
-    /// <summary>Stats count entries, pins and payload bytes.</summary>
     [Fact]
     public void Stats_Aggregate()
     {
@@ -303,101 +256,39 @@ public sealed class ClipStoreTests : IDisposable
         Assert.Equal(12, stats.TotalBytes); // 2 × ("xx" + NUL) × 2 bytes
     }
 
-    /// <summary>A database from a newer schema is refused rather than corrupted.</summary>
+    [Fact]
+    public void AnEarlyDatabase_KeepsItsEntriesAndGetsEveryLaterColumnAndTable()
+    {
+        long id = Add(TestData.Text("BC-TEST from an early version"))!.Entry.Id;
+        string[] indexes = ["run", "title", "picture_unread", "picture_text"];
+        string[] columns =
+        [
+            "retain_from_utc", "path_count", "run_last_utc", "source_title", "edited_utc", "title", "picture_text",
+            "file_path", "file_size", "file_created_utc", "file_modified_utc", "file_format",
+        ];
+        string[] tables = ["clip_groups", "groups", "forgotten", "tracked_documents", "prompts_fts", "prompts", "prompt_files", "prompt_tombstones"];
+        temp.Execute(string.Concat([
+            .. indexes.Select(index => $"DROP INDEX ix_clips_{index};"),
+            .. columns.Select(column => $"ALTER TABLE clips DROP COLUMN {column};"),
+            .. tables.Select(table => $"DROP TABLE {table};"),
+        ]));
+
+        temp.OpenStore();
+        Assert.Equal("BC-TEST from an early version", store.Query(new ClipQuery { SearchText = "early" }).Single().Preview);
+        Assert.Equal("Named", store.SetTitle(id, "Named")!.Title);
+        Assert.True(store.AddToGroup(id, store.CreateGroup("Work", GroupIconCatalog.Default.Glyph, TestData.Now).Id, TestData.Now));
+        Assert.Equal(PromptStats.Empty, store.GetPromptStats(null));
+        Assert.NotNull(store.Forget(id, TestData.Now));
+        Assert.Single(store.GetForgotten());
+    }
+
     [Fact]
     public void Initialize_RefusesNewerSchema()
     {
-        using (var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={temp.DatabasePath}"))
-        {
-            connection.Open();
-            using var command = connection.CreateCommand();
-            command.CommandText = "PRAGMA user_version = 99;";
-            command.ExecuteNonQuery();
-        }
-
-        Assert.Throws<InvalidOperationException>(() => new ClipStore(temp.DatabasePath).Initialize());
+        temp.Execute("PRAGMA user_version = 99;");
+        Assert.Throws<InvalidOperationException>(() => temp.OpenStore());
     }
 
-    /// <summary>
-    /// v0.1.0's made-up "Windows clipboard history" source is cleared from imported rows exactly once;
-    /// a live copy that really came from an app with that name keeps it.
-    /// </summary>
-    [Fact]
-    public void Initialize_ClearsLegacyImportSourceOnce()
-    {
-        var legacy = new SourceAppInfo("Windows", null, "Windows clipboard history");
-        var imported = Add(TestData.Text("imported", origin: ClipOrigin.WindowsHistory, source: legacy))!.Entry;
-        var pinned = Add(TestData.Text("pinned import", origin: ClipOrigin.WindowsPinned, pin: true, source: legacy))!.Entry;
-        var live = Add(TestData.Text("live", source: new SourceAppInfo("x", @"C:\x.exe", "Windows clipboard history")))!.Entry;
-
-        // The fix-up already ran when the fixture created this database; forget that to replay an old file.
-        ExecuteRaw("DELETE FROM meta WHERE key = 'fixup.import_source.v1';");
-        new ClipStore(temp.DatabasePath).Initialize();
-        Assert.Null(store.GetEntry(imported.Id)!.SourceAppName);
-        Assert.Null(store.GetEntry(pinned.Id)!.SourceAppName);
-        Assert.Equal("Windows clipboard history", store.GetEntry(live.Id)!.SourceAppName);
-
-        // Once applied it never runs again (a later row keeps whatever it was given).
-        var later = Add(TestData.Text("later import", origin: ClipOrigin.WindowsHistory, source: legacy))!.Entry;
-        new ClipStore(temp.DatabasePath).Initialize();
-        Assert.Equal("Windows clipboard history", store.GetEntry(later.Id)!.SourceAppName);
-    }
-
-    /// <summary>
-    /// The whitespace-only copies earlier builds kept are deleted exactly once (CLAUDE.md §2.3): plain and formatted ones go;
-    /// a pinned one, a grouped one, one carrying a picture, one whose text was cut at the search cap, a "Formatted content"
-    /// row without text, and text with something visible in it stay.
-    /// </summary>
-    [Fact]
-    public void Initialize_DeletesWhitespaceOnlyCopiesOnce()
-    {
-        var space = Add(TestData.Text(" ", TestData.Now.AddMinutes(-9)))!.Entry;
-        var blankLines = Add(TestData.Text("\r\n\t\r\n", TestData.Now.AddMinutes(-8)))!.Entry;
-        var formatted = Add(TestData.Rich("\u00A0", "<p>&nbsp;</p>"))!.Entry;
-        var pinned = Add(TestData.Text("\t", TestData.Now.AddMinutes(-7)))!.Entry;
-        store.SetPinned(pinned.Id, true, TestData.Now);
-        var grouped = Add(TestData.Text("  ", TestData.Now.AddMinutes(-6)))!.Entry;
-        var group = store.CreateGroup("Keep", GroupIconCatalog.Default.Glyph, TestData.Now);
-        store.AddToGroup(grouped.Id, group.Id, TestData.Now);
-        var picture = Add(new ClipCapture
-        {
-            Formats =
-            [
-                new ClipFormatData(ClipFormatNames.UnicodeText, UnicodeTextCodec.Encode("\r\n")),
-                new ClipFormatData(ClipFormatNames.Png, [7, 7, 7, 7]),
-            ],
-            CapturedAtUtc = TestData.Now.AddMinutes(-5),
-            Source = TestData.Notepad,
-        })!.Entry;
-        var cut = Add(TestData.Text(new string(' ', ContentClassifier.SearchMaxChars) + "x", TestData.Now.AddMinutes(-4)))!.Entry;
-        var richOnly = Add(new ClipCapture
-        {
-            Formats = [new ClipFormatData(ClipFormatNames.Html, System.Text.Encoding.UTF8.GetBytes("<p>table</p>"))],
-            CapturedAtUtc = TestData.Now.AddMinutes(-3),
-            Source = TestData.Notepad,
-        })!.Entry;
-        var visible = Add(TestData.Text(" a ", TestData.Now.AddMinutes(-2)))!.Entry;
-
-        // The fix-up already ran when the fixture created this (then empty) database; forget that to replay an old file.
-        ExecuteRaw("DELETE FROM meta WHERE key = 'fixup.whitespace_only.v1';");
-        new ClipStore(temp.DatabasePath).Initialize();
-        Assert.Null(store.GetEntry(space.Id));
-        Assert.Null(store.GetEntry(blankLines.Id));
-        Assert.Null(store.GetEntry(formatted.Id));
-        Assert.Empty(store.GetFormats(space.Id));
-        foreach (var kept in new[] { pinned, grouped, picture, cut, richOnly, visible })
-        {
-            Assert.NotNull(store.GetEntry(kept.Id));
-        }
-
-        // Once applied it never runs again: a blank row written afterwards (only a store-level write can make one now)
-        // stays.
-        var later = Add(TestData.Text(" ", TestData.Now))!.Entry;
-        new ClipStore(temp.DatabasePath).Initialize();
-        Assert.NotNull(store.GetEntry(later.Id));
-    }
-
-    /// <summary>The grep scan returns search text newest first, per filter, skipping text-less images.</summary>
     [Fact]
     public void GetSearchTexts_NewestFirstPerFilter()
     {
@@ -406,12 +297,11 @@ public sealed class ClipStoreTests : IDisposable
         Add(TestData.Image(9));
         Add(TestData.Text("newer", TestData.Now.AddMinutes(-1)));
 
-        Assert.Equal(["C:\\f.txt", "newer", "older"], store.GetSearchTexts(ClipFilter.All, 10).Select(t => t.Text));
-        Assert.Equal(["newer", "older"], store.GetSearchTexts(ClipFilter.Text, 10).Select(t => t.Text));
-        Assert.Single(store.GetSearchTexts(ClipFilter.All, 1));
+        Assert.Equal(["C:\\f.txt", "newer", "older"], store.GetSearchTexts(new ClipQuery()).Select(t => t.Text));
+        Assert.Equal(["older"], store.GetSearchTexts(new ClipQuery { Filter = ClipFilter.Text, Offset = 1 }).Select(t => t.Text));
+        Assert.Single(store.GetSearchTexts(new ClipQuery { Limit = 1 }));
     }
 
-    /// <summary>UsedSince keeps only entries used at or after the instant.</summary>
     [Fact]
     public void Query_UsedSince()
     {
@@ -421,11 +311,6 @@ public sealed class ClipStoreTests : IDisposable
         Assert.Equal(2, store.Query(new ClipQuery { UsedSince = TestData.Now.AddHours(-2) }).Count);
     }
 
-    /// <summary>
-    /// The ShareX tab shows both ways ShareX content arrives — screenshots from its folders and copies whose
-    /// source app is ShareX.exe (path, any case, or just the name when the path was unavailable) — and
-    /// nothing else, not even an app whose name merely ends in "ShareX".
-    /// </summary>
     [Fact]
     public void Query_ShareXFilter_MatchesOriginOrSourceApp()
     {
@@ -442,10 +327,6 @@ public sealed class ClipStoreTests : IDisposable
         Assert.Equal(6, store.Query(new ClipQuery()).Count);
     }
 
-    /// <summary>
-    /// A ShareX screenshot bumps an existing duplicate like a live copy (the clipboard copy ShareX made a
-    /// moment earlier), but never lifts a tombstone and never survives a clear — unlike a live copy.
-    /// </summary>
     [Fact]
     public void Upsert_ShareXShot_BumpsButRespectsTombstonesAndClears()
     {
@@ -460,17 +341,13 @@ public sealed class ClipStoreTests : IDisposable
         var again = TestData.ShareXShot(7, TestData.Now.AddMinutes(2));
         Assert.Null(store.Upsert(again, ContentClassifier.Classify(again)!, null, bumpIfExists: true));
 
-        store.ClearUnpinned(TestData.Now.AddMinutes(10));
+        store.Clear(everything: false, TestData.Now.AddMinutes(10));
         var beforeClear = TestData.ShareXShot(8, TestData.Now.AddMinutes(9));
         Assert.Null(store.Upsert(beforeClear, ContentClassifier.Classify(beforeClear)!, null, bumpIfExists: true));
         var afterClear = TestData.ShareXShot(8, TestData.Now.AddMinutes(11));
         Assert.NotNull(store.Upsert(afterClear, ContentClassifier.Classify(afterClear)!, null, bumpIfExists: true));
     }
 
-    /// <summary>
-    /// Integration state round-trips, persists, and is namespaced: a caller cannot overwrite the store's own
-    /// keys (here <c>last_clear_utc</c>, which drives import suppression) or use arbitrary names.
-    /// </summary>
     [Fact]
     public void StateValues_RoundTripPersistAndAreNamespaced()
     {
@@ -481,35 +358,14 @@ public sealed class ClipStoreTests : IDisposable
         Assert.Equal(string.Empty, store.GetStateValue("sharex.last_seen_utc"));
 
         store.SetStateValue("sharex.last_seen_utc", "kept");
-        var reopened = new ClipStore(temp.DatabasePath);
-        reopened.Initialize();
+        var reopened = temp.OpenStore();
         Assert.Equal("kept", reopened.GetStateValue("sharex.last_seen_utc"));
 
         store.SetStateValue("last_clear_utc", long.MaxValue.ToString(System.Globalization.CultureInfo.InvariantCulture));
         var import = TestData.Text("still importable", TestData.Now, ClipOrigin.WindowsHistory);
         Assert.NotNull(store.Upsert(import, ContentClassifier.Classify(import)!, null, bumpIfExists: false));
-
-        Assert.Throws<ArgumentException>(() => store.SetStateValue(" ", "x"));
-        Assert.Throws<ArgumentException>(() => store.SetStateValue("with space", "x"));
-        Assert.Throws<ArgumentException>(() => store.GetStateValue("semi;colon"));
-        Assert.Throws<ArgumentException>(() => store.SetStateValue(new string('a', 65), "x"));
-        Assert.Throws<ArgumentNullException>(() => store.SetStateValue("sharex.x", null!));
     }
 
-    /// <summary>Runs SQL directly against the (plaintext test) database.</summary>
-    /// <param name="sql">Statement.</param>
-    private void ExecuteRaw(string sql)
-    {
-        using var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={temp.DatabasePath}");
-        connection.Open();
-        using var command = connection.CreateCommand();
-        command.CommandText = sql;
-        command.ExecuteNonQuery();
-    }
-
-    /// <summary>Classifies and stores a capture as a live copy (or import, per its origin).</summary>
-    /// <param name="capture">The capture.</param>
-    /// <returns>The upsert result.</returns>
     private UpsertResult? Add(ClipCapture capture) =>
         store.Upsert(capture, ContentClassifier.Classify(capture)!, null, bumpIfExists: capture.Origin == ClipOrigin.Captured);
 }

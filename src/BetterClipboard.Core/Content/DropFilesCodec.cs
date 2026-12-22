@@ -4,24 +4,13 @@ using System.Text;
 namespace BetterClipboard.Core.Content;
 
 /// <summary>
-/// Encodes/decodes <c>CF_HDROP</c> payloads: a 20-byte <c>DROPFILES</c> header followed by a
-/// double-NUL-terminated list of NUL-terminated paths (UTF-16 when <c>fWide</c> is set, ANSI otherwise).
+/// CF_HDROP: a DROPFILES header, then the paths, each ended by a NUL and the last by two. What it says is checked: any program can
+/// put it on the clipboard.
 /// </summary>
-/// <remarks>
-/// Layout (all little-endian): <c>DWORD pFiles</c> (offset of the path list), <c>POINT pt</c> (8 bytes,
-/// drop point — irrelevant for clipboard), <c>BOOL fNC</c>, <c>BOOL fWide</c>. Parsing never trusts the
-/// producer: offsets are bounds-checked and malformed input yields an empty list instead of an exception.
-/// </remarks>
 public static class DropFilesCodec
 {
-    /// <summary>Size of the <c>DROPFILES</c> header in bytes.</summary>
     public const int HeaderSize = 20;
 
-    /// <summary>
-    /// Parses the file paths out of a <c>CF_HDROP</c> payload.
-    /// </summary>
-    /// <param name="data">Raw <c>CF_HDROP</c> bytes.</param>
-    /// <returns>The paths in producer order; empty when the payload is malformed or lists no files.</returns>
     public static IReadOnlyList<string> Decode(ReadOnlySpan<byte> data)
     {
         if (data.Length < HeaderSize)
@@ -60,9 +49,7 @@ public static class DropFilesCodec
         }
         else
         {
-            // ANSI lists are rare (pre-Unicode apps). Core cannot know the producer's ANSI code page, so
-            // Latin-1 is used as a lossless byte→char fallback: ASCII paths are exact, non-ASCII names may
-            // render wrong. Modern producers (Explorer, file dialogs) always set fWide.
+            // Only very old programs send ANSI, in a code page nobody tells: Latin-1 gets at least plain ASCII paths right.
             int start = 0;
             for (int i = 0; i < list.Length; i++)
             {
@@ -84,16 +71,8 @@ public static class DropFilesCodec
         return paths;
     }
 
-    /// <summary>
-    /// Builds a <c>CF_HDROP</c> payload (wide/UTF-16 form) for the given paths.
-    /// </summary>
-    /// <param name="paths">Absolute file-system paths; order is preserved.</param>
-    /// <returns>A payload Explorer and file dialogs accept for paste.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="paths"/> is <see langword="null"/>.</exception>
-    /// <exception cref="ArgumentException">A path is null, empty or contains a NUL character (it would split the list).</exception>
     public static byte[] Encode(IEnumerable<string> paths)
     {
-        ArgumentNullException.ThrowIfNull(paths);
         var builder = new StringBuilder();
         foreach (var path in paths)
         {

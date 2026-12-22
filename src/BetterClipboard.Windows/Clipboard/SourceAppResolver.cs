@@ -1,112 +1,88 @@
-using System.Collections.Concurrent;
 using System.Diagnostics;
 using BetterClipboard.Core.Model;
 using static BetterClipboard.Windows.Interop.NativeMethods;
 
 namespace BetterClipboard.Windows.Clipboard;
 
-/// <summary>
-/// Resolves a window handle (clipboard owner or foreground window) to the application that owns it.
-/// </summary>
-/// <remarks>
-/// Uses <c>PROCESS_QUERY_LIMITED_INFORMATION</c>, which works for most elevated processes from a
-/// non-elevated caller; protected processes still fail and resolve to a name-only record. File
-/// descriptions (the friendly names) are cached per executable path because reading version resources
-/// costs milliseconds and the same few apps copy all day. Thread-safe.
-/// </remarks>
+/// <param name="Path">Null when Windows does not tell the file.</param>
+public readonly record struct SourceProcess(string Name, string? Path);
+
+/// <summary>Which program a window belongs to. For one thread.</summary>
 public sealed class SourceAppResolver
 {
-    /// <summary>
-    /// Version-resource descriptions that name a runtime rather than the app (Electron apps such as
-    /// GitHub Desktop ship "Electron"); for these the product name or the executable name is shown instead.
-    /// </summary>
     private static readonly HashSet<string> GenericDescriptions = new(StringComparer.OrdinalIgnoreCase)
     {
         "Electron", "Chromium", "Node.js", "Python", "OpenJDK Platform binary", "Java(TM) Platform SE binary",
         "Application Frame Host", "Microsoft Edge WebView2",
     };
 
-    private readonly ConcurrentDictionary<string, string> displayNames = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, string> displayNames = new(StringComparer.OrdinalIgnoreCase);
+    private (nint Window, uint ProcessId, SourceProcess? Process) last;
 
-    /// <summary>
-    /// Resolves the application that owns <paramref name="hwnd"/>.
-    /// </summary>
-    /// <param name="hwnd">Any window handle; 0 yields <see langword="null"/>.</param>
-    /// <returns>The source app, or <see langword="null"/> when the window or its process is gone.</returns>
-    public SourceAppInfo? Resolve(nint hwnd)
+    /// <returns>Null when the window or its process is gone.</returns>
+    public SourceProcess? ProcessOf(nint window)
     {
-        if (hwnd == 0)
+        if (GetWindowThreadProcessId(window, out uint processId) == 0)
         {
             return null;
         }
 
-        GetWindowThreadProcessId(hwnd, out uint processId);
-        return processId == 0 ? null : ResolveProcess(processId);
+        // Remembered, because Windows takes up to 50 ms for the answer on a busy PC, and the next copy may already be on its way.
+        if (last.Window != window || last.ProcessId != processId)
+        {
+            last = (window, processId, FindProcess(processId));
+        }
+
+        return last.Process;
     }
 
     /// <summary>
-    /// Resolves the foreground window as the best guess for who made a copy that has no owner window (a script or a tool
-    /// that calls <c>OpenClipboard(NULL)</c>), except when that window is BetterClipboard's own.
+    /// For a copy without an owner window: the window in front, unless that is BetterClipboard, whose own copies always have an
+    /// owner.
     /// </summary>
-    /// <remarks>
-    /// Such a copy can never come from BetterClipboard itself: its own writes have an owner window and are not recorded
-    /// again. So while its panel or Settings window is in front (Esc that only cleared the search keeps the panel open), a
-    /// background copy is recorded with no source ("Unknown app") instead of being labeled "BetterClipboard" — seen in a
-    /// QA pass on 2026-10-09. A copy from BetterClipboard's own text boxes has an owner window and goes through
-    /// <see cref="Resolve"/> instead, so it is still labeled correctly.
-    /// </remarks>
-    /// <param name="foregroundWindow">The foreground window when the change was announced; 0 yields <see langword="null"/>.</param>
-    /// <returns>The source app, or <see langword="null"/> when the window is gone or belongs to this process.</returns>
-    public SourceAppInfo? ResolveForegroundGuess(nint foregroundWindow)
+    /// <returns>Null when nobody can tell.</returns>
+    public SourceProcess? ForegroundGuess(nint foregroundWindow)
     {
-        if (foregroundWindow == 0)
-        {
-            return null;
-        }
-
         GetWindowThreadProcessId(foregroundWindow, out uint processId);
-        return processId == 0 || processId == (uint)Environment.ProcessId ? null : ResolveProcess(processId);
+        return processId == (uint)Environment.ProcessId ? null : ProcessOf(foregroundWindow);
     }
 
-    /// <summary>
-    /// Resolves a process id to its application identity.
-    /// </summary>
-    /// <param name="processId">Process id.</param>
-    /// <returns>The source app, or <see langword="null"/> when the process no longer exists.</returns>
-    public SourceAppInfo? ResolveProcess(uint processId)
+    /// <summary>Slow for a program seen for the first time: its name is read from its file.</summary>
+    public SourceAppInfo Describe(SourceProcess process)
     {
-        var path = TryGetImagePath(processId);
-        string processName;
-        if (path is not null)
+        if (process.Path is not { } path)
         {
-            processName = Path.GetFileNameWithoutExtension(path);
-        }
-        else
-        {
-            try
-            {
-                using var process = Process.GetProcessById((int)processId);
-                processName = process.ProcessName;
-            }
-            catch (ArgumentException)
-            {
-                return null; // exited meanwhile
-            }
-            catch (InvalidOperationException)
-            {
-                return null;
-            }
+            return new(process.Name, null, process.Name);
         }
 
-        var display = path is null ? processName : displayNames.GetOrAdd(path, static (p, fallback) => ReadDisplayName(p) ?? fallback, processName);
-        return new SourceAppInfo(processName, path, display);
+        if (!displayNames.TryGetValue(path, out var name))
+        {
+            displayNames[path] = name = ReadDisplayName(path) ?? process.Name;
+        }
+
+        return new(process.Name, path, name);
     }
 
-    /// <summary>
-    /// Queries the full image path of a process (also used to check who owns voidtools Everything's IPC window).
-    /// </summary>
-    /// <param name="processId">Process id.</param>
-    /// <returns>The path, or <see langword="null"/> when access is denied or the process is gone.</returns>
+    /// <returns>Null when the process is gone.</returns>
+    private static SourceProcess? FindProcess(uint processId)
+    {
+        if (TryGetImagePath(processId) is { } path)
+        {
+            return new(Path.GetFileNameWithoutExtension(path), path);
+        }
+
+        try
+        {
+            using var process = Process.GetProcessById((int)processId);
+            return new(process.ProcessName, null);
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    /// <returns>Null when access is denied or the process is gone.</returns>
     internal static string? TryGetImagePath(uint processId)
     {
         nint process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, processId);
@@ -137,12 +113,6 @@ public sealed class SourceAppResolver
         }
     }
 
-    /// <summary>Reads the friendly name from the executable's version resource.</summary>
-    /// <param name="path">Executable path.</param>
-    /// <returns>
-    /// The file description, else the product name (see <see cref="ChooseDisplayName"/>); <see langword="null"/> when
-    /// nothing meaningful is present (the caller then shows the process name).
-    /// </returns>
     private static string? ReadDisplayName(string path)
     {
         try
@@ -156,19 +126,8 @@ public sealed class SourceAppResolver
         }
     }
 
-    /// <summary>
-    /// Picks the name a card shows for an executable: its file description, else its product name — skipping runtime
-    /// names such as "Electron", and a description that is just the executable's own file name.
-    /// </summary>
-    /// <remarks>
-    /// Snipping Tool is why the second rule exists: <c>SnippingTool.exe</c> describes itself as "SnippingTool.exe" and
-    /// names its product "Snipping Tool", so every snip used to be labeled with the file name (CLAUDE.md §2.18; stored rows
-    /// are renamed once by the store's <c>fixup.snipping_tool_name.v1</c>).
-    /// </remarks>
-    /// <param name="fileDescription">The version resource's FileDescription.</param>
-    /// <param name="productName">The version resource's ProductName.</param>
-    /// <param name="fileName">The executable's file name, e.g. <c>SnippingTool.exe</c>.</param>
-    /// <returns>The name, or <see langword="null"/> when neither is meaningful.</returns>
+    /// <summary>Some programs, like Snipping Tool, describe themselves with their file name and carry the real one as the product.</summary>
+    /// <returns>Null when neither is a name.</returns>
     internal static string? ChooseDisplayName(string? fileDescription, string? productName, string fileName)
     {
         foreach (var candidate in new[] { fileDescription, productName })

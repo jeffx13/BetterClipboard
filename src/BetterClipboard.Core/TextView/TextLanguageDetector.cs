@@ -5,57 +5,27 @@ using System.Text.RegularExpressions;
 namespace BetterClipboard.Core.TextView;
 
 /// <summary>
-/// Guesses what a copied text is — XML, JSON, C#, a shell command, prose — so the text viewer can color or draw it. Anything
-/// it does not recognize as code is <see cref="TextLanguage.Markdown"/> (the owner's fallback, 2026-11-13).
+/// Guesses what a copied text is. Missing a language only costs the colors, while a wrong guess draws prose as code: when in doubt
+/// it is plain text.
 /// </summary>
-/// <remarks>
-/// <para>
-/// <b>Precision over recall.</b> A miss leaves code drawn as Markdown — readable, only without colors; a false hit would
-/// draw a person's prose in the code font with keywords colored. So a language must win clearly: enough points, on enough
-/// of the lines, and more than the prose and Markdown signals together.
-/// </para>
-/// <para>
-/// <b>How.</b> Structure first: JSON that parses, a text that opens with a tag (XML, HTML, PHP), a diff's headers, a
-/// shebang, Markdown code fences. Then each of the first <see cref="MaxLines"/> lines is scored against weighted
-/// patterns per language (<c>using System;</c> for C#, <c>def x():</c> for Python, <c>Get-ChildItem</c> for PowerShell),
-/// and against prose (sentences) and Markdown (headings, lists, links). Only the first <see cref="SampleChars"/> characters
-/// are read, so a 50 MB text costs what its head costs.
-/// </para>
-/// <para>
-/// <b>Never throws, never hangs.</b> Patterns run interpreted with a timeout per match (a timed-out pattern counts as
-/// no match), lines are cut at <see cref="MaxLineLength"/> characters, and JSON is checked by a forward-only reader.
-/// </para>
-/// </remarks>
 public static partial class TextLanguageDetector
 {
-    /// <summary>How much of a text is read: 64 K characters, ample for the head of any file.</summary>
     public const int SampleChars = 64 * 1024;
 
-    /// <summary>How many non-blank lines are scored.</summary>
     public const int MaxLines = 200;
 
-    /// <summary>How much of one line the patterns see; a minified line is judged by its start.</summary>
-    public const int MaxLineLength = 400;
+    private const int MaxLineLength = 400;
 
-    /// <summary>The fewest points a language needs to be chosen at all.</summary>
     private const double MinScore = 3;
 
-    /// <summary>How long one pattern may run on one line before it counts as no match.</summary>
+    private const double MinMarkdown = 1;
+
     private static readonly TimeSpan PatternTimeout = TimeSpan.FromMilliseconds(50);
 
-    /// <summary>A weighted pattern: a line matching <see cref="Pattern"/> gives <see cref="Language"/> <see cref="Weight"/> points.</summary>
-    /// <param name="Language">The language the pattern speaks for.</param>
-    /// <param name="Weight">Its points; distinctive forms weigh 3, shared ones 1 or less.</param>
-    /// <param name="Pattern">The pattern, run on each line.</param>
     private sealed record Feature(TextLanguage Language, double Weight, Regex Pattern);
 
-    /// <summary>The per-line patterns of every language, built on first use.</summary>
     private static readonly Lazy<Feature[]> Features = new(BuildFeatures);
 
-    /// <summary>
-    /// The element names that make a tagged text HTML rather than XML, in HTML's lower case: XAML's <c>&lt;Button&gt;</c>
-    /// and <c>&lt;Grid&gt;</c> are XML.
-    /// </summary>
     private static readonly HashSet<string> HtmlTags = new(StringComparer.Ordinal)
     {
         "html", "head", "body", "div", "span", "p", "a", "ul", "ol", "li", "table", "tr", "td", "th", "thead", "tbody", "img",
@@ -64,36 +34,15 @@ public static partial class TextLanguageDetector
         "b", "i", "u", "iframe", "title", "aside", "figure", "blockquote", "small", "sup", "sub", "canvas", "video", "audio",
     };
 
-    /// <summary>
-    /// Guesses the language of a text.
-    /// </summary>
-    /// <param name="text">The text; may be <see langword="null"/>.</param>
-    /// <returns>The language; <see cref="TextLanguage.Markdown"/> for prose, anything unrecognized, and no text.</returns>
-    public static TextLanguage Detect(string? text)
+    public static TextLanguage Detect(string text)
     {
-        if (string.IsNullOrWhiteSpace(text))
-        {
-            return TextLanguage.Markdown;
-        }
-
         string sample = text.Length > SampleChars ? text[..SampleChars] : text;
         var trimmed = sample.AsSpan().TrimStart([' ', '\t', '\r', '\n', '\uFEFF']);
 
-        if (StructuralGuess(text, sample, trimmed) is { } structural)
-        {
-            return structural;
-        }
-
-        return ScoreLines(sample);
+        return trimmed.IsWhiteSpace() ? TextLanguage.PlainText : StructuralGuess(text, sample, trimmed) ?? ScoreLines(sample);
     }
 
-    /// <summary>
-    /// The answers that structure alone gives: JSON that parses, a tag at the start, a diff, a shebang, Markdown fences.
-    /// </summary>
-    /// <param name="text">The whole text (JSON is validated on all of it when it is not huge).</param>
-    /// <param name="sample">Its head.</param>
-    /// <param name="trimmed">The head without leading blanks.</param>
-    /// <returns>The language, or <see langword="null"/> to let the line scores decide.</returns>
+    /// <returns>Null when the lines have to decide.</returns>
     private static TextLanguage? StructuralGuess(string text, string sample, ReadOnlySpan<char> trimmed)
     {
         char first = trimmed[0];
@@ -146,9 +95,7 @@ public static partial class TextLanguageDetector
         return HasCodeFence(sample) ? TextLanguage.Markdown : null;
     }
 
-    /// <summary>Skips comments and blanks at a text's start (<c>// x</c> lines, <c>/* x */</c>), as JSON with comments may open with them.</summary>
-    /// <param name="text">The text's head without leading blanks.</param>
-    /// <returns>What follows the comments; the text itself when it opens with no comment, empty when it is only comments.</returns>
+    /// <returns>Empty when there is nothing but comments.</returns>
     private static ReadOnlySpan<char> SkipLeadingComments(ReadOnlySpan<char> text)
     {
         while (true)
@@ -172,13 +119,6 @@ public static partial class TextLanguageDetector
         }
     }
 
-    /// <summary>
-    /// Whether a text is JSON (with comments and trailing commas allowed, several values in a row allowed for JSON Lines):
-    /// read to its end — or, for a huge text's head, to the head's end without an error.
-    /// </summary>
-    /// <param name="text">The text or its head.</param>
-    /// <param name="isWhole">Whether <paramref name="text"/> is the whole text (then it must end where a value ends).</param>
-    /// <returns><see langword="true"/> for JSON.</returns>
     internal static bool IsJson(string text, bool isWhole)
     {
         try
@@ -188,7 +128,7 @@ public static partial class TextLanguageDetector
                 CommentHandling = JsonCommentHandling.Skip,
                 AllowTrailingCommas = true,
                 AllowMultipleValues = true,
-                MaxDepth = 256,
+                MaxDepth = StructuredTextFormatter.MaxDepth,
             }));
             int tokens = 0;
             while (reader.Read())
@@ -205,12 +145,6 @@ public static partial class TextLanguageDetector
         }
     }
 
-    /// <summary>
-    /// Tells XML from HTML for a text that opens with a tag, or says it is neither (a lone <c>&lt;</c>, a placeholder like
-    /// <c>&lt;your name&gt;</c> before prose).
-    /// </summary>
-    /// <param name="trimmed">The text's head without leading blanks; starts with <c>&lt;</c>.</param>
-    /// <returns><see cref="TextLanguage.Html"/>, <see cref="TextLanguage.Xml"/>, or <see langword="null"/>.</returns>
     private static TextLanguage? MarkupGuess(ReadOnlySpan<char> trimmed)
     {
         int i = 1;
@@ -233,8 +167,7 @@ public static partial class TextLanguageDetector
 
         var name = trimmed[nameStart..i].ToString();
 
-        // The first tag must close with '>' on its own terms (attributes allowed): "<your name>" has a space but no '=',
-        // so it is a placeholder in prose, not a tag with attributes.
+        // "<your name>" is a blank to fill in, not a tag: attributes need a "=".
         int close = trimmed.IndexOf('>');
         if (close < 0)
         {
@@ -257,9 +190,6 @@ public static partial class TextLanguageDetector
         return closes ? TextLanguage.Xml : null;
     }
 
-    /// <summary>Whether a text is a unified diff: a git header, or file lines followed by a hunk header.</summary>
-    /// <param name="sample">The text's head.</param>
-    /// <returns><see langword="true"/> for a diff.</returns>
     private static bool IsDiff(string sample)
     {
         if (sample.StartsWith("diff --git ", StringComparison.Ordinal) || sample.StartsWith("Index: ", StringComparison.Ordinal))
@@ -273,9 +203,7 @@ public static partial class TextLanguageDetector
         return minus >= 0 && (minus == 0 || sample[minus - 1] == '\n') && plus > minus && hunk > plus;
     }
 
-    /// <summary>The language a shebang line runs (<c>#!/usr/bin/env python3</c> → Python).</summary>
-    /// <param name="shebang">The first line.</param>
-    /// <returns>The language, or <see langword="null"/> for an interpreter it does not know.</returns>
+    /// <returns>Null for an unknown program.</returns>
     private static TextLanguage? ShebangLanguage(ReadOnlySpan<char> shebang)
     {
         var line = shebang.ToString();
@@ -288,9 +216,6 @@ public static partial class TextLanguageDetector
             : null;
     }
 
-    /// <summary>Whether a text holds a Markdown code fence: a line that starts with three backticks or tildes.</summary>
-    /// <param name="sample">The text's head.</param>
-    /// <returns><see langword="true"/> when a fence is there.</returns>
     private static bool HasCodeFence(string sample)
     {
         foreach (var line in sample.AsSpan().EnumerateLines())
@@ -305,12 +230,6 @@ public static partial class TextLanguageDetector
         return false;
     }
 
-    /// <summary>
-    /// Scores the head's lines for every language, for prose and for Markdown, and picks the code language that wins
-    /// clearly (see the class remarks), else Markdown.
-    /// </summary>
-    /// <param name="sample">The text's head.</param>
-    /// <returns>The language.</returns>
     private static TextLanguage ScoreLines(string sample)
     {
         var scores = new Dictionary<TextLanguage, double>();
@@ -335,8 +254,7 @@ public static partial class TextLanguageDetector
             var line = (raw.Length > MaxLineLength ? raw[..MaxLineLength] : raw).ToString();
             prose += ProseWeight(line);
 
-            // A heading is also what a "# comment" line of Python, a shell or YAML looks like, and code can have dozens:
-            // headings count for at most three, while a document rarely needs more to look like one.
+            // Comments in Python, a shell and YAML look like headings, and code has dozens of them, so only the first ones count.
             double lineMarkdown = MarkdownWeight(line);
             if (HeadingWeight(line) is var heading and > 0)
             {
@@ -366,10 +284,7 @@ public static partial class TextLanguageDetector
             }
         }
 
-        if (lines == 0)
-        {
-            return TextLanguage.Markdown;
-        }
+        var otherwise = markdown >= MinMarkdown ? TextLanguage.Markdown : TextLanguage.PlainText;
 
         // TypeScript is JavaScript with types: its own patterns only add to what JavaScript's found.
         if (scores.TryGetValue(TextLanguage.TypeScript, out double typeScript) && scores.TryGetValue(TextLanguage.JavaScript, out double javaScript))
@@ -385,20 +300,15 @@ public static partial class TextLanguageDetector
         var best = scores.OrderByDescending(pair => pair.Value).ThenBy(pair => (int)pair.Key).FirstOrDefault();
         if (best.Value < MinScore)
         {
-            return TextLanguage.Markdown;
+            return otherwise;
         }
 
-        // Clearly code: points beyond the prose and Markdown signals, and on enough of the lines (a third, or every line
-        // of a text of one or two lines).
+        // Clearly code: more points than for prose and Markdown, on enough of the lines.
         double coverage = linesHit.GetValueOrDefault(best.Key) / (double)lines;
         bool enoughLines = coverage >= 0.3 || (lines <= 2 && coverage >= 0.5);
-        return best.Value > prose + markdown && enoughLines ? best.Key : TextLanguage.Markdown;
+        return best.Value > prose + markdown && enoughLines ? best.Key : otherwise;
     }
 
-    /// <summary>Runs a pattern on a line, counting a timed-out run as no match.</summary>
-    /// <param name="pattern">The pattern.</param>
-    /// <param name="line">The line.</param>
-    /// <returns><see langword="true"/> on a match.</returns>
     private static bool Matches(Regex pattern, string line)
     {
         try
@@ -411,16 +321,9 @@ public static partial class TextLanguageDetector
         }
     }
 
-    /// <summary>
-    /// How much a line reads like a sentence: six or more words, nearly all letters and spaces, not ending the way code
-    /// lines end (<c>;</c>, <c>{</c>, <c>)</c>, <c>,</c>), and not a comment line.
-    /// </summary>
-    /// <param name="line">The line.</param>
-    /// <returns>1 for a sentence, 0.5 for a short one, 0 otherwise.</returns>
     internal static double ProseWeight(string line)
     {
-        // Comment lines are the code's own prose: they must not make a commented script look like a document. A '#' line
-        // is a comment (Python, shells, YAML) or a Markdown heading, which counts as Markdown instead.
+        // Comments are prose inside code: they must not make a script look like a document.
         var trimmed = line.AsSpan().Trim();
         if (trimmed.Length == 0 || trimmed.StartsWith("//") || trimmed.StartsWith("/*") || trimmed.StartsWith("*") || trimmed.StartsWith("<!--") ||
             trimmed.StartsWith("--") || trimmed.StartsWith("#") || trimmed.StartsWith("::") || trimmed.StartsWith("rem ", StringComparison.OrdinalIgnoreCase))
@@ -462,9 +365,6 @@ public static partial class TextLanguageDetector
         return words >= 6 && share >= 0.85 ? 1 : words >= 3 && share >= 0.85 && last is '.' or '!' or '?' ? 0.5 : 0;
     }
 
-    /// <summary>How much a line looks like Markdown: a heading, a list item, a quote, a table row, emphasis, a link.</summary>
-    /// <param name="line">The line.</param>
-    /// <returns>The line's Markdown points.</returns>
     internal static double MarkdownWeight(string line)
     {
         double weight = HeadingWeight(line);
@@ -497,37 +397,24 @@ public static partial class TextLanguageDetector
         return weight;
     }
 
-    /// <summary>The Markdown points of a heading line (<c># Title</c>): 1.5, or 0 for any other line.</summary>
-    /// <param name="line">The line.</param>
-    /// <returns>The heading's points.</returns>
     private static double HeadingWeight(string line)
     {
         var trimmed = line.TrimStart();
         return trimmed.Length > 2 && trimmed[0] == '#' && HeadingPattern().IsMatch(trimmed) ? 1.5 : 0;
     }
 
-    /// <summary>A Markdown heading: one to six hashes, a space, then text that starts with a letter or digit.</summary>
-    /// <returns>The pattern.</returns>
     [GeneratedRegex(@"^#{1,6} +[\p{L}\p{N}`*_]", RegexOptions.CultureInvariant)]
     private static partial Regex HeadingPattern();
 
-    /// <summary>A numbered list item: digits, a dot or parenthesis, a space.</summary>
-    /// <returns>The pattern.</returns>
     [GeneratedRegex(@"^\d{1,3}[.)] +\S", RegexOptions.CultureInvariant)]
     private static partial Regex OrderedItemPattern();
 
-    /// <summary>A Markdown link or image: <c>[text](address)</c>.</summary>
-    /// <returns>The pattern.</returns>
     [GeneratedRegex(@"\[[^\]\n]{1,200}\]\([^)\s]{1,500}\)", RegexOptions.CultureInvariant)]
     private static partial Regex LinkPattern();
 
-    /// <summary>Bold text: <c>**words**</c> or <c>__words__</c> around a non-blank start and end.</summary>
-    /// <returns>The pattern.</returns>
     [GeneratedRegex(@"(\*\*|__)\S[^*_\n]{0,200}\S\1", RegexOptions.CultureInvariant)]
     private static partial Regex BoldPattern();
 
-    /// <summary>Builds every language's line patterns (interpreted, each with a timeout).</summary>
-    /// <returns>The features.</returns>
     private static Feature[] BuildFeatures()
     {
         var list = new List<Feature>();
@@ -538,7 +425,7 @@ public static partial class TextLanguageDetector
 
         Add(TextLanguage.CSharp, 3, @"^\s*using\s+(static\s+)?[A-Z][\w.]*\s*;\s*$");
         Add(TextLanguage.CSharp, 3, @"^\s*namespace\s+[A-Z][\w.]*\s*[;{]?\s*$");
-        Add(TextLanguage.CSharp, 2, @"\b(public|private|protected|internal)\s+((static|readonly|sealed|abstract|override|async|virtual|partial|const|new)\s+)*(class|record|struct|interface|enum|void|Task|string|int|bool|var|IEnumerable|List|Dictionary)\b");
+        Add(TextLanguage.CSharp, 2, @"\b(public|private|protected|internal)\s+((static|readonly|sealed|abstract|override|async|virtual|partial|const|new)\s+)*((class|record|struct|interface|enum)\s+[A-Z_]|(void|Task|string|int|bool|var|IEnumerable|List|Dictionary)\b)");
         Add(TextLanguage.CSharp, 3, @"\{\s*get;\s*((private\s+)?(set|init);)?\s*\}");
         Add(TextLanguage.CSharp, 3, @"\basync\s+Task\b|\bawait\s+\w+Async\(");
         Add(TextLanguage.CSharp, 3, @"\bConsole\.(Write|WriteLine|ReadLine)\(");
@@ -583,6 +470,7 @@ public static partial class TextLanguageDetector
         Add(TextLanguage.Python, 3, @"^\s*(elif\b.*|except\b.*|else|try|finally)\s*:\s*$");
         Add(TextLanguage.Python, 3, @"if\s+__name__\s*==\s*['""]__main__['""]");
         Add(TextLanguage.Python, 1.5, @"^\s*(for|while|if|with)\s+[^{;]*:\s*$");
+        Add(TextLanguage.Python, 1.5, @"^\s*for\s+.+\s+in\s+[\w.]+\(.*\)\s*:\s*$");
         Add(TextLanguage.Python, 1, @"\b(None|True|False)\b|\blambda\s+\w*\s*:|\bf['""][^'""]*\{");
 
         Add(TextLanguage.Ruby, 2.5, @"^\s*def\s+(self\.)?\w+[?!]?(\(.*\))?\s*$");
@@ -626,7 +514,10 @@ public static partial class TextLanguageDetector
         Add(TextLanguage.PowerShell, 1, @"^\s*\$\w+\s*=\s*[^;]*$|\s-[A-Z][a-z]+(\s|$)");
 
         Add(TextLanguage.Shell, 5, @"^#!\s*/(usr/)?bin/(env\s+)?(ba|z|k|da)?sh\b");
-        Add(TextLanguage.Shell, 1.5, @"^\s*(sudo\s+)?(echo|export|cd|ls|cat|grep|sed|awk|apt(-get)?|yum|dnf|brew|npm|npx|pnpm|yarn|pip3?|git|docker|kubectl|curl|wget|chmod|chown|mkdir|rm|cp|mv|tar|ssh|scp|make|source|alias|systemctl|journalctl|find|xargs|tail|head)\s+\S");
+        Add(TextLanguage.Shell, 1.5, @"^\s*(sudo\s+)?(echo|export|cd|ls|grep|sed|awk|apt(-get)?|yum|dnf|brew|npm|npx|pnpm|yarn|pip3?|git|docker|kubectl|curl|wget|chmod|chown|mkdir|rm|cp|mv|tar|ssh|scp|alias|systemctl|journalctl|xargs)\s+\S");
+
+        // English words too: only with an option or a path.
+        Add(TextLanguage.Shell, 1.5, @"^\s*(sudo\s+)?(cat|make|source|find|tail|head)\s+(\S.*\s)?[-./~$]\S");
         Add(TextLanguage.Shell, 2, @"\$\{\w+[^}]*\}|\$\([a-z]");
         Add(TextLanguage.Shell, 3, @"^\s*(if\s+\[\[?\s|fi\s*$|then\s*$|done\s*$|esac\s*$|do\s*$|elif\s+\[)");
         Add(TextLanguage.Shell, 2, @"\s2>&1\b|\s>\s*/dev/null|\|\s*(grep|awk|sed|xargs|sort|uniq|wc|head|tail)\b");
@@ -650,7 +541,9 @@ public static partial class TextLanguageDetector
 
         Add(TextLanguage.Yaml, 2, @"^---\s*$");
         Add(TextLanguage.Yaml, 1, @"^\s*[\w.-]+:\s*$");
-        Add(TextLanguage.Yaml, 0.8, @"^\s*[\w.-]+:\s+[^\s{].*$");
+
+        // "Name: Alex" at the start of a line is an address card or a mail's head.
+        Add(TextLanguage.Yaml, 0.8, @"^(\s+[\w.-]+|[a-z_][\w.-]*):\s+[^\s{].*$");
         Add(TextLanguage.Yaml, 1.5, @"^\s*-\s+[\w.-]+:\s");
 
         Add(TextLanguage.Ini, 2, @"^\s*\[[\w .:""-]+\]\s*$");

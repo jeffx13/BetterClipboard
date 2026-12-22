@@ -31,7 +31,7 @@ public sealed class PinnedTransferException(PinnedTransferError error) : Excepti
 
 public static class PinnedTransfer
 {
-    public const int Iterations = 600_000;
+    private const int Iterations = 600_000;
 
     private const int MaxIterations = 20_000_000;
     private const byte Version = 1;
@@ -212,9 +212,11 @@ public static class PinnedTransfer
                 writer.Write(clip.Title is not null);
                 if (clip.Title is { } title)
                 {
-                    writer.Write(title.Text);
-                    writer.Write((int)title.Place);
-                    writer.Write(title.HidesSource);
+                    writer.Write(title);
+
+                    // Read by earlier versions, which let a title stand elsewhere or replace the source.
+                    writer.Write(0);
+                    writer.Write(false);
                 }
 
                 WriteList(writer, clip.Formats, format =>
@@ -269,9 +271,13 @@ public static class PinnedTransfer
         byte[]? thumbnail = ReadBytes(reader, limit);
         int pathCount = reader.ReadInt32();
         string? sourceTitle = ReadOptional(reader);
-        CardTitle? title = reader.ReadBoolean()
-            ? new CardTitle(reader.ReadString(), ReadDefined<TitlePlace>(reader.ReadInt32()), reader.ReadBoolean())
-            : null;
+        string? title = null;
+        if (reader.ReadBoolean())
+        {
+            title = reader.ReadString();
+            _ = reader.ReadInt32();
+            _ = reader.ReadBoolean();
+        }
         var formats = ReadList(reader, () => new ClipFormatData(reader.ReadString(), ReadBytes(reader, limit) ?? throw new InvalidDataException()));
         if (formats.Count == 0)
         {

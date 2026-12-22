@@ -6,33 +6,11 @@ using Windows.Storage.Streams;
 
 namespace BetterClipboard.Windows.Imaging;
 
-/// <summary>
-/// Image decoding/encoding on top of WinRT <c>Windows.Graphics.Imaging</c> (WIC under the hood): BMP, PNG,
-/// JPEG, GIF, TIFF, HEIF (with the extension) etc.
-/// </summary>
-/// <remarks>
-/// The WinRT imaging classes are agile, so these methods may run on any thread (the history worker uses
-/// the thread pool). All decoding is done in memory; nothing is written to disk.
-/// </remarks>
 public static class ImageCodec
 {
-    /// <summary>
-    /// Largest image (in pixels) whose full-resolution pixels are hashed for deduplication. Above it
-    /// (e.g. 8K+ renders: 130+ MB of BGRA) the byte-based hash is kept to bound memory and CPU.
-    /// </summary>
-    public const long MaxPixelsForPixelHash = 40_000_000;
+    private const long MaxPixelsForPixelHash = 40_000_000;
 
-    /// <summary>
-    /// Decodes an encoded image and produces its dimensions, a pixel-based dedupe hash and a PNG thumbnail
-    /// that fits inside <paramref name="maxThumbnailWidth"/> × <paramref name="maxThumbnailHeight"/> (never upscaled).
-    /// </summary>
-    /// <param name="encoded">A complete image file (PNG, BMP, …).</param>
-    /// <param name="maxThumbnailWidth">Thumbnail bounding width in pixels.</param>
-    /// <param name="maxThumbnailHeight">Thumbnail bounding height in pixels.</param>
-    /// <param name="cancellationToken">Cancels between WinRT steps.</param>
-    /// <returns>The analysis.</returns>
-    /// <exception cref="Exception">WIC rejects the data (COMException with WINCODEC_ERR_* HRESULTs).</exception>
-    /// <exception cref="OperationCanceledException">The token was cancelled.</exception>
+    /// <summary>The hash is of the pixels, so that the same picture in another format is recognized.</summary>
     public static async Task<ImageAnalysis> AnalyzeAsync(byte[] encoded, uint maxThumbnailWidth, uint maxThumbnailHeight, CancellationToken cancellationToken)
     {
         using var input = await ToStreamAsync(encoded).ConfigureAwait(false);
@@ -40,16 +18,9 @@ public static class ImageCodec
         uint width = decoder.PixelWidth;
         uint height = decoder.PixelHeight;
 
-        string? pixelHash = null;
-        if ((long)width * height <= MaxPixelsForPixelHash)
-        {
-            // Straight alpha + sRGB so the same picture hashes identically whatever container it came in.
-            var full = await decoder.GetPixelDataAsync(
-                    BitmapPixelFormat.Bgra8, BitmapAlphaMode.Straight, new BitmapTransform(),
-                    ExifOrientationMode.IgnoreExifOrientation, ColorManagementMode.ColorManageToSRgb)
-                .AsTask(cancellationToken).ConfigureAwait(false);
-            pixelHash = ContentHasher.ForImagePixels((int)width, (int)height, full.DetachPixelData());
-        }
+        string? pixelHash = (long)width * height > MaxPixelsForPixelHash
+            ? null
+            : ContentHasher.ForImagePixels((int)width, (int)height, await ReadPixelsAsync(decoder, cancellationToken).ConfigureAwait(false));
 
         double scale = Math.Min(1.0, Math.Min((double)maxThumbnailWidth / width, (double)maxThumbnailHeight / height));
         uint thumbWidth = Math.Max(1, (uint)Math.Round(width * scale));
@@ -71,122 +42,50 @@ public static class ImageCodec
         return new ImageAnalysis((int)width, (int)height, png, pixelHash);
     }
 
-    /// <summary>
-    /// Computes the content hash a picture file's entry would have: the pixel hash <see cref="AnalyzeAsync"/> gives (straight
-    /// alpha, sRGB), or — for a picture too large to hash by pixels — the hash of the file's bytes, which is what a PNG file
-    /// stored byte for byte hashes to. Nothing else is decoded (no thumbnail).
-    /// </summary>
-    /// <remarks>
-    /// For the one-time search for the files of screenshots stored before BetterClipboard kept files: a candidate file is the
-    /// entry's file exactly when this equals the entry's content hash. A picture over <see cref="MaxPixelsForPixelHash"/>
-    /// that was not a PNG cannot be matched this way (its stored PNG is a re-encode), which only costs that file's path.
-    /// </remarks>
-    /// <param name="encoded">A complete image file.</param>
-    /// <param name="cancellationToken">Cancels between WinRT steps.</param>
-    /// <returns>64-character lowercase hex SHA-256.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="encoded"/> is <see langword="null"/>.</exception>
-    /// <exception cref="Exception">WIC rejects the data (COMException with WINCODEC_ERR_* HRESULTs).</exception>
-    /// <exception cref="OperationCanceledException">The token was cancelled.</exception>
-    public static async Task<string> ContentHashAsync(byte[] encoded, CancellationToken cancellationToken)
-    {
-        ArgumentNullException.ThrowIfNull(encoded);
-        using var input = await ToStreamAsync(encoded).ConfigureAwait(false);
-        var decoder = await BitmapDecoder.CreateAsync(input).AsTask(cancellationToken).ConfigureAwait(false);
-        uint width = decoder.PixelWidth;
-        uint height = decoder.PixelHeight;
-        if ((long)width * height > MaxPixelsForPixelHash)
-        {
-            return ContentHasher.ForImage(encoded);
-        }
-
-        // The same decode as AnalyzeAsync's pixel hash, or the two would never agree.
-        var full = await decoder.GetPixelDataAsync(
-                BitmapPixelFormat.Bgra8, BitmapAlphaMode.Straight, new BitmapTransform(),
-                ExifOrientationMode.IgnoreExifOrientation, ColorManagementMode.ColorManageToSRgb)
-            .AsTask(cancellationToken).ConfigureAwait(false);
-        return ContentHasher.ForImagePixels((int)width, (int)height, full.DetachPixelData());
-    }
-
-    /// <summary>
-    /// Converts any encoded image (e.g. the bitmap stream of a Windows history item) into the clipboard
-    /// formats BetterClipboard stores for images: <c>PNG</c> (lossless, alpha) followed by <c>CF_DIBV5</c>
-    /// (what classic Win32 apps paste).
-    /// </summary>
-    /// <param name="encoded">A complete image file.</param>
-    /// <param name="cancellationToken">Cancels between WinRT steps.</param>
-    /// <returns>The two formats in placement order.</returns>
-    /// <exception cref="Exception">WIC rejects the data.</exception>
-    /// <exception cref="OperationCanceledException">The token was cancelled.</exception>
     public static async Task<IReadOnlyList<ClipFormatData>> ToClipboardFormatsAsync(byte[] encoded, CancellationToken cancellationToken)
     {
         using var input = await ToStreamAsync(encoded).ConfigureAwait(false);
         var decoder = await BitmapDecoder.CreateAsync(input).AsTask(cancellationToken).ConfigureAwait(false);
-        uint width = decoder.PixelWidth;
-        uint height = decoder.PixelHeight;
-        var pixels = await decoder.GetPixelDataAsync(
-                BitmapPixelFormat.Bgra8, BitmapAlphaMode.Straight, new BitmapTransform(),
-                ExifOrientationMode.IgnoreExifOrientation, ColorManagementMode.ColorManageToSRgb)
-            .AsTask(cancellationToken).ConfigureAwait(false);
-        var bgra = pixels.DetachPixelData();
-
-        // Keep an existing PNG byte-for-byte (no re-encode, no quality change); otherwise encode one.
-        bool isPng = encoded.Length > 8 && encoded[0] == 0x89 && encoded[1] == (byte)'P' && encoded[2] == (byte)'N' && encoded[3] == (byte)'G';
-        var png = isPng ? encoded : await EncodePngAsync(bgra, width, height, BitmapAlphaMode.Straight, cancellationToken).ConfigureAwait(false);
-        var dib = DibImage.CreateDibV5(bgra, (int)width, (int)height);
+        var pixels = await ReadPixelsAsync(decoder, cancellationToken).ConfigureAwait(false);
+        var png = IsPng(encoded) ? encoded : await EncodePngAsync(pixels, decoder.PixelWidth, decoder.PixelHeight, BitmapAlphaMode.Straight, cancellationToken).ConfigureAwait(false);
+        var dib = DibImage.CreateDibV5(pixels, (int)decoder.PixelWidth, (int)decoder.PixelHeight);
         return [new ClipFormatData(ClipFormatNames.Png, png), new ClipFormatData(ClipFormatNames.DibV5, dib)];
     }
 
-    /// <summary>
-    /// Converts any encoded image to a full-resolution PNG; an input that already is a PNG is returned
-    /// byte-for-byte (no re-encode, no quality or metadata change).
-    /// </summary>
-    /// <param name="encoded">A complete image file (PNG, BMP, …).</param>
-    /// <param name="cancellationToken">Cancels between WinRT steps.</param>
-    /// <returns>PNG bytes.</returns>
-    /// <exception cref="Exception">WIC rejects the data.</exception>
-    /// <exception cref="OperationCanceledException">The token was cancelled.</exception>
+    /// <returns>A PNG comes back as it is.</returns>
     public static async Task<byte[]> ToPngAsync(byte[] encoded, CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(encoded);
-        if (encoded.Length > 8 && encoded[0] == 0x89 && encoded[1] == (byte)'P' && encoded[2] == (byte)'N' && encoded[3] == (byte)'G')
+        if (IsPng(encoded))
         {
             return encoded;
         }
 
         using var input = await ToStreamAsync(encoded).ConfigureAwait(false);
         var decoder = await BitmapDecoder.CreateAsync(input).AsTask(cancellationToken).ConfigureAwait(false);
-        var pixels = await decoder.GetPixelDataAsync(
-                BitmapPixelFormat.Bgra8, BitmapAlphaMode.Straight, new BitmapTransform(),
-                ExifOrientationMode.IgnoreExifOrientation, ColorManagementMode.ColorManageToSRgb)
-            .AsTask(cancellationToken).ConfigureAwait(false);
-        return await EncodePngAsync(pixels.DetachPixelData(), decoder.PixelWidth, decoder.PixelHeight, BitmapAlphaMode.Straight, cancellationToken).ConfigureAwait(false);
+        var pixels = await ReadPixelsAsync(decoder, cancellationToken).ConfigureAwait(false);
+        return await EncodePngAsync(pixels, decoder.PixelWidth, decoder.PixelHeight, BitmapAlphaMode.Straight, cancellationToken).ConfigureAwait(false);
     }
 
-    /// <summary>
-    /// Counts the frames of an encoded image. More than one means an animation — for ShareX a GIF screen
-    /// recording, which must not be imported as a still screenshot of its first frame.
-    /// </summary>
-    /// <param name="encoded">A complete image file.</param>
-    /// <param name="cancellationToken">Cancels decoder creation.</param>
-    /// <returns>The frame count (1 for still images).</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="encoded"/> is <see langword="null"/>.</exception>
-    /// <exception cref="Exception">WIC rejects the data (truncated or not an image).</exception>
-    /// <exception cref="OperationCanceledException">The token was cancelled.</exception>
+    /// <summary>More than one is an animation.</summary>
     public static async Task<uint> GetFrameCountAsync(byte[] encoded, CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(encoded);
         using var input = await ToStreamAsync(encoded).ConfigureAwait(false);
         var decoder = await BitmapDecoder.CreateAsync(input).AsTask(cancellationToken).ConfigureAwait(false);
         return decoder.FrameCount;
     }
 
-    /// <summary>Encodes BGRA8 pixels as PNG.</summary>
-    /// <param name="bgra">Top-down BGRA8 pixels.</param>
-    /// <param name="width">Width.</param>
-    /// <param name="height">Height.</param>
-    /// <param name="alphaMode">How <paramref name="bgra"/>'s alpha is encoded.</param>
-    /// <param name="cancellationToken">Cancels the flush.</param>
-    /// <returns>PNG bytes.</returns>
+    private static bool IsPng(byte[] encoded) => encoded.AsSpan().StartsWith((ReadOnlySpan<byte>)[0x89, (byte)'P', (byte)'N', (byte)'G']);
+
+    /// <summary>In one color space and without the transparency worked in, so that a picture has the same pixels from every format.</summary>
+    private static async Task<byte[]> ReadPixelsAsync(BitmapDecoder decoder, CancellationToken cancellationToken)
+    {
+        var pixels = await decoder.GetPixelDataAsync(
+                BitmapPixelFormat.Bgra8, BitmapAlphaMode.Straight, new BitmapTransform(),
+                ExifOrientationMode.IgnoreExifOrientation, ColorManagementMode.ColorManageToSRgb)
+            .AsTask(cancellationToken).ConfigureAwait(false);
+        return pixels.DetachPixelData();
+    }
+
     private static async Task<byte[]> EncodePngAsync(byte[] bgra, uint width, uint height, BitmapAlphaMode alphaMode, CancellationToken cancellationToken)
     {
         using var output = new InMemoryRandomAccessStream();
@@ -200,9 +99,6 @@ public static class ImageCodec
         return buffer.ToArray();
     }
 
-    /// <summary>Wraps bytes in a seekable WinRT stream positioned at 0.</summary>
-    /// <param name="bytes">Data.</param>
-    /// <returns>The stream (caller disposes).</returns>
     private static async Task<InMemoryRandomAccessStream> ToStreamAsync(byte[] bytes)
     {
         var stream = new InMemoryRandomAccessStream();

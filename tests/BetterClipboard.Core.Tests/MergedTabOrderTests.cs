@@ -3,19 +3,10 @@ using BetterClipboard.Core.Presentation;
 
 namespace BetterClipboard.Core.Tests;
 
-/// <summary>
-/// Tests for <see cref="MergedTabOrder{TItem}"/>, the order of the tabs that list stored entries next to another app's items
-/// (Claude, Codex, Pwsh, Cmd, Everything): newest first by each row's newest activity, one row per content, pins on top only
-/// when asked, items without times kept in their order, and pages that place each entry where its time falls.
-/// </summary>
 public sealed class MergedTabOrderTests
 {
     private static readonly DateTimeOffset Now = TestData.Now;
 
-    /// <summary>
-    /// The reported fault (2026-11-11: "The first row in Claude tab is always old one"): a prompt pasted from the tab three
-    /// days ago, kept as a history entry, led the tab above every prompt sent since. It now goes where its last use falls.
-    /// </summary>
     [Fact]
     public void AnOldKeptEntry_NoLongerLeads()
     {
@@ -27,7 +18,6 @@ public sealed class MergedTabOrderTests
         Assert.Equal(Now.AddMinutes(-1), rows[0].Time);
     }
 
-    /// <summary>An entry used after the newest item (a prompt just pasted from the tab) leads, until something newer comes.</summary>
     [Fact]
     public void ARecentlyUsedEntry_Leads()
     {
@@ -37,10 +27,6 @@ public sealed class MergedTabOrderTests
         Assert.Equal(["#1", "sent 1 min ago", "#2", "sent 2 h ago"], Describe(rows));
     }
 
-    /// <summary>
-    /// One row per content, at the newer of the two times: an entry used before its twin was sent again shows where the twin
-    /// is, with the twin's time (the card shows it); an entry used after its twin goes by its own time, and the twin is dropped.
-    /// </summary>
     [Fact]
     public void ATwin_ShowsOnceAtTheNewerTime()
     {
@@ -55,10 +41,6 @@ public sealed class MergedTabOrderTests
         Assert.Same(keptLongAgo, rows[1].Entry);
     }
 
-    /// <summary>
-    /// Pinned entries lead only while "Show pinned items first" is on (most recently used first), and their twins are not
-    /// shown again; with it off they go by time like any entry.
-    /// </summary>
     [Fact]
     public void PinnedEntries_LeadOnlyWhenAsked()
     {
@@ -72,7 +54,6 @@ public sealed class MergedTabOrderTests
         Assert.Equal(["new", "#1", "#2", "old"], Describe(Order([olderPin, newerPin], pinnedFirst: false).Next(items, last: true)));
     }
 
-    /// <summary>An entry used at the same moment as an item goes before it.</summary>
     [Fact]
     public void EqualTimes_TheEntryComesFirst()
     {
@@ -80,10 +61,6 @@ public sealed class MergedTabOrderTests
         Assert.Equal(["#1", "sent"], Describe(rows));
     }
 
-    /// <summary>
-    /// Paging (the prompt archive): an entry older than every item of a page waits for the page its time falls on, and the
-    /// last page places what is left after its items; the footer can count the waiting ones.
-    /// </summary>
     [Fact]
     public void Pages_PlaceEachEntryOnThePageItsTimeFallsOn()
     {
@@ -91,21 +68,17 @@ public sealed class MergedTabOrderTests
 
         var first = order.Next([Item("a", Now.AddMinutes(-1)), Item("b", Now.AddMinutes(-3))], last: false);
         Assert.Equal(["a", "b"], Describe(first));
-        Assert.Equal(2, order.WaitingCount);
 
         var second = order.Next([Item("c", Now.AddMinutes(-5)), Item("d", Now.AddMinutes(-20))], last: false);
         Assert.Equal(["c", "#1", "d"], Describe(second));
-        Assert.Equal(1, order.WaitingCount);
 
         var last = order.Next([Item("e", Now.AddDays(-2))], last: true);
         Assert.Equal(["e", "#2"], Describe(last));
-        Assert.Equal(0, order.WaitingCount);
 
         // Nothing is left for a page after the last one.
         Assert.Equal(["f"], Describe(order.Next([Item("f", Now.AddDays(-3))], last: true)));
     }
 
-    /// <summary>A twin on a later page pulls its waiting entry there, at the twin's time; one already shown drops its twin.</summary>
     [Fact]
     public void ATwinOnALaterPage_PlacesItsEntryThere()
     {
@@ -117,10 +90,6 @@ public sealed class MergedTabOrderTests
         Assert.Equal(Now.AddHours(-2), second[0].Time);
     }
 
-    /// <summary>
-    /// Items without times (PowerShell's history) keep their order. A kept command shows where its twin is; one used after
-    /// the newest command was typed leads; one with no twin and used before goes after the items.
-    /// </summary>
     [Fact]
     public void ItemsWithoutTimes_KeepTheirOrder()
     {
@@ -138,7 +107,6 @@ public sealed class MergedTabOrderTests
         Assert.Equal(["a", "#1", "c", "#2", "#3"], Describe(Order([atTwin, usedAfterNewest, noTwin]).Next(commands, last: true)));
     }
 
-    /// <summary>An item listed twice shows once, at its first place.</summary>
     [Fact]
     public void ARepeatedItem_ShowsOnce()
     {
@@ -146,44 +114,6 @@ public sealed class MergedTabOrderTests
         Assert.Equal(["x", "y"], Describe(rows));
     }
 
-    /// <summary>
-    /// An entry deleted while it waits for its page is left out of that page; one already placed, or unknown, is not the
-    /// order's to forget; a pin not placed yet can be forgotten too.
-    /// </summary>
-    [Fact]
-    public void Forget_LeavesAWaitingEntryOut()
-    {
-        var order = Order([Entry(1, "old", Now.AddDays(-1)), Entry(2, "new", Now)]);
-        Assert.Equal(["#2", "a"], Describe(order.Next([Item("a", Now.AddMinutes(-1))], last: false)));
-        Assert.True(order.Forget(1));
-        Assert.False(order.Forget(2));
-        Assert.False(order.Forget(99));
-        Assert.Equal(["b"], Describe(order.Next([Item("b", Now.AddDays(-2))], last: true)));
-
-        var pins = Order([Entry(3, "pin", Now, pinned: true)], pinnedFirst: true);
-        Assert.True(pins.Forget(3));
-        Assert.Equal(0, pins.WaitingCount);
-        Assert.Empty(pins.Next([], last: true));
-    }
-
-    /// <summary>Missing arguments and null elements are refused before anything is ordered.</summary>
-    [Fact]
-    public void Arguments_AreChecked()
-    {
-        Assert.Throws<ArgumentNullException>(() => new MergedTabOrder<AppItem>(null!, false, i => i.Hash, i => i.At));
-        Assert.Throws<ArgumentNullException>(() => new MergedTabOrder<AppItem>([], false, null!, i => i.At));
-        Assert.Throws<ArgumentNullException>(() => new MergedTabOrder<AppItem>([], false, i => i.Hash, null!));
-        Assert.Throws<ArgumentNullException>(() => new MergedTabOrder<AppItem>([null!], false, i => i.Hash, i => i.At));
-        Assert.Throws<ArgumentNullException>(() => Order([]).Next(null!, last: true));
-        Assert.Throws<ArgumentException>(() => Order([]).Next([null!], last: true));
-    }
-
-    /// <summary>
-    /// Random lists keep the rules: every entry exactly once, no content twice, every other item shown, pins first when
-    /// asked, rows newest first when every item has a time, an entry's row never older than its last use — and the same
-    /// rows whether the items come in one page or in many.
-    /// </summary>
-    /// <param name="seed">The random seed (each one a different case).</param>
     [Theory]
     [InlineData(1)]
     [InlineData(2)]
@@ -230,11 +160,6 @@ public sealed class MergedTabOrderTests
         }
     }
 
-    /// <summary>Hands items to an order in random page sizes, the last call marked last, and joins the rows.</summary>
-    /// <param name="order">The order.</param>
-    /// <param name="items">The items, newest first.</param>
-    /// <param name="random">The random source of the page sizes.</param>
-    /// <returns>Every page's rows, in order.</returns>
     private static List<MergedTabRow<AppItem>> InPages(MergedTabOrder<AppItem> order, IReadOnlyList<AppItem> items, Random random)
     {
         var rows = new List<MergedTabRow<AppItem>>();
@@ -253,25 +178,12 @@ public sealed class MergedTabOrderTests
         return rows;
     }
 
-    /// <summary>An order over test items, keyed by their hash and time.</summary>
-    /// <param name="stored">The stored entries.</param>
-    /// <param name="pinnedFirst">Pins first.</param>
-    /// <returns>The order.</returns>
     private static MergedTabOrder<AppItem> Order(IEnumerable<ClipEntry> stored, bool pinnedFirst = false) =>
         new(stored, pinnedFirst, i => i.Hash, i => i.At);
 
-    /// <summary>The rows as "#id" for entries and the text for items.</summary>
-    /// <param name="rows">The rows.</param>
-    /// <returns>The descriptions, in order.</returns>
     private static List<string> Describe(IEnumerable<MergedTabRow<AppItem>> rows) =>
         rows.Select(r => r.Entry is { } entry ? $"#{entry.Id}" : r.Item!.Text).ToList();
 
-    /// <summary>A stored entry whose content is <paramref name="text"/>.</summary>
-    /// <param name="id">Its id.</param>
-    /// <param name="text">Its content (the hash a twin item shares).</param>
-    /// <param name="lastUsed">Its last use.</param>
-    /// <param name="pinned">Whether pinned.</param>
-    /// <returns>The entry.</returns>
     private static ClipEntry Entry(long id, string text, DateTimeOffset lastUsed, bool pinned = false) => new()
     {
         Id = id,
@@ -285,23 +197,12 @@ public sealed class MergedTabOrderTests
         Origin = ClipOrigin.ClaudeCode,
     };
 
-    /// <summary>An item of the other app.</summary>
-    /// <param name="text">Its content.</param>
-    /// <param name="at">Its own time, or <see langword="null"/> when its app keeps none.</param>
-    /// <returns>The item.</returns>
     private static AppItem Item(string text, DateTimeOffset? at) => new(text, at);
 
-    /// <summary>The test hash of a content (any stable string works: the order only compares them).</summary>
-    /// <param name="text">The content.</param>
-    /// <returns>The hash.</returns>
     private static string HashOf(string text) => "hash:" + text;
 
-    /// <summary>An item of a made-up app: its content and its own time.</summary>
-    /// <param name="Text">The content.</param>
-    /// <param name="At">Its time, or <see langword="null"/>.</param>
     public sealed record AppItem(string Text, DateTimeOffset? At)
     {
-        /// <summary>The content hash a stored copy of it would have.</summary>
         public string Hash => HashOf(Text);
     }
 }

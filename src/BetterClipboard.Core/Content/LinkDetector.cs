@@ -1,13 +1,6 @@
 namespace BetterClipboard.Core.Content;
 
-/// <summary>
-/// Decides whether a clip is "just a link" so it gets the link card and an "open" action.
-/// </summary>
-/// <remarks>
-/// Deliberately strict: only one token, no whitespace, and only web-ish schemes. <see cref="Uri"/> also
-/// accepts <c>C:\path</c> as an absolute <c>file:</c> URI and <c>foo:bar</c> as a custom scheme, both of
-/// which would make ordinary text look like links — so schemes are allow-listed.
-/// </remarks>
+/// <summary><c>Uri</c> also takes "C:\path" and "foo:bar", so only known schemes count.</summary>
 public static class LinkDetector
 {
     private static readonly HashSet<string> AllowedSchemes = new(StringComparer.OrdinalIgnoreCase)
@@ -15,12 +8,6 @@ public static class LinkDetector
         Uri.UriSchemeHttp, Uri.UriSchemeHttps, Uri.UriSchemeFtp, Uri.UriSchemeMailto,
     };
 
-    /// <summary>
-    /// Tries to interpret the whole text as a single URL.
-    /// </summary>
-    /// <param name="text">Candidate text (surrounding whitespace is ignored).</param>
-    /// <param name="uri">The parsed URI; bare <c>www.</c> hosts are normalized to <c>https://</c>.</param>
-    /// <returns><see langword="true"/> when the text is exactly one allowed URL.</returns>
     public static bool TryGetLink(string? text, out Uri? uri)
     {
         uri = null;

@@ -2,18 +2,10 @@ using BetterClipboard.Core.Cli;
 
 namespace BetterClipboard.Core.Tests;
 
-/// <summary>
-/// Tests for <c>bclip</c>'s human output: content commands stay byte-exact, everything else is complete
-/// lines (a redirected <c>bclip pin 5</c> once ended without a line break), and exit codes follow grep.
-/// </summary>
 public sealed class CliOutputTests
 {
     private static readonly DateTimeOffset Now = new(2026, 9, 25, 12, 0, 0, TimeSpan.Zero);
 
-    /// <summary>
-    /// <c>get</c>/<c>wait</c> print the payload verbatim; confirmations always end with a newline and an
-    /// absent message prints nothing (not an empty line).
-    /// </summary>
     [Fact]
     public void Content_IsVerbatim_MessagesAreLines()
     {
@@ -25,7 +17,6 @@ public sealed class CliOutputTests
         Assert.Equal(string.Empty, CliOutput.Render(CliCommands.Put, new CliResponse { Ok = true }, Now));
     }
 
-    /// <summary>Table rows: id with <c>*</c> when pinned, kind, age, source, first line with ↵ for more.</summary>
     [Fact]
     public void Table_And_Matches()
     {
@@ -53,10 +44,6 @@ public sealed class CliOutputTests
         Assert.Contains("Forgotten: 2 items never recorded", withForgotten, StringComparison.Ordinal);
     }
 
-    /// <summary>
-    /// <c>--sort size</c> adds a size column after the kind, and an item in a group gets <c>+</c> after its id (like a
-    /// pinned one's <c>*</c>): the two kinds the size budget does not count.
-    /// </summary>
     [Fact]
     public void Table_SizesAndGroupMarks()
     {
@@ -73,27 +60,25 @@ public sealed class CliOutputTests
         Assert.StartsWith("     7+  text      just now", CliOutput.Render(CliCommands.List, new CliResponse { Ok = true, Items = [items[1]] }, Now), StringComparison.Ordinal);
     }
 
-    /// <summary>status shows the history's limits: the budget used, what is counted and kept, the largest item, the file.</summary>
     [Fact]
     public void Status_ShowsTheBudget()
     {
         var budget = new CliBudget
         {
-            UsedBytes = 15_783_867_597, BudgetBytes = 16L << 30, PercentUsed = 91.9, CountedItems = 3214, MaxItems = 5000,
+            UsedBytes = 15_783_867_597, BudgetBytes = 16L << 30, PercentUsed = 91.9, CountedItems = 3214,
             ProtectedItems = 12, ProtectedBytes = 300L << 20, KeepDays = 1, LargestItemBytes = 39_007_028, DatabaseBytes = 19_541_812_019,
         };
         var status = CliOutput.Render(CliCommands.Status, new CliResponse { Ok = true, Status = new CliStatus { Version = "0.2.12", Budget = budget } }, Now);
         Assert.Contains("Budget:   14.7 GB of 16 GB used (91.9 %); once full, pictures and files are removed first, oldest first, then text\n", status, StringComparison.Ordinal);
-        Assert.Contains("Counted:  3,214 of 5,000 items, removed after 1 day unused; 12 pinned or grouped items (300 MB) not counted\n", status, StringComparison.Ordinal);
+        Assert.Contains("Counted:  3,214 items, removed after 1 day unused; 12 pinned or grouped items (300 MB) not counted\n", status, StringComparison.Ordinal);
         Assert.Contains("Largest:  37.2 MB (bclip list --sort size)\n", status, StringComparison.Ordinal);
         Assert.Contains("On disk:  18.2 GB (the history file, with its search index and thumbnails)\n", status, StringComparison.Ordinal);
 
         var unlimited = CliOutput.Render(CliCommands.Status, new CliResponse { Ok = true, Status = new CliStatus { Version = "0.2.12", Budget = new CliBudget { UsedBytes = 2048, CountedItems = 1, ProtectedItems = 1, ProtectedBytes = 10 } } }, Now);
         Assert.Contains("Budget:   none (2 KB stored)\n", unlimited, StringComparison.Ordinal);
-        Assert.Contains("Counted:  1 item, no item limit, kept until a limit removes them; 1 pinned or grouped item (10 B) not counted\n", unlimited, StringComparison.Ordinal);
+        Assert.Contains("Counted:  1 item, kept until a limit removes them; 1 pinned or grouped item (10 B) not counted\n", unlimited, StringComparison.Ordinal);
     }
 
-    /// <summary>A text item that is nothing but paths shows "path" in the kind column, so a files listing explains itself.</summary>
     [Fact]
     public void Table_ShowsPathForPathTexts()
     {
@@ -107,7 +92,6 @@ public sealed class CliOutputTests
         Assert.StartsWith("      2  files ", lines[1], StringComparison.Ordinal);
     }
 
-    /// <summary>Exit codes: 0 ok, 1 nothing found / timed out, 2 bad request, 4 other failures.</summary>
     [Fact]
     public void ExitCodes_FollowGrep()
     {
@@ -116,6 +100,7 @@ public sealed class CliOutputTests
         Assert.Equal(CliExitCodes.NothingFound, CliExitCodes.For(CliResponse.Fail(CliErrorCodes.Timeout, "late")));
         Assert.Equal(CliExitCodes.Usage, CliExitCodes.For(CliResponse.Fail(CliErrorCodes.BadRequest, "bad")));
         Assert.Equal(CliExitCodes.Error, CliExitCodes.For(CliResponse.Fail(CliErrorCodes.ClipboardBusy, "busy")));
+        Assert.Equal(CliExitCodes.Unavailable, CliExitCodes.For(CliResponse.Fail(CliErrorCodes.Unavailable, "off")));
         Assert.Equal("1.5 KB", CliOutput.FormatBytes(1536));
     }
 }

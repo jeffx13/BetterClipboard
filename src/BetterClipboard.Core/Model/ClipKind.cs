@@ -1,15 +1,6 @@
 namespace BetterClipboard.Core.Model;
 
-/// <summary>
-/// The primary presentation category of a clip, decided once at capture time by
-/// <see cref="Content.ContentClassifier"/> and persisted as an integer.
-/// </summary>
-/// <remarks>
-/// The numeric values are stored in SQLite (<c>clips.kind</c>); never renumber existing members, only
-/// append new ones, or previously stored history will be mis-rendered. The kind drives the card template,
-/// the filter tabs and the "paste as plain text" affordance — it does <b>not</b> limit which formats are
-/// replayed on paste (all stored formats are).
-/// </remarks>
+/// <summary>Stored as numbers: append only, never renumber.</summary>
 public enum ClipKind
 {
     /// <summary>Plain text without richer formats.</summary>
@@ -27,6 +18,5 @@ public enum ClipKind
     /// <summary>A bitmap (DIB/DIBV5/PNG) without accompanying text.</summary>
     Image = 4,
 
-    /// <summary>A file-drop list (<c>CF_HDROP</c>), e.g. files copied in Explorer.</summary>
     Files = 5,
 }

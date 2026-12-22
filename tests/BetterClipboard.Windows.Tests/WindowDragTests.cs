@@ -2,17 +2,8 @@ using BetterClipboard.Windows.Input;
 
 namespace BetterClipboard.Windows.Tests;
 
-/// <summary>
-/// Tests for dragging the flyout by its background: the tracker's threshold, arithmetic and cancel
-/// point, and the pointer-position lookup's failure mode.
-/// </summary>
 public sealed class WindowDragTests
 {
-    /// <summary>
-    /// Within the threshold nothing moves (a click stays a click). Past it the window follows the pointer's
-    /// full offset from the press, with no jump by the threshold amount, and keeps following even when the
-    /// pointer comes back inside the threshold.
-    /// </summary>
     [Fact]
     public void Tracker_FollowsPastThreshold()
     {
@@ -51,10 +42,6 @@ public sealed class WindowDragTests
         Assert.False(tracker.End());
     }
 
-    /// <summary>
-    /// A pointer id Windows has no frame for yields "unknown", so the flyout starts no drag instead of
-    /// guessing a position; the cursor itself is always readable on the interactive desktop.
-    /// </summary>
     [Fact]
     public void ScreenPointer_UnknownPointerIsUnknown()
     {

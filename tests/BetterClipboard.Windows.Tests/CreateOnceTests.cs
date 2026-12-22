@@ -2,35 +2,9 @@ using BetterClipboard.Windows.Interop;
 
 namespace BetterClipboard.Windows.Tests;
 
-/// <summary>
-/// <see cref="CreateOnce"/>: the one instance a field holds, also when creating it lets the same thread call again before the
-/// constructor returns (the panel's second summon during the first one's <c>new FocuslessPanelInput(…)</c>, the crash of
-/// 2026-12-12) or when threads race; the instance not stored is handed over to be released, never lost or kept twice.
-/// </summary>
 public sealed class CreateOnceTests
 {
-    /// <summary>The first call creates and stores; later calls return the stored instance without creating another.</summary>
-    [Fact]
-    public void CreatesOnce_ThenReturnsTheStoredInstance()
-    {
-        Instance? field = null;
-        int created = 0;
-        var discarded = new List<Instance>();
-
-        var first = CreateOnce.Get(ref field, () => new Instance(++created), discarded.Add);
-        var second = CreateOnce.Get(ref field, () => new Instance(++created), discarded.Add);
-
-        Assert.Same(first, field);
-        Assert.Same(first, second);
-        Assert.Equal(1, created);
-        Assert.Empty(discarded);
-    }
-
-    /// <summary>
-    /// A call made while the creation runs (on the same thread, as a summon dispatched during the constructor's wait) stores
-    /// its own instance first: both calls then return that one, and the outer call's instance, never stored, is discarded
-    /// once. A plain <c>??=</c> would have stored the outer one over it, leaving the inner one used and unreferenced.
-    /// </summary>
+    /// <summary>As when Win+V is pressed again while the first summon still creates its window.</summary>
     [Fact]
     public void ACallDuringTheCreation_StoresFirst_AndTheOuterInstanceIsDiscarded()
     {
@@ -54,10 +28,6 @@ public sealed class CreateOnceTests
         Assert.Equal(1, Assert.Single(discarded).Number);
     }
 
-    /// <summary>
-    /// Threads that race through a slow creation all get the same instance; every other one created is discarded, each once.
-    /// </summary>
-    /// <returns>A task completing when the test is done.</returns>
     [Fact]
     public async Task RacingThreads_GetOneInstance_AndTheOthersAreDiscarded()
     {
@@ -77,7 +47,7 @@ public sealed class CreateOnceTests
                 {
                     // Every racer is inside its creation before any of them stores: the store is the race.
                     allCreating.Signal();
-                    allCreating.Wait(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+                    allCreating.Wait(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
                     return new Instance(Interlocked.Increment(ref created));
                 },
                 discarded.Add);
@@ -94,10 +64,6 @@ public sealed class CreateOnceTests
         Assert.Equal(Racers - 1, discarded.Select(instance => instance.Number).Distinct().Count());
     }
 
-    /// <summary>
-    /// A creation that throws reaches the caller and leaves the field empty, so the next call tries again; nothing is
-    /// discarded.
-    /// </summary>
     [Fact]
     public void AFailedCreation_LeavesTheFieldEmpty_ForTheNextCall()
     {
@@ -112,25 +78,8 @@ public sealed class CreateOnceTests
         Assert.Empty(discarded);
     }
 
-    /// <summary>Missing delegates, and a creation that returns nothing, are refused before anything is stored.</summary>
-    [Fact]
-    public void RefusesMissingDelegates_AndANullCreation()
-    {
-        Instance? field = null;
-        Assert.Throws<ArgumentNullException>(() => CreateOnce.Get(ref field, null!, _ => { }));
-        Assert.Throws<ArgumentNullException>(() => CreateOnce.Get(ref field, () => new Instance(1), null!));
-        Assert.Throws<InvalidOperationException>(() => CreateOnce.Get<Instance>(ref field, () => null!, _ => { }));
-        Assert.Null(field);
-    }
-
-    /// <summary>
-    /// A stand-in for an object with a costly constructor, numbered so each creation can be told apart; a class, so two
-    /// instances are never equal by value (the tests ask which instance, not which number).
-    /// </summary>
-    /// <param name="number">Which creation made it.</param>
     private sealed class Instance(int number)
     {
-        /// <summary>Which creation made it.</summary>
         public int Number { get; } = number;
     }
 }

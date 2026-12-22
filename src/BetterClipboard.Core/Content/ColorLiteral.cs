@@ -3,23 +3,9 @@ using System.Text.RegularExpressions;
 
 namespace BetterClipboard.Core.Content;
 
-/// <summary>
-/// Recognizes a clip that is exactly one color literal (<c>#RGB</c>, <c>#RGBA</c>, <c>#RRGGBB</c>,
-/// <c>#AARRGGBB</c>, <c>rgb(r,g,b)</c>, <c>rgba(r,g,b,a)</c>) so the UI can render a swatch.
-/// </summary>
-/// <remarks>
-/// Eight-digit hex is ambiguous between CSS (<c>#RRGGBBAA</c>) and XAML/Android (<c>#AARRGGBB</c>);
-/// we follow XAML because BetterClipboard's audience copies from Windows tooling. A wrong guess only
-/// affects the swatch preview, never the pasted text.
-/// </remarks>
+/// <summary>Eight hex digits are read as XAML writes them, alpha first; CSS puts it last. That only matters for the color shown.</summary>
 public static partial class ColorLiteral
 {
-    /// <summary>
-    /// Tries to parse <paramref name="text"/> as a single color literal (surrounding whitespace allowed).
-    /// </summary>
-    /// <param name="text">Candidate text; long or multi-line text is rejected quickly.</param>
-    /// <param name="color">The parsed color as ARGB bytes; default when parsing fails.</param>
-    /// <returns><see langword="true"/> when the whole text is one color literal.</returns>
     public static bool TryParse(string? text, out (byte A, byte R, byte G, byte B) color)
     {
         color = default;
@@ -82,26 +68,15 @@ public static partial class ColorLiteral
         return true;
     }
 
-    /// <summary>Expands one hex digit to a full byte (<c>a</c> → <c>0xAA</c>).</summary>
-    /// <param name="c">A hex digit already validated by the regex.</param>
-    /// <returns>The doubled nibble.</returns>
     private static byte Nibble(char c)
     {
         int v = Convert.ToInt32(c.ToString(), 16);
         return (byte)((v << 4) | v);
     }
 
-    /// <summary>Parses two hex digits at <paramref name="index"/>.</summary>
-    /// <param name="digits">Validated hex digits.</param>
-    /// <param name="index">Offset of the first digit.</param>
-    /// <returns>The byte value.</returns>
     private static byte Byte(string digits, int index) =>
         byte.Parse(digits.AsSpan(index, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
 
-    /// <summary>Parses a decimal 0–255 color channel.</summary>
-    /// <param name="value">Digits captured by the regex.</param>
-    /// <param name="channel">The channel value when in range.</param>
-    /// <returns><see langword="true"/> when the value is within 0–255.</returns>
     private static bool TryChannel(string value, out byte channel) =>
         byte.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out channel);
 

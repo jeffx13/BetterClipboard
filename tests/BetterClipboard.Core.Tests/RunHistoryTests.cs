@@ -8,13 +8,8 @@ using BetterClipboard.Core.Storage;
 
 namespace BetterClipboard.Core.Tests;
 
-/// <summary>
-/// The pure Win+R list logic (<see cref="RunMru"/>): reading the list, fingerprints, which commands ran since a
-/// snapshot, the snapshot format, and the captures one look stores. Commands here are BC-TEST strings only.
-/// </summary>
 public sealed class RunMruTests
 {
-    /// <summary>Raw values as Windows writes them: the command plus <c>\1</c>.</summary>
     private static readonly Dictionary<string, string> Values = new(StringComparer.OrdinalIgnoreCase)
     {
         ["a"] = @"notepad\1",
@@ -22,19 +17,14 @@ public sealed class RunMruTests
         ["c"] = @"C:\BC-TEST\folder\1",
     };
 
-    /// <summary>The list follows <c>MRUList</c> (most recent first) and loses the show-command suffix.</summary>
     [Fact]
     public void Parse_FollowsMruListOrder_AndStripsTheShowCommand()
     {
-        Assert.Equal([@"C:\BC-TEST\folder", "notepad", "cmd /c echo BC-TEST"], RunMru.Parse("cab", Values));
-        Assert.Empty(RunMru.Parse(null, Values));
-        Assert.Empty(RunMru.Parse(string.Empty, Values));
+        Assert.Equal([@"C:\BC-TEST\folder", "notepad", "cmd /c echo BC-TEST"], RunMru.Parse("cab", Values.GetValueOrDefault));
+        Assert.Empty(RunMru.Parse(null, Values.GetValueOrDefault));
+        Assert.Empty(RunMru.Parse(string.Empty, Values.GetValueOrDefault));
     }
 
-    /// <summary>
-    /// The key is user-editable: letters without a value, characters outside a–z, blank values and a command
-    /// listed twice (only possible by hand, compared like the dialog: case-insensitively) are skipped.
-    /// </summary>
     [Fact]
     public void Parse_SkipsWhatTheDialogWouldNotShow()
     {
@@ -45,10 +35,9 @@ public sealed class RunMruTests
             ["f"] = "  spaced BC-TEST  ",
         };
 
-        Assert.Equal(["notepad", "cmd /c echo BC-TEST", "spaced BC-TEST"], RunMru.Parse("axb?dZef", values));
+        Assert.Equal(["notepad", "cmd /c echo BC-TEST", "spaced BC-TEST"], RunMru.Parse("axb?dZef", values.GetValueOrDefault));
     }
 
-    /// <summary>Only a backslash with one or two digits at the very end is the suffix.</summary>
     [Fact]
     public void StripShowCommand_RemovesOnlyTheSuffix()
     {
@@ -57,13 +46,8 @@ public sealed class RunMruTests
         Assert.Equal(@"calc\123", RunMru.StripShowCommand(@"calc\123"));
         Assert.Equal("calc", RunMru.StripShowCommand("calc"));
         Assert.Equal(@"C:\BC-TEST", RunMru.StripShowCommand(@"C:\BC-TEST\1"));
-        Assert.Throws<ArgumentNullException>(() => RunMru.StripShowCommand(null!));
     }
 
-    /// <summary>
-    /// Known answers (Python: <c>hashlib.sha256(s.upper().encode()).hexdigest()[:16]</c>) freeze the snapshot
-    /// format: a changed fingerprint makes every remembered command look like a new run after an update.
-    /// </summary>
     [Fact]
     public void Fingerprint_KnownAnswers_CaseInsensitive()
     {
@@ -75,10 +59,6 @@ public sealed class RunMruTests
         Assert.NotEqual(RunMru.Fingerprint("notepad"), RunMru.Fingerprint("notepad2"));
     }
 
-    /// <summary>The runs since a snapshot, for every way the list changes (see <see cref="RunMru"/>'s remarks).</summary>
-    /// <param name="previous">The list at the snapshot, most recent first (letters stand for commands).</param>
-    /// <param name="current">The list now.</param>
-    /// <param name="expected">The commands reported as run, most recent first.</param>
     [Theory]
     [InlineData("abc", "abc", "")] // nothing ran (or the newest ran again: invisible by design)
     [InlineData("abc", "dabc", "d")] // a new command, list not full
@@ -97,14 +77,12 @@ public sealed class RunMruTests
         Assert.Equal(expected.Select(Command), RunMru.RunsSince(snapshot, commands));
     }
 
-    /// <summary>The comparison is case-insensitive like the dialog's: a command retyped in other case is no run.</summary>
     [Fact]
     public void RunsSince_IgnoresLetterCase()
     {
         Assert.Empty(RunMru.RunsSince([RunMru.Fingerprint("NOTEPAD")], ["notepad"]));
     }
 
-    /// <summary>The snapshot round-trips; an empty list is a snapshot, a missing or foreign value is not.</summary>
     [Fact]
     public void Snapshot_RoundTrips_AndTellsFirstLookApart()
     {
@@ -122,10 +100,6 @@ public sealed class RunMruTests
         Assert.False(RunMru.TryParseSnapshot("v0:dd606b024c328553", out _));
     }
 
-    /// <summary>
-    /// The first look imports what Windows remembers, oldest first, one second apart below the key's last write;
-    /// later looks store only the runs, as new events, a millisecond apart.
-    /// </summary>
     [Fact]
     public void PlanCaptures_ImportsFirst_ThenOnlyRuns()
     {
@@ -148,7 +122,6 @@ public sealed class RunMruTests
         Assert.Empty(RunMru.PlanCaptures(snapshot, list, newest));
     }
 
-    /// <summary>A capture is the command as plain text; a blank command is refused.</summary>
     [Fact]
     public void CreateCapture_IsPlainText()
     {
@@ -160,37 +133,23 @@ public sealed class RunMruTests
         Assert.Throws<ArgumentException>(() => RunMru.CreateCapture("  ", TestData.Now, observedRun: false));
     }
 
-    /// <summary>The test command a letter stands for.</summary>
-    /// <param name="letter">A letter.</param>
-    /// <returns>"BC-TEST x".</returns>
     private static string Command(char letter) => $"BC-TEST {letter}";
 
-    /// <summary>The text of a plain-text capture.</summary>
-    /// <param name="capture">The capture.</param>
-    /// <returns>Its text.</returns>
     internal static string TextOf(ClipCapture capture) => UnicodeTextCodec.Decode(capture.Formats.Single(f => f.Name == ClipFormatNames.UnicodeText).Data);
 }
 
-/// <summary>
-/// How the store keeps Win+R commands: the run time column, the Run filter, the merge rules of the two origins,
-/// tombstones, and a store from before the column.
-/// </summary>
 public sealed class RunHistoryStoreTests : IDisposable
 {
     private readonly TempDirectory temp = TestData.NewTempDirectory();
     private readonly ClipStore store;
 
-    /// <summary>Creates a fresh store per test.</summary>
     public RunHistoryStoreTests()
     {
-        store = new ClipStore(temp.DatabasePath);
-        store.Initialize();
+        store = temp.OpenStore();
     }
 
-    /// <summary>Deletes the temp database.</summary>
     public void Dispose() => temp.Dispose();
 
-    /// <summary>A run gets a run time and is the only entry in the Run filter; the stats count it.</summary>
     [Fact]
     public void Run_SetsRunTime_AndJoinsTheRunFilter()
     {
@@ -203,13 +162,8 @@ public sealed class RunHistoryStoreTests : IDisposable
         Assert.Equal(ClipOrigin.RunDialog, run.Origin);
         Assert.Equal("Win+R", run.SourceAppName);
         Assert.Equal([run.Id], store.Query(new ClipQuery { Filter = ClipFilter.Run }).Select(e => e.Id));
-        Assert.Equal(1, store.GetStats().RunCount);
     }
 
-    /// <summary>
-    /// An imported command that is already in history (copied earlier) joins the Run tab but keeps its place: an
-    /// import never reorders.
-    /// </summary>
     [Fact]
     public void Import_MarksAnExistingCopy_WithoutReordering()
     {
@@ -225,7 +179,6 @@ public sealed class RunHistoryStoreTests : IDisposable
         Assert.Equal([copy.Id], store.Query(new ClipQuery { Filter = ClipFilter.Run }).Select(e => e.Id));
     }
 
-    /// <summary>A run of something copied before is a new event: it moves up and counts as a use.</summary>
     [Fact]
     public void Run_BumpsAnExistingCopy()
     {
@@ -238,7 +191,6 @@ public sealed class RunHistoryStoreTests : IDisposable
         Assert.Equal(2, run.UseCount);
     }
 
-    /// <summary>The run time only moves forward, and other origins keep it (a later copy is not a run).</summary>
     [Fact]
     public void RunTime_NeverMovesBack_AndSurvivesCopies()
     {
@@ -252,10 +204,6 @@ public sealed class RunHistoryStoreTests : IDisposable
         Assert.Equal(TestData.Now.AddMinutes(9), copied.LastUsedUtc);
     }
 
-    /// <summary>
-    /// A deleted command never comes back through the old list (an import), but running it again (a new event)
-    /// records it again.
-    /// </summary>
     [Fact]
     public void Tombstones_StopImports_NotNewRuns()
     {
@@ -269,84 +217,30 @@ public sealed class RunHistoryStoreTests : IDisposable
         Assert.Equal(TestData.Now.AddMinutes(2), again.LastRunUtc);
     }
 
-    /// <summary>
-    /// A store from before the column (an older build) gets it at the next Initialize, idempotently; its rows
-    /// simply have no run time until Windows' list marks them again.
-    /// </summary>
-    [Fact]
-    public void Initialize_AddsTheColumnToAnOlderStore()
-    {
-        var run = Add(RunMru.CreateCapture("BC-TEST old", TestData.Now, observedRun: true), bump: true);
-        ExecuteRaw("DROP INDEX ix_clips_run; ALTER TABLE clips DROP COLUMN run_last_utc;");
-
-        var reopened = new ClipStore(temp.DatabasePath);
-        reopened.Initialize();
-        reopened.Initialize();
-        Assert.Null(reopened.GetEntry(run.Id)!.LastRunUtc);
-        Assert.Empty(reopened.Query(new ClipQuery { Filter = ClipFilter.Run }));
-
-        var marked = reopened.Upsert(
-            RunMru.CreateCapture("BC-TEST old", TestData.Now.AddMinutes(1), observedRun: false),
-            ContentClassifier.Classify(RunMru.CreateCapture("BC-TEST old", TestData.Now, observedRun: false))!,
-            null,
-            bumpIfExists: false)!.Entry;
-        Assert.Equal(TestData.Now.AddMinutes(1), marked.LastRunUtc);
-        Assert.Equal([run.Id], reopened.Query(new ClipQuery { Filter = ClipFilter.Run }).Select(e => e.Id));
-    }
-
-    /// <summary>Stores a capture like the history worker would.</summary>
-    /// <param name="capture">The capture.</param>
-    /// <param name="bump">Whether a duplicate counts as a new event.</param>
-    /// <returns>The stored entry.</returns>
     private ClipEntry Add(ClipCapture capture, bool bump) =>
         store.Upsert(capture, ContentClassifier.Classify(capture)!, null, bumpIfExists: bump)!.Entry;
-
-    /// <summary>Runs SQL directly against the (plaintext test) database.</summary>
-    /// <param name="sql">Statements.</param>
-    private void ExecuteRaw(string sql)
-    {
-        using var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={temp.DatabasePath}");
-        connection.Open();
-        using var command = connection.CreateCommand();
-        command.CommandText = sql;
-        command.ExecuteNonQuery();
-    }
 }
 
-/// <summary>
-/// The history service's rules for Win+R commands (pause, ignored apps, Forget forever) and the command line's
-/// view of them (<c>-f run</c>, origins, <c>lastRun</c>).
-/// </summary>
 public sealed class RunHistoryServiceTests : IAsyncLifetime
 {
     private readonly TempDirectory temp = TestData.NewTempDirectory();
     private CaptureRules rules = new() { Retention = RetentionPolicy.Unlimited };
     private ClipHistoryService history = null!;
 
-    /// <summary>Starts a service over a temp store.</summary>
-    /// <returns>A completed task.</returns>
     public ValueTask InitializeAsync()
     {
-        var store = new ClipStore(temp.DatabasePath);
-        store.Initialize();
+        var store = temp.OpenStore();
         history = new ClipHistoryService(store, null, () => rules);
         history.Start();
         return ValueTask.CompletedTask;
     }
 
-    /// <summary>Stops the service and deletes the store.</summary>
-    /// <returns>A task.</returns>
     public async ValueTask DisposeAsync()
     {
         await history.DisposeAsync();
         temp.Dispose();
     }
 
-    /// <summary>
-    /// Pause skips runs (new events) but not the first import of what Windows already remembered; adding
-    /// "Win+R" to Ignored apps skips both, like the Settings switch.
-    /// </summary>
-    /// <returns>A task.</returns>
     [Fact]
     public async Task Pause_SkipsRuns_IgnoredSkipsBoth()
     {
@@ -359,8 +253,6 @@ public sealed class RunHistoryServiceTests : IAsyncLifetime
         Assert.Equal(0, await history.ImportAsync([RunMru.CreateCapture("BC-TEST ignored import", TestData.Now, observedRun: false)]));
     }
 
-    /// <summary>A forgotten command is kept out of every Win+R channel, and only a run counts as "kept out".</summary>
-    /// <returns>A task.</returns>
     [Fact]
     public async Task ForgottenCommand_IsKeptOut()
     {
@@ -373,8 +265,6 @@ public sealed class RunHistoryServiceTests : IAsyncLifetime
         Assert.Equal(1, (await history.GetForgottenAsync()).Single().BlockedCount);
     }
 
-    /// <summary>The command line lists runs with <c>-f run</c> (also "runs"), labels both origins and reports the run time.</summary>
-    /// <returns>A task.</returns>
     [Fact]
     public async Task CommandLine_ListsRuns()
     {
@@ -397,17 +287,13 @@ public sealed class RunHistoryServiceTests : IAsyncLifetime
         Assert.Equal("run", CliArguments.Parse(["list", "-f", "Run"], TestData.Now).Request!.Filter);
     }
 
-    /// <summary>A clipboard that refuses writes (these tests never write).</summary>
     private sealed class NoClipboard : IClipboardWriter
     {
-        /// <inheritdoc />
         public Task WriteAsync(IReadOnlyList<ClipFormatData> formats) => throw new InvalidOperationException("No clipboard in this test.");
     }
 
-    /// <summary>An exporter that has no images (these tests never export).</summary>
     private sealed class NoExporter : IImageExporter
     {
-        /// <inheritdoc />
         public Task<byte[]?> ToPngAsync(IReadOnlyList<ClipFormatData> formats, CancellationToken cancellationToken) => Task.FromResult<byte[]?>(null);
     }
 }

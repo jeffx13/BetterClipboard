@@ -2,130 +2,81 @@ using System.Collections.Frozen;
 
 namespace BetterClipboard.Core.TextView;
 
-/// <summary>The lexer for programming and shell languages: one walk driven by a table per language (<see cref="LexerSpec"/>).</summary>
+/// <summary>Programming languages and shells: one walk, with a table for each language.</summary>
 public static partial class SyntaxHighlighter
 {
-    /// <summary>
-    /// How one programming or shell language is cut into tokens: its comments, strings, word lists and special forms.
-    /// One generic walk (<see cref="LexGeneric"/>) reads every language through its table.
-    /// </summary>
     private sealed class LexerSpec
     {
-        /// <summary>Markers that start a comment running to the end of the line (<c>//</c>, <c>#</c>, <c>--</c>).</summary>
         public string[] LineComments { get; init; } = [];
 
-        /// <summary>
-        /// Whether <c>#</c> starts a comment only at the start of a word (shells: <c>a#b</c> and <c>$#</c> are not comments).
-        /// </summary>
         public bool HashCommentAtWordStart { get; init; }
 
-        /// <summary>Comment markers with an end (<c>/* */</c>, PowerShell's <c>&lt;# #&gt;</c>).</summary>
         public (string Open, string Close)[] BlockComments { get; init; } = [];
 
-        /// <summary>The characters that delimit strings.</summary>
         public string Quotes { get; init; } = "\"'";
 
-        /// <summary>The escape character inside strings, or <c>'\0'</c> for none.</summary>
         public char Escape { get; init; } = '\\';
 
-        /// <summary>Whether two quotes in a row stand for one inside a string (SQL, PowerShell single quotes).</summary>
         public bool DoubledQuotes { get; init; }
 
-        /// <summary>Quotes whose strings may run over line breaks (JavaScript's and Go's backticks, shells' quotes).</summary>
         public string MultilineQuotes { get; init; } = string.Empty;
 
-        /// <summary>Whether <c>"""</c> and <c>'''</c> open strings that end at the same three quotes (Python, Kotlin, C# raw strings).</summary>
         public bool TripleQuotes { get; init; }
 
-        /// <summary>Letters that may stand right before a quote as part of the string (Python's <c>r f b u</c>, Rust's <c>b r</c>).</summary>
         public string StringPrefixes { get; init; } = string.Empty;
 
-        /// <summary>Whether C#'s verbatim strings exist: <c>@"…"</c> (and <c>$@"…"</c>), with doubled quotes and no escapes.</summary>
         public bool VerbatimStrings { get; init; }
 
-        /// <summary>Whether PowerShell's here-strings exist: <c>@"</c> … <c>"@</c> spanning lines.</summary>
         public bool HereStrings { get; init; }
 
-        /// <summary>The language's keywords.</summary>
         public FrozenSet<string> Keywords { get; init; } = FrozenSet<string>.Empty;
 
-        /// <summary>Built-in type names.</summary>
         public FrozenSet<string> Types { get; init; } = FrozenSet<string>.Empty;
 
-        /// <summary>Literal words (<c>true</c>, <c>null</c>, <c>None</c>).</summary>
         public FrozenSet<string> Literals { get; init; } = FrozenSet<string>.Empty;
 
-        /// <summary>Built-in functions and commands, colored as functions wherever they stand.</summary>
         public FrozenSet<string> Builtins { get; init; } = FrozenSet<string>.Empty;
 
-        /// <summary>Whether words are matched without regard to case (SQL, PowerShell, batch).</summary>
         public bool CaseInsensitive { get; init; }
 
-        /// <summary>Sigils that start a variable (<c>$</c> in PowerShell, shells, PHP; <c>@</c> in Ruby).</summary>
         public string VariableSigils { get; init; } = string.Empty;
 
-        /// <summary>The character that starts an annotation or decorator (<c>@</c>), or <c>'\0'</c>.</summary>
         public char AnnotationSigil { get; init; }
 
-        /// <summary>Whether a <c>#</c> at the start of a line is a preprocessor line (C, C++, C#).</summary>
         public bool HashPreprocessor { get; init; }
 
-        /// <summary>Whether Rust's attributes exist: <c>#[…]</c> and <c>#![…]</c>.</summary>
         public bool RustAttributes { get; init; }
 
-        /// <summary>Whether a PascalCase word is colored as a type (languages that name their types so).</summary>
         public bool PascalCaseTypes { get; init; }
 
-        /// <summary>Whether a word followed by <c>(</c> is colored as a function.</summary>
         public bool CallsAreFunctions { get; init; }
 
-        /// <summary>Whether a word followed by <c>!</c> is a macro call, colored as a function (Rust).</summary>
         public bool BangMacros { get; init; }
 
-        /// <summary>
-        /// PowerShell's forms: <c>Verb-Noun</c> commands are functions, <c>-Name</c> parameters are attribute names (and
-        /// <c>-eq</c>-like operators keywords), <c>[TypeName]</c> is a type, <c>$true</c>/<c>$false</c>/<c>$null</c> are literals.
-        /// </summary>
         public bool PowerShellForms { get; init; }
 
-        /// <summary>Whether the first word of each command (line start, after <c>|</c>, <c>;</c>, <c>&amp;&amp;</c>, …) is a function (shells, batch).</summary>
         public bool CommandWords { get; init; }
 
-        /// <summary>
-        /// Batch's forms: <c>REM</c> and <c>::</c> comments at a command's start, <c>%VAR%</c>, <c>%~dp0</c>, <c>%%i</c> and
-        /// <c>!VAR!</c> variables, and <c>:label</c> lines.
-        /// </summary>
         public bool BatchForms { get; init; }
 
-        /// <summary>Whether Ruby's symbols (<c>:name</c>) and instance variables (<c>@x</c>, <c>@@x</c>) are colored.</summary>
         public bool RubyForms { get; init; }
 
-        /// <summary>Whether Rust's lifetimes (<c>'a</c>) are told apart from character literals (<c>'a'</c>).</summary>
         public bool Lifetimes { get; init; }
 
-        /// <summary>Whether PHP's <c>&lt;?php</c> and <c>?&gt;</c> are preprocessor marks.</summary>
         public bool PhpTags { get; init; }
     }
 
-    /// <summary>Makes a word set from space-separated words.</summary>
-    /// <param name="words">The words.</param>
-    /// <param name="ignoreCase">Whether the set matches without regard to case.</param>
-    /// <returns>The frozen set.</returns>
     private static FrozenSet<string> Words(string words, bool ignoreCase = false) =>
         words.Split(' ', StringSplitOptions.RemoveEmptyEntries).ToFrozenSet(ignoreCase ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
 
-    /// <summary>The C-like lexer settings shared by C#, Java, Kotlin, JavaScript, TypeScript, Go, Rust and C/C++.</summary>
     private static readonly string[] SlashComments = ["//"];
 
-    /// <summary>The <c>/* */</c> block comment.</summary>
     private static readonly (string, string)[] SlashStarComments = [("/*", "*/")];
 
-    /// <summary>JavaScript's keywords, shared by TypeScript.</summary>
     private const string JavaScriptKeywords =
         "break case catch class const continue debugger default delete do else export extends finally for function if import in " +
         "instanceof let new return super switch this throw try typeof var void while with yield async await of static get set from as";
 
-    /// <summary>The tables of the languages the generic lexer reads, built once.</summary>
     private static readonly FrozenDictionary<TextLanguage, LexerSpec> Specs = new Dictionary<TextLanguage, LexerSpec>
     {
         [TextLanguage.CSharp] = new()
@@ -364,25 +315,13 @@ public static partial class SyntaxHighlighter
         },
     }.ToFrozenDictionary();
 
-    /// <summary>The PowerShell operators spelled as dashed words; they are keywords, not parameters.</summary>
     private static readonly FrozenSet<string> PowerShellOperators = Words(
         "-eq -ne -gt -ge -lt -le -like -notlike -match -notmatch -replace -contains -notcontains -in -notin -and -or -not -xor " +
         "-band -bor -bxor -bnot -shl -shr -is -isnot -as -split -join -f -ieq -ine -ilike -imatch -ireplace -ceq -cne -clike -cmatch -creplace",
         ignoreCase: true);
 
-    /// <summary>The table the generic lexer reads for a language, or <see langword="null"/> for a language it does not read.</summary>
-    /// <param name="language">The language.</param>
-    /// <returns>Its table.</returns>
     private static LexerSpec? SpecOf(TextLanguage language) => Specs.GetValueOrDefault(language);
 
-    /// <summary>
-    /// Colors a programming or shell language through its table: comments, strings, numbers, words (keywords, types,
-    /// literals, built-ins, calls, PascalCase types), variables, annotations and preprocessor lines.
-    /// </summary>
-    /// <param name="text">The text.</param>
-    /// <param name="limit">Where the colored part ends.</param>
-    /// <param name="spec">The language's table.</param>
-    /// <param name="sink">Receives the tokens.</param>
     private static void LexGeneric(string text, int limit, LexerSpec spec, TokenSink sink)
     {
         bool lineStart = true;    // nothing but blanks since the line's start
@@ -412,18 +351,6 @@ public static partial class SyntaxHighlighter
         }
     }
 
-    /// <summary>
-    /// Colors the one token starting at <paramref name="i"/> (see <see cref="LexGeneric"/>), or none when the character
-    /// there is plain text, and says where the walk goes on.
-    /// </summary>
-    /// <param name="text">The text.</param>
-    /// <param name="i">The token's first character (not a blank).</param>
-    /// <param name="limit">Where the colored part ends.</param>
-    /// <param name="spec">The language's table.</param>
-    /// <param name="sink">Receives the token.</param>
-    /// <param name="lineStart">Whether only blanks precede it on its line.</param>
-    /// <param name="commandStart">Whether a command starts here (shells); updated for the next token.</param>
-    /// <returns>The index just past the token; <paramref name="i"/> + 1 at least.</returns>
     private static int LexGenericToken(string text, int i, int limit, LexerSpec spec, TokenSink sink, bool lineStart, ref bool commandStart)
     {
         char c = text[i];
@@ -529,8 +456,7 @@ public static partial class SyntaxHighlighter
             return LexWord(text, i, limit, spec, sink, ref commandStart);
         }
 
-        // Command separators start a new command in shells and batch files; any other character (the "[" of a test, the
-        // dash of an option) ends the command position, so "-f" after "if [" is not taken for a command.
+        // These start a new command; any other character ends the place for one, so that "-f" in "if [ -f" is none.
         if (spec.CommandWords)
         {
             commandStart = c is '|' or ';' or '&' or '(' or '`' or '{';
@@ -539,17 +465,6 @@ public static partial class SyntaxHighlighter
         return i + 1;
     }
 
-    /// <summary>
-    /// Colors a word: a keyword, a literal, a type, a built-in, a command, a call, a macro or a PascalCase type, in that
-    /// order; any other word is plain text.
-    /// </summary>
-    /// <param name="text">The text.</param>
-    /// <param name="i">The word's first character.</param>
-    /// <param name="limit">Where the colored part ends.</param>
-    /// <param name="spec">The language's table.</param>
-    /// <param name="sink">Receives the token.</param>
-    /// <param name="commandStart">Whether a command starts here; cleared unless the word is a keyword that leads one (<c>then</c>, <c>do</c>, <c>sudo</c>).</param>
-    /// <returns>The index just past the word.</returns>
     private static int LexWord(string text, int i, int limit, LexerSpec spec, TokenSink sink, ref bool commandStart)
     {
         int end = i + 1;
@@ -601,23 +516,13 @@ public static partial class SyntaxHighlighter
         return end;
     }
 
-    /// <summary>Shell keywords after which the next word starts a command (<c>then ls</c>, <c>do echo</c>).</summary>
     private static readonly string[] CommandLeadingKeywords = ["then", "do", "else", "elif", "if", "while", "until", "time", "exec"];
 
-    /// <summary>Commands that run the command after them (<c>sudo apt-get</c>), whose next word is colored as a command too.</summary>
     private static readonly string[] CommandPrefixWords = ["sudo", "nohup", "env", "xargs", "exec", "time", "watch", "doas"];
 
-    /// <summary>Whether a word set holds a word given as a span, without making a string of it.</summary>
-    /// <param name="set">The set (ordinal, or ordinal ignoring case).</param>
-    /// <param name="word">The word.</param>
-    /// <returns><see langword="true"/> when the set holds it.</returns>
     private static bool Has(FrozenSet<string> set, ReadOnlySpan<char> word) =>
         set.Count > 0 && set.GetAlternateLookup<ReadOnlySpan<char>>().Contains(word);
 
-    /// <summary>Whether a word equals one of a few words, ignoring case.</summary>
-    /// <param name="word">The word.</param>
-    /// <param name="words">The candidates.</param>
-    /// <returns><see langword="true"/> on a match.</returns>
     private static bool IsAny(ReadOnlySpan<char> word, string[] words)
     {
         foreach (var candidate in words)
@@ -631,9 +536,6 @@ public static partial class SyntaxHighlighter
         return false;
     }
 
-    /// <summary>Whether a word is PascalCase: an upper-case letter first, a lower-case letter somewhere after it (so <c>URL</c> and <c>MAX</c> are not).</summary>
-    /// <param name="word">The word.</param>
-    /// <returns><see langword="true"/> for PascalCase.</returns>
     private static bool IsPascalCase(ReadOnlySpan<char> word)
     {
         if (word.Length < 2 || !char.IsUpper(word[0]))
@@ -652,16 +554,6 @@ public static partial class SyntaxHighlighter
         return false;
     }
 
-    /// <summary>
-    /// Colors a string that starts at <paramref name="i"/>: with a prefix (Python's <c>f"…"</c>, Rust's <c>r"…"</c>, C#'s
-    /// <c>$@"…"</c>), triple-quoted, verbatim, a PowerShell here-string, or plain; Rust's lifetimes are left out.
-    /// </summary>
-    /// <param name="text">The text.</param>
-    /// <param name="i">Where a string may start.</param>
-    /// <param name="limit">Where the colored part ends.</param>
-    /// <param name="spec">The language's table.</param>
-    /// <param name="sink">Receives the token.</param>
-    /// <returns>The index just past the string, or 0 when no string starts here.</returns>
     private static int LexStringStart(string text, int i, int limit, LexerSpec spec, TokenSink sink)
     {
         int quoteAt = i;
@@ -742,16 +634,6 @@ public static partial class SyntaxHighlighter
         return stringEnd;
     }
 
-    /// <summary>
-    /// Colors a variable that starts with a sigil: <c>$name</c>, <c>${…}</c>, PowerShell's <c>$env:PATH</c> and
-    /// <c>$true</c> (a literal), shells' <c>$1</c>, <c>$?</c>, <c>$@</c>.
-    /// </summary>
-    /// <param name="text">The text.</param>
-    /// <param name="i">The sigil.</param>
-    /// <param name="limit">Where the colored part ends.</param>
-    /// <param name="spec">The language's table.</param>
-    /// <param name="sink">Receives the token.</param>
-    /// <returns>The index just past the variable, or 0 when the sigil starts none (a lone <c>$</c>).</returns>
     private static int LexVariable(string text, int i, int limit, LexerSpec spec, TokenSink sink)
     {
         if (i + 1 >= limit)
@@ -791,16 +673,6 @@ public static partial class SyntaxHighlighter
         return wordEnd;
     }
 
-    /// <summary>
-    /// Colors PowerShell's own forms at <paramref name="i"/>: a <c>-Parameter</c> or a <c>-eq</c>-like operator, a
-    /// <c>[TypeName]</c>, and a <c>Verb-Noun</c> command.
-    /// </summary>
-    /// <param name="text">The text.</param>
-    /// <param name="i">The token's first character.</param>
-    /// <param name="limit">Where the colored part ends.</param>
-    /// <param name="sink">Receives the token.</param>
-    /// <param name="commandStart">Unused by PowerShell's forms; kept false after one.</param>
-    /// <returns>The index just past the form, or 0 when none starts here.</returns>
     private static int LexPowerShellForm(string text, int i, int limit, TokenSink sink, ref bool commandStart)
     {
         char c = text[i];
@@ -865,18 +737,6 @@ public static partial class SyntaxHighlighter
         return 0;
     }
 
-    /// <summary>
-    /// Colors batch's own forms at <paramref name="i"/>: <c>REM</c> and <c>::</c> comments where a command starts, a
-    /// <c>:label</c> line, <c>%VAR%</c>, <c>%~dp0</c>, <c>%%i</c>, <c>%1</c> and <c>!VAR!</c> variables, and the <c>@</c>
-    /// before a command.
-    /// </summary>
-    /// <param name="text">The text.</param>
-    /// <param name="i">The token's first character.</param>
-    /// <param name="limit">Where the colored part ends.</param>
-    /// <param name="sink">Receives the token.</param>
-    /// <param name="lineStart">Whether only blanks precede it on its line.</param>
-    /// <param name="commandStart">Whether a command starts here.</param>
-    /// <returns>The index just past the form, or 0 when none starts here.</returns>
     private static int LexBatchForm(string text, int i, int limit, TokenSink sink, bool lineStart, bool commandStart)
     {
         char c = text[i];
@@ -961,12 +821,6 @@ public static partial class SyntaxHighlighter
         return 0;
     }
 
-    /// <summary>Colors Ruby's symbols (<c>:name</c>, not <c>::</c>) and instance and class variables (<c>@x</c>, <c>@@x</c>).</summary>
-    /// <param name="text">The text.</param>
-    /// <param name="i">The token's first character.</param>
-    /// <param name="limit">Where the colored part ends.</param>
-    /// <param name="sink">Receives the token.</param>
-    /// <returns>The index just past the form, or 0 when none starts here.</returns>
     private static int LexRubyForm(string text, int i, int limit, TokenSink sink)
     {
         char c = text[i];
@@ -1001,11 +855,6 @@ public static partial class SyntaxHighlighter
         return 0;
     }
 
-    /// <summary>Finds the end of a bracketed group (<c>[…]</c>, nested), as Rust's attributes need.</summary>
-    /// <param name="text">The text.</param>
-    /// <param name="open">The opening bracket's index, or -1.</param>
-    /// <param name="limit">Where the colored part ends.</param>
-    /// <returns>The index just past the closing bracket, or the line's end when it does not close.</returns>
     private static int ScanBracketed(string text, int open, int limit)
     {
         if (open < 0)

@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="BetterClipboard.App.Panel.PanelItemView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:l="using:BetterClipboard.App.Localization">
+    <StackPanel>
+        <TextBlock x:Name="Heading" Margin="12,10,12,4" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" AutomationProperties.HeadingLevel="Level2" />
+        <Grid x:Name="Body" Background="Transparent" Tapped="Body_Tapped" RightTapped="Body_RightTapped" PointerEntered="Body_PointerMoved" PointerMoved="Body_PointerMoved">
+            <Border x:Name="SelectedBack" CornerRadius="6" Background="{ThemeResource SubtleFillColorSecondaryBrush}" Visibility="Collapsed">
+                <Border Width="3" Height="22" HorizontalAlignment="Left" CornerRadius="1.5" Background="{ThemeResource AccentFillColorDefaultBrush}" />
+            </Border>
+            <Border x:Name="MarkedBack" CornerRadius="6" Background="{ThemeResource AccentFillColorDefaultBrush}" Opacity="0.22" Visibility="Collapsed" />
+            <Grid Padding="12,9" RowSpacing="5">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <TextBlock x:Name="ItemTitle" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                <TextBlock x:Name="ItemText" Grid.Row="1" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" />
+                <Border x:Name="PictureFrame" Grid.Row="1" HorizontalAlignment="Left" CornerRadius="4" Background="{ThemeResource SubtleFillColorSecondaryBrush}">
+                    <Image x:Name="Picture" Stretch="UniformToFill" />
+                </Border>
+                <StackPanel x:Name="ColorRow" Grid.Row="1" Orientation="Horizontal" Spacing="10">
+                    <Border x:Name="Swatch" Width="18" Height="18" CornerRadius="4" BorderThickness="1" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" />
+                    <TextBlock x:Name="ColorText" VerticalAlignment="Center" />
+                </StackPanel>
+                <TextBlock x:Name="PictureMatch" Grid.Row="2" FontSize="12" MaxLines="1" TextTrimming="CharacterEllipsis" />
+                <Grid Grid.Row="3" ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="Caption" VerticalAlignment="Center" FontSize="12" Foreground="{ThemeResource CaptionBrush}" TextTrimming="CharacterEllipsis" />
+                    <StackPanel x:Name="Strip" Grid.Column="1" Margin="0,-6,-4,-6" Orientation="Horizontal" Visibility="Collapsed">
+                        <Button x:Name="TidyButton" Style="{StaticResource StripButtonStyle}" Padding="6,0" Click="TidyButton_Click" />
+                        <Button x:Name="ViewButton" Style="{StaticResource StripButtonStyle}" Click="ViewButton_Click">
+                            <FontIcon FontSize="13" Glyph="&#xE7B3;" />
+                        </Button>
+                        <Button x:Name="DeleteButton" Style="{StaticResource StripButtonStyle}" Click="DeleteButton_Click">
+                            <FontIcon FontSize="13" Glyph="&#xE74D;" />
+                        </Button>
+                        <Button x:Name="MenuButton" Style="{StaticResource StripButtonStyle}" Click="MenuButton_Click">
+                            <FontIcon FontSize="13" Glyph="&#xE712;" />
+                        </Button>
+                    </StackPanel>
+                    <TextBlock x:Name="Marks" Grid.Column="2" VerticalAlignment="Center" FontFamily="{ThemeResource SymbolThemeFontFamily}" FontSize="11" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                </Grid>
+            </Grid>
+        </Grid>
+        <Border x:Name="Line" Height="1" Margin="12,0" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+    </StackPanel>
+</UserControl>

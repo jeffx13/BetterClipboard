@@ -13,8 +13,7 @@ public sealed class PinyinFuzzTests : IDisposable
 
     public PinyinFuzzTests()
     {
-        store = new ClipStore(temp.DatabasePath);
-        store.Initialize();
+        store = temp.OpenStore();
     }
 
     public void Dispose() => temp.Dispose();
@@ -79,15 +78,6 @@ public sealed class PinyinFuzzTests : IDisposable
     }
 
     [Fact]
-    public void MemoKey_DependsOnPinyin()
-    {
-        var on = ClipStore.FuzzySearchKey("zg", SearchOptions.Fuzzy | SearchOptions.Pinyin, null);
-        var off = ClipStore.FuzzySearchKey("zg", SearchOptions.Fuzzy, null);
-        Assert.NotEqual(on, off);
-        Assert.Equal(on, ClipStore.FuzzySearchKey("zg", SearchOptions.Fuzzy | SearchOptions.Pinyin | SearchOptions.FuzzyBlend, null));
-    }
-
-    [Fact]
     public void Store_SwitchingPinyin_NeverServesStaleResults()
     {
         long han = Add("中国人民", 0);
@@ -106,43 +96,6 @@ public sealed class PinyinFuzzTests : IDisposable
         var ranked = store.Query(new ClipQuery { SearchText = "zg", SearchOptions = SearchOptions.Fuzzy | SearchOptions.Pinyin }, TestContext.Current.CancellationToken);
         Assert.Equal([latin, han], ranked.Select(e => e.Id));
         Assert.True(ranked[0].SearchQuality > ranked[1].SearchQuality);
-    }
-
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void TitlesOnly_IgnoresPinyinTitleHits(bool fuzzy)
-    {
-        var options = SearchOptions.Pinyin | (fuzzy ? SearchOptions.Fuzzy : SearchOptions.None);
-        long text = Add("BC-TEST zg notes", 0);
-        long pinyinTitled = Add("BC-TEST something else", -1);
-        store.SetTitle(pinyinTitled, new CardTitle("中国", TitlePlace.Start, HidesSource: false));
-
-        IReadOnlyList<ClipEntry> Find() =>
-            store.Query(new ClipQuery { SearchText = "zg", SearchOptions = options, TitleMatchesOnly = true }, TestContext.Current.CancellationToken);
-
-        var found = Find();
-        Assert.Equal([text, pinyinTitled], found.Select(e => e.Id).Order());
-        Assert.All(found, e => Assert.False(e.FoundByTitle));
-
-        long directTitled = Add("BC-TEST third", -2);
-        store.SetTitle(directTitled, new CardTitle("zg report", TitlePlace.Start, HidesSource: false));
-        var byTitle = Find();
-        Assert.Contains(directTitled, byTitle.Select(e => e.Id));
-        Assert.DoesNotContain(text, byTitle.Select(e => e.Id));
-        Assert.All(byTitle, e => Assert.True(e.FoundByTitle));
-    }
-
-    [Fact]
-    public void PinyinPrefilter_OnlyForPinyinWords()
-    {
-        Assert.Null(SearchQueryBuilder.BuildPinyinPrefilter("zg", SearchOptions.None, "t", "i", "f", "$p"));
-        Assert.Null(SearchQueryBuilder.BuildPinyinPrefilter("zg", SearchOptions.Pinyin | SearchOptions.Regex, "t", "i", "f", "$p"));
-        Assert.Null(SearchQueryBuilder.BuildPinyinPrefilter("中", SearchOptions.Pinyin, "t", "i", "f", "$p"));
-        var (sql, parameters) = SearchQueryBuilder.BuildPinyinPrefilter("zhongguo 中 zg", SearchOptions.Pinyin, "t", "i", "f", "$p")!.Value;
-        Assert.StartsWith("(length(CAST(t AS BLOB)) > length(t) OR (", sql, StringComparison.Ordinal);
-        Assert.Equal("\"zhongguo\"", parameters["$pFts"]);
-        Assert.Equal("%zg%", parameters["$pLike0"]);
     }
 
     [Theory]

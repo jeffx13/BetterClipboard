@@ -5,16 +5,8 @@ using BetterClipboard.Core.Storage;
 
 namespace BetterClipboard.Core.Tests;
 
-/// <summary>
-/// Tests for <see cref="PathDetector"/>: every form of path it recognizes, the prose, code, URLs and commands
-/// it must never take for paths (precision first — a sentence in the Files tab is the mistake to avoid), its
-/// whitespace rules, the length limit, and how the classifier hands its verdict on.
-/// </summary>
 public sealed class PathDetectorTests
 {
-    /// <summary>Paths in every supported form are recognized, with the number of paths in the text.</summary>
-    /// <param name="text">The copied text.</param>
-    /// <param name="expected">How many paths it holds.</param>
     [Theory]
     // The request's examples and their backslash variants.
     [InlineData("folder/file.cs", 1)]
@@ -117,8 +109,6 @@ public sealed class PathDetectorTests
         Assert.Equal(expected, PathDetector.CountPaths(text));
     }
 
-    /// <summary>Prose, code, URLs, commands and other look-alikes are never paths.</summary>
-    /// <param name="text">The copied text.</param>
     [Theory]
     // Prose with slashes: no file name at the end, or no anchor.
     [InlineData("and/or")]
@@ -283,7 +273,6 @@ public sealed class PathDetectorTests
         Assert.Equal(0, PathDetector.CountPaths(text));
     }
 
-    /// <summary>The paths come back in order, without their quotes and without surrounding whitespace.</summary>
     [Fact]
     public void GetPaths_ReturnsThePathsInOrder_WithoutQuotesOrWhitespace()
     {
@@ -294,7 +283,6 @@ public sealed class PathDetectorTests
         Assert.Empty(PathDetector.GetPaths("C:\\a.txt\nnot a path"));
     }
 
-    /// <summary>Every kind of line ending separates paths: CR, LF, CRLF, NEL, line and paragraph separators, form feed.</summary>
     [Fact]
     public void LineEndings_AllSeparatePaths()
     {
@@ -302,10 +290,6 @@ public sealed class PathDetectorTests
         Assert.Equal(2, PathDetector.CountPaths("C:\\a.txt\fC:\\b.txt"));
     }
 
-    /// <summary>
-    /// Texts up to <see cref="PathDetector.MaxTextLength"/> are examined and longer ones never are, which keeps
-    /// big clips cheap and lets the store decide from the (cut) search text.
-    /// </summary>
     [Fact]
     public void TextsLongerThanTheLimit_AreNeverPaths()
     {
@@ -314,10 +298,6 @@ public sealed class PathDetectorTests
         Assert.Equal(0, PathDetector.CountPaths(PathOfLength(PathDetector.MaxTextLength + 1)));
     }
 
-    /// <summary>
-    /// Only plain and rich text get a path count; the kind stays text (it pastes as text), and links, colors,
-    /// file lists and prose get 0.
-    /// </summary>
     [Fact]
     public void Classifier_CountsPathsOfTextOnly()
     {
@@ -333,16 +313,12 @@ public sealed class PathDetectorTests
         Assert.Equal(0, ContentClassifier.Classify(TestData.Files(@"C:\a.txt"))!.PathCount);
     }
 
-    /// <summary>Builds a valid drive path of exactly <paramref name="length"/> characters from 200-character segments.</summary>
-    /// <param name="length">Wanted length (at least 3).</param>
-    /// <returns>The path.</returns>
     private static string PathOfLength(int length)
     {
         var builder = new StringBuilder("C:");
         while (builder.Length < length)
         {
-            // Counted before appending the separator; a remainder of one character becomes a trailing
-            // separator, which a drive path may have.
+            // A remainder of one character becomes a trailing separator, which a path may have.
             int letters = Math.Min(200, length - builder.Length - 1);
             builder.Append('\\').Append('a', letters);
         }
@@ -351,27 +327,18 @@ public sealed class PathDetectorTests
     }
 }
 
-/// <summary>
-/// Tests for paths in the store: the Files filter lists text entries that are nothing but paths next to real
-/// file lists (the Text filter keeps them too), verdicts are decided for databases from before the column and
-/// for rows an older build wrote, recomputed once for new detector rules, and refreshed by a new copy.
-/// </summary>
 public sealed class PathTextStoreTests : IDisposable
 {
     private readonly TempDirectory temp = TestData.NewTempDirectory();
     private readonly ClipStore store;
 
-    /// <summary>Creates a fresh store per test.</summary>
     public PathTextStoreTests()
     {
-        store = new ClipStore(temp.DatabasePath);
-        store.Initialize();
+        store = temp.OpenStore();
     }
 
-    /// <summary>Deletes the temp database.</summary>
     public void Dispose() => temp.Dispose();
 
-    /// <summary>Files lists file lists and path texts (newest first); Text still lists the path texts; counts are stored.</summary>
     [Fact]
     public void FilesFilter_ListsFileListsAndPathTexts()
     {
@@ -385,81 +352,18 @@ public sealed class PathTextStoreTests : IDisposable
         Assert.Equal([list.Id, path.Id, files.Id], store.Query(new ClipQuery { Filter = ClipFilter.Files }).Select(e => e.Id));
         Assert.Equal([prose.Id, list.Id, path.Id], store.Query(new ClipQuery { Filter = ClipFilter.Text }).Select(e => e.Id));
         Assert.Equal(2, store.GetEntry(list.Id)!.PathCount);
-        // grep -f files scans the same slice (a file list's search text is its paths).
-        Assert.Equal([list.Id, path.Id, files.Id], store.GetSearchTexts(ClipFilter.Files, 10).Select(t => t.Id));
+        Assert.Equal([list.Id, path.Id, files.Id], store.GetSearchTexts(new ClipQuery { Filter = ClipFilter.Files }).Select(t => t.Id));
     }
 
-    /// <summary>
-    /// A database from before the column gets it on the next Initialize and every row is decided from its search
-    /// text; Initialize stays idempotent.
-    /// </summary>
-    [Fact]
-    public void Initialize_DecidesPathsOfAnOlderDatabase()
-    {
-        var path = Add(TestData.Text(@"C:\BC-TEST\old.txt"));
-        var prose = Add(TestData.Text("BC-TEST old prose", TestData.Now.AddMinutes(1)));
-        var files = Add(TestData.Files(@"C:\BC-TEST\f.txt"));
-        ExecuteRaw("ALTER TABLE clips DROP COLUMN path_count; DELETE FROM meta WHERE key LIKE 'fixup.path_text.%';");
-
-        var reopened = Reopen();
-        reopened.Initialize();
-        Assert.Equal((1, 0, 0), (reopened.GetEntry(path.Id)!.PathCount, reopened.GetEntry(prose.Id)!.PathCount, reopened.GetEntry(files.Id)!.PathCount));
-        Assert.Equal([path.Id, files.Id], reopened.Query(new ClipQuery { Filter = ClipFilter.Files }).Select(e => e.Id).Order());
-    }
-
-    /// <summary>
-    /// Rows without a verdict (written by an older build) are decided at the next start while stored verdicts are
-    /// trusted; new detector rules (a new flag) recompute every verdict once.
-    /// </summary>
-    [Fact]
-    public void Initialize_DecidesMissingVerdicts_AndRecomputesAllForNewRules()
-    {
-        var path = Add(TestData.Text(@"C:\BC-TEST\x.txt"));
-        var prose = Add(TestData.Text("BC-TEST prose", TestData.Now.AddMinutes(1)));
-        ExecuteRaw($"UPDATE clips SET path_count = NULL WHERE id = {path.Id}; UPDATE clips SET path_count = 5 WHERE id = {prose.Id};");
-
-        var sameRules = Reopen();
-        Assert.Equal(1, sameRules.GetEntry(path.Id)!.PathCount);
-        Assert.Equal(5, sameRules.GetEntry(prose.Id)!.PathCount);
-
-        ExecuteRaw("DELETE FROM meta WHERE key LIKE 'fixup.path_text.%';");
-        var newRules = Reopen();
-        Assert.Equal((1, 0), (newRules.GetEntry(path.Id)!.PathCount, newRules.GetEntry(prose.Id)!.PathCount));
-    }
-
-    /// <summary>Copying the same text again stores a fresh verdict along with the fresh formats.</summary>
     [Fact]
     public void CopyingAgain_RefreshesTheVerdict()
     {
         var path = Add(TestData.Text(@"C:\BC-TEST\x.txt"));
-        ExecuteRaw($"UPDATE clips SET path_count = 0 WHERE id = {path.Id};");
+        temp.Execute($"UPDATE clips SET path_count = 0 WHERE id = {path.Id};");
         var again = Add(TestData.Text(@"C:\BC-TEST\x.txt", TestData.Now.AddMinutes(1)));
         Assert.Equal((path.Id, 1), (again.Id, again.PathCount));
     }
 
-    /// <summary>Stores a capture as a live copy.</summary>
-    /// <param name="capture">The capture.</param>
-    /// <returns>The stored entry.</returns>
     private ClipEntry Add(ClipCapture capture) =>
         store.Upsert(capture, ContentClassifier.Classify(capture)!, null, bumpIfExists: true)!.Entry;
-
-    /// <summary>Opens and initializes a second store over the same file (a restart).</summary>
-    /// <returns>The initialized store.</returns>
-    private ClipStore Reopen()
-    {
-        var reopened = new ClipStore(temp.DatabasePath);
-        reopened.Initialize();
-        return reopened;
-    }
-
-    /// <summary>Runs SQL directly against the (plaintext test) database.</summary>
-    /// <param name="sql">Statements.</param>
-    private void ExecuteRaw(string sql)
-    {
-        using var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={temp.DatabasePath}");
-        connection.Open();
-        using var command = connection.CreateCommand();
-        command.CommandText = sql;
-        command.ExecuteNonQuery();
-    }
 }

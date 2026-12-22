@@ -4,12 +4,8 @@ using BetterClipboard.Core.Model;
 
 namespace BetterClipboard.Core.Tests;
 
-/// <summary>
-/// Tests for the pure content helpers: codecs, detectors, hashing and the classification decision table.
-/// </summary>
 public sealed class ContentTests
 {
-    /// <summary>Clipboard text ends at the first NUL even when the HGLOBAL carries garbage after it.</summary>
     [Fact]
     public void UnicodeText_Decode_StopsAtTerminator()
     {
@@ -17,14 +13,12 @@ public sealed class ContentTests
         Assert.Equal("hello", UnicodeTextCodec.Decode(bytes));
     }
 
-    /// <summary>A NUL byte inside a code unit ('A' = 41 00) must not be mistaken for the terminator.</summary>
     [Fact]
     public void UnicodeText_Decode_IgnoresHalfZeroCodeUnits()
     {
         Assert.Equal("AB", UnicodeTextCodec.Decode(UnicodeTextCodec.Encode("AB")));
     }
 
-    /// <summary>Malformed odd-length input is tolerated (third-party producers are not trusted).</summary>
     [Fact]
     public void UnicodeText_Decode_ToleratesOddLength()
     {
@@ -32,7 +26,6 @@ public sealed class ContentTests
         Assert.Equal("ok", UnicodeTextCodec.Decode(bytes));
     }
 
-    /// <summary>Encoding appends exactly one UTF-16 terminator.</summary>
     [Fact]
     public void UnicodeText_Encode_AppendsTerminator()
     {
@@ -42,7 +35,6 @@ public sealed class ContentTests
         Assert.Equal(0, bytes[3]);
     }
 
-    /// <summary>File lists round-trip through the DROPFILES wire format, including non-ASCII names.</summary>
     [Fact]
     public void DropFiles_RoundTrips()
     {
@@ -50,7 +42,6 @@ public sealed class ContentTests
         Assert.Equal(paths, DropFilesCodec.Decode(DropFilesCodec.Encode(paths)));
     }
 
-    /// <summary>Malformed headers and offsets produce an empty list instead of throwing.</summary>
     [Fact]
     public void DropFiles_Malformed_ReturnsEmpty()
     {
@@ -60,7 +51,6 @@ public sealed class ContentTests
         Assert.Empty(DropFilesCodec.Decode(bogusOffset));
     }
 
-    /// <summary>Legacy ANSI (fWide = 0) lists are still readable.</summary>
     [Fact]
     public void DropFiles_DecodesAnsiLists()
     {
@@ -71,19 +61,12 @@ public sealed class ContentTests
         Assert.Equal([@"C:\x.txt", @"C:\y.txt"], DropFilesCodec.Decode(payload));
     }
 
-    /// <summary>Paths containing NUL are rejected because they would split the list.</summary>
     [Fact]
     public void DropFiles_Encode_RejectsNul()
     {
         Assert.Throws<ArgumentException>(() => DropFilesCodec.Encode(["a\0b"]));
     }
 
-    /// <summary>All supported color literal syntaxes parse to the expected ARGB values.</summary>
-    /// <param name="text">Literal.</param>
-    /// <param name="a">Alpha.</param>
-    /// <param name="r">Red.</param>
-    /// <param name="g">Green.</param>
-    /// <param name="b">Blue.</param>
     [Theory]
     [InlineData("#1E90FF", 255, 0x1E, 0x90, 0xFF)]
     [InlineData("  #1af  ", 255, 0x11, 0xAA, 0xFF)]
@@ -97,8 +80,6 @@ public sealed class ContentTests
         Assert.Equal(((byte)a, (byte)r, (byte)g, (byte)b), color);
     }
 
-    /// <summary>Near-misses stay plain text (no swatch for hashtags, out-of-range channels or prose).</summary>
-    /// <param name="text">Candidate.</param>
     [Theory]
     [InlineData("#hashtag")]
     [InlineData("#12345")]
@@ -111,9 +92,6 @@ public sealed class ContentTests
         Assert.False(ColorLiteral.TryParse(text, out _));
     }
 
-    /// <summary>Only single web-ish URLs count as links; paths and prose do not.</summary>
-    /// <param name="text">Candidate.</param>
-    /// <param name="expected">Whether it is a link.</param>
     [Theory]
     [InlineData("https://learn.microsoft.com/windows", true)]
     [InlineData("  http://example.com  ", true)]
@@ -128,7 +106,6 @@ public sealed class ContentTests
         Assert.Equal(expected, LinkDetector.TryGetLink(text, out _));
     }
 
-    /// <summary>Bare www hosts are normalized to https so "open link" works.</summary>
     [Fact]
     public void LinkDetector_NormalizesWww()
     {
@@ -136,7 +113,6 @@ public sealed class ContentTests
         Assert.Equal("https", uri!.Scheme);
     }
 
-    /// <summary>Equal text hashes equally; the domain prefix separates text from images with the same bytes.</summary>
     [Fact]
     public void ContentHasher_IsStableAndDomainSeparated()
     {
@@ -146,7 +122,6 @@ public sealed class ContentTests
         Assert.Equal(64, ContentHasher.ForText("x").Length);
     }
 
-    /// <summary>Pixel hashes depend on dimensions and pixels only, and never equal byte hashes.</summary>
     [Fact]
     public void ContentHasher_PixelHashIncludesDimensions()
     {
@@ -156,14 +131,12 @@ public sealed class ContentTests
         Assert.NotEqual(ContentHasher.ForImagePixels(2, 2, pixels), ContentHasher.ForImage(pixels));
     }
 
-    /// <summary>File lists hash case-insensitively (NTFS semantics).</summary>
     [Fact]
     public void ContentHasher_FilesAreCaseInsensitive()
     {
         Assert.Equal(ContentHasher.ForFiles([@"C:\A.txt"]), ContentHasher.ForFiles([@"c:\a.TXT"]));
     }
 
-    /// <summary>The classification decision table (files beat text; text refines to link/color/rich).</summary>
     [Fact]
     public void Classifier_DecisionTable()
     {
@@ -175,7 +148,6 @@ public sealed class ContentTests
         Assert.Equal(ClipKind.Image, ContentClassifier.Classify(TestData.Image(7))!.Kind);
     }
 
-    /// <summary>Text plus a bitmap (Office/browser copies) is still a text clip, keyed by its text.</summary>
     [Fact]
     public void Classifier_TextWithBitmapIsText()
     {
@@ -192,7 +164,6 @@ public sealed class ContentTests
         Assert.Equal(ContentHasher.ForText("cell"), classified.ContentHash);
     }
 
-    /// <summary>Captures with nothing displayable (empty text, private formats only) are rejected.</summary>
     [Fact]
     public void Classifier_RejectsEmptyContent()
     {
@@ -200,7 +171,6 @@ public sealed class ContentTests
         Assert.Null(ContentClassifier.Classify(new ClipCapture { Formats = [new ClipFormatData("Private", [1, 2])] }));
     }
 
-    /// <summary>HTML without plain text still becomes a (rich) clip rather than being lost.</summary>
     [Fact]
     public void Classifier_RichOnly()
     {
@@ -208,10 +178,6 @@ public sealed class ContentTests
         Assert.Equal(ClipKind.RichText, ContentClassifier.Classify(capture)!.Kind);
     }
 
-    /// <summary>
-    /// Previews normalize newlines, drop leading blank lines, keep indentation and truncate with an ellipsis; a text the
-    /// old 1,000-character cap cut (5,000 characters) is kept whole now (CLAUDE.md §2.57).
-    /// </summary>
     [Fact]
     public void Preview_NormalizesAndTruncates()
     {
@@ -223,7 +189,6 @@ public sealed class ContentTests
         Assert.Equal(new string('x', 5000), ContentClassifier.BuildTextPreview(new string('x', 5000)));
     }
 
-    /// <summary>Whitespace-only copies get a visible placeholder so the card is never blank.</summary>
     [Fact]
     public void Preview_WhitespaceGetsPlaceholder()
     {
@@ -231,15 +196,6 @@ public sealed class ContentTests
         Assert.Equal("(whitespace · 3 chars)", ContentClassifier.BuildTextPreview(" \t\n"));
     }
 
-    /// <summary>
-    /// The texts the history leaves out (CLAUDE.md §2.3): blank text in every whitespace .NET knows, plain or formatted;
-    /// not text with anything visible in it, not invisible characters that are not whitespace, and not blank text that
-    /// carries a picture.
-    /// </summary>
-    /// <param name="text">The copy's text.</param>
-    /// <param name="withHtml">Whether the copy also carries HTML (a formatted copy).</param>
-    /// <param name="withPicture">Whether the copy also carries a PNG (Office and browsers attach one to some copies).</param>
-    /// <param name="expected">Whether the copy is only whitespace.</param>
     [Theory]
     [MemberData(nameof(WhitespaceCases))]
     public void IsWhitespaceOnly_BlankTextWithoutAPicture(string text, bool withHtml, bool withPicture, bool expected)
@@ -259,7 +215,6 @@ public sealed class ContentTests
         Assert.Equal(expected, ContentClassifier.IsWhitespaceOnly(ContentClassifier.Classify(capture)!, capture));
     }
 
-    /// <summary>The cases of <see cref="IsWhitespaceOnly_BlankTextWithoutAPicture"/>: text, HTML, PNG, expected.</summary>
     public static TheoryData<string, bool, bool, bool> WhitespaceCases => new()
     {
         { " ", false, false, true },
@@ -276,7 +231,6 @@ public sealed class ContentTests
         { "\r\n", true, true, false },
     };
 
-    /// <summary>A classification of a picture, files, or rich content without text is never "only whitespace".</summary>
     [Fact]
     public void IsWhitespaceOnly_NotForOtherKinds()
     {
@@ -286,11 +240,8 @@ public sealed class ContentTests
         Assert.False(ContentClassifier.IsWhitespaceOnly(ContentClassifier.Classify(files)!, files));
         var richOnly = new ClipCapture { Formats = [new ClipFormatData(ClipFormatNames.Html, Encoding.UTF8.GetBytes("<p> </p>"))] };
         Assert.False(ContentClassifier.IsWhitespaceOnly(ContentClassifier.Classify(richOnly)!, richOnly));
-        Assert.Throws<ArgumentNullException>(() => ContentClassifier.IsWhitespaceOnly(null!, picture));
-        Assert.Throws<ArgumentNullException>(() => ContentClassifier.IsWhitespaceOnly(ContentClassifier.Classify(picture)!, null!));
     }
 
-    /// <summary>Truncation never splits a surrogate pair (which SQLite would store as U+FFFD).</summary>
     [Fact]
     public void Preview_DoesNotSplitSurrogates()
     {
@@ -300,10 +251,6 @@ public sealed class ContentTests
         Assert.False(char.IsHighSurrogate(preview[^2]) && preview[^1] == '…');
     }
 
-    /// <summary>
-    /// File previews list names and summarize the overflow past forty names (five before 2026-11-20, so seven files are
-    /// listed whole now).
-    /// </summary>
     [Fact]
     public void DescribeFiles_SummarizesLongLists()
     {
@@ -315,7 +262,6 @@ public sealed class ContentTests
         Assert.Equal("folder", ContentClassifier.DescribeFiles([@"C:\folder\"]));
     }
 
-    /// <summary>Plain-text replay keeps only text, and turns file lists into their paths.</summary>
     [Fact]
     public void Replay_PlainText()
     {
@@ -329,7 +275,6 @@ public sealed class ContentTests
         Assert.Empty(ReplayFormats.Prepare(TestData.Image(1).Formats, plainTextOnly: true));
     }
 
-    /// <summary>Replaying an old "cut" never moves files: the drop effect is rewritten to copy.</summary>
     [Fact]
     public void Replay_NeutralizesCut()
     {

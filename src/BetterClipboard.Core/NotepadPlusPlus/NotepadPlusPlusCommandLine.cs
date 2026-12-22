@@ -2,31 +2,9 @@ using System.Text;
 
 namespace BetterClipboard.Core.NotepadPlusPlus;
 
-/// <summary>
-/// The files a Notepad++ process was started to open, read from its command line — so a file double-clicked in Explorer while
-/// Notepad++ was not running counts as opened even when Notepad++'s restored session has it too (CLAUDE.md §2.41).
-/// </summary>
-/// <remarks>
-/// <para>
-/// <b>Notepad++'s own splitting</b> (8.9.1, <c>parseCommandLine</c> and <c>stripIgnoredParams</c> in <c>winmain.cpp</c>; the
-/// rules re-implemented here, nothing copied): spaces and tabs separate arguments; a double quote starts or ends a quoted file
-/// name; a quote right after '=' belongs to an option's value (<c>-settingsDir="C:\a b"</c>); <c>-z X</c> drops X, and an
-/// argument quoted right after <c>-z X</c> keeps the rest of the line as one argument (the "Notepad replacement" syntax).
-/// Options all start with '-'; everything else is a file to open.
-/// </para>
-/// <para>
-/// <b>Kept out:</b> relative paths (the process's working folder is not known here), options, and every file when the process
-/// opens session files (<c>-openSession</c>) or only prints or exports (<c>-quickPrint</c>, <c>/p</c> in Notepad style,
-/// <c>-export=functionList</c>).
-/// </para>
-/// </remarks>
+/// <summary>The files Notepad++ was started with: opened by the user even when its last session had them too.</summary>
 public static class NotepadPlusPlusCommandLine
 {
-    /// <summary>
-    /// The files to open named by a process's full command line (its program name first, as Windows reports it).
-    /// </summary>
-    /// <param name="commandLine">The command line, e.g. <c>"C:\Program Files\Notepad++\notepad++.exe" "C:\a b\c.txt"</c>.</param>
-    /// <returns>The fully qualified file paths, in order, without duplicates (case-insensitive); empty when there are none.</returns>
     public static IReadOnlyList<string> FilesToOpen(string? commandLine)
     {
         if (string.IsNullOrWhiteSpace(commandLine))
@@ -67,9 +45,6 @@ public static class NotepadPlusPlusCommandLine
         return files;
     }
 
-    /// <summary>Skips the program name at the start of a command line (Windows' rule: quoted up to the next quote, else up to the first space or tab).</summary>
-    /// <param name="commandLine">The full command line.</param>
-    /// <returns>The arguments part, without leading whitespace.</returns>
     private static string SkipProgramName(string commandLine)
     {
         var line = commandLine.TrimStart();
@@ -88,9 +63,6 @@ public static class NotepadPlusPlusCommandLine
         return line[end..].TrimStart();
     }
 
-    /// <summary>Splits the arguments the way Notepad++ does (see the class remarks).</summary>
-    /// <param name="arguments">The command line without its program name.</param>
-    /// <returns>The arguments, quotes of file names removed.</returns>
     private static List<string> Split(string arguments)
     {
         var parameters = new List<string>();
@@ -163,10 +135,6 @@ public static class NotepadPlusPlusCommandLine
         return parameters;
     }
 
-    /// <summary>Ends the current argument (empty quoted arguments included, as Notepad++ keeps them).</summary>
-    /// <param name="parameters">The arguments so far.</param>
-    /// <param name="current">The argument being built (cleared).</param>
-    /// <param name="inToken">Whether an argument is being built (reset).</param>
     private static void Flush(List<string> parameters, StringBuilder current, ref bool inToken)
     {
         if (inToken)
@@ -178,8 +146,6 @@ public static class NotepadPlusPlusCommandLine
         inToken = false;
     }
 
-    /// <summary>Drops each <c>-z</c> and the argument after it (Notepad++'s <c>stripIgnoredParams</c>).</summary>
-    /// <param name="parameters">The arguments (changed in place).</param>
     private static void StripIgnored(List<string> parameters)
     {
         for (int i = 0; i < parameters.Count;)

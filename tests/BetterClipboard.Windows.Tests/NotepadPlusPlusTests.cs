@@ -11,45 +11,24 @@ using BetterClipboard.Windows.Interop;
 
 namespace BetterClipboard.Windows.Tests;
 
-/// <summary>
-/// Tests for <see cref="NotepadPlusPlusTabWatcher"/> on a temp folder standing in for Notepad++'s settings folder (CLAUDE.md
-/// §2.41): only the session's untitled tabs, read once they rest or at the latest after the longest wait, renames followed,
-/// closed tabs forgotten. A manual clock decides "rested"; real folder notifications decide "changed".
-/// </summary>
 public sealed class NotepadPlusPlusTabWatcherTests : IDisposable
 {
-    private readonly string root = Path.Combine(Path.GetTempPath(), "BetterClipboard.Tests", Guid.NewGuid().ToString("N"));
+    private readonly TempDirectory temp = new();
     private readonly string data;
     private readonly string backup;
     private readonly FakeTarget target = new();
     private readonly ManualClock clock = new(new DateTimeOffset(2026, 11, 8, 10, 0, 0, TimeSpan.Zero));
+    private static readonly NotepadPlusPlusTiming Timing = new(QuietTime: TimeSpan.FromMinutes(1), MaxDelay: TimeSpan.FromMinutes(5), Tick: TimeSpan.FromHours(1));
     private int stamps;
 
-    /// <summary>Creates the stand-in settings folder with its backup folder.</summary>
     public NotepadPlusPlusTabWatcherTests()
     {
-        data = Directory.CreateDirectory(Path.Combine(root, "Notepad++")).FullName;
+        data = temp.Folder("Notepad++");
         backup = Directory.CreateDirectory(Path.Combine(data, "backup")).FullName;
     }
 
-    /// <summary>Deletes the temp tree.</summary>
-    public void Dispose()
-    {
-        try
-        {
-            Directory.Delete(root, recursive: true);
-        }
-        catch (IOException)
-        {
-            // Best effort.
-        }
-    }
+    public void Dispose() => temp.Dispose();
 
-    /// <summary>
-    /// The first read hands over the session's untitled tabs only — not a saved file's backup, not a backup the session no
-    /// longer names — with their names and texts, as an import.
-    /// </summary>
-    /// <returns>A task.</returns>
     [Fact]
     public async Task Start_ReadsTheSessionsUntitledTabs()
     {
@@ -66,14 +45,8 @@ public sealed class NotepadPlusPlusTabWatcherTests : IDisposable
         Assert.All(recorded, r => Assert.True(r.IsImport));
         Assert.Equal(["BC-TEST first tab", "BC-TEST renamed tab"], recorded.Select(r => r.Version.Text).Order());
         Assert.Contains(recorded, r => r.Version.TabName == "Plans" && r.Version.Key == Path.GetFullPath(plans));
-        Assert.Equal(2, watcher.TabCount);
     }
 
-    /// <summary>
-    /// A change is not read on the spot: only once the tab rested for the quiet time — and a tab that keeps changing is read at
-    /// the latest after the longest wait.
-    /// </summary>
-    /// <returns>A task.</returns>
     [Fact]
     public async Task Change_IsReadOnceTheTabRests()
     {
@@ -84,11 +57,11 @@ public sealed class NotepadPlusPlusTabWatcherTests : IDisposable
         target.Recorded.Clear();
 
         File.WriteAllText(new1, "BC-TEST v2");
-        await WaitUntilAsync(() => watcher.PendingCount == 1);
+        await Wait.UntilAsync(() => watcher.PendingCount == 1);
         await watcher.ProcessDueAsync();
         Assert.Empty(target.Recorded);
 
-        clock.Advance(watcher.QuietTime);
+        clock.Advance(Timing.QuietTime);
         await watcher.ProcessDueAsync();
         var read = Assert.Single(target.Recorded);
         Assert.Equal("BC-TEST v2", read.Version.Text);
@@ -99,7 +72,7 @@ public sealed class NotepadPlusPlusTabWatcherTests : IDisposable
         for (int i = 0; i < 20 && target.Recorded.IsEmpty; i++)
         {
             File.WriteAllText(new1, $"BC-TEST typing {i}");
-            await WaitUntilAsync(() => watcher.PendingCount == 1);
+            await Wait.UntilAsync(() => watcher.PendingCount == 1);
             clock.Advance(TimeSpan.FromSeconds(20));
             await watcher.ProcessDueAsync();
         }
@@ -108,8 +81,6 @@ public sealed class NotepadPlusPlusTabWatcherTests : IDisposable
         Assert.StartsWith("BC-TEST typing", late.Version.Text);
     }
 
-    /// <summary>A renamed tab (Notepad++ renames its backup, keeping the stamp) is followed at once, with its new name.</summary>
-    /// <returns>A task.</returns>
     [Fact]
     public async Task Rename_FollowsTheBackup()
     {
@@ -120,16 +91,11 @@ public sealed class NotepadPlusPlusTabWatcherTests : IDisposable
 
         var renamed = Path.Combine(backup, "Ideas" + Path.GetFileName(new1)[Path.GetFileName(new1).LastIndexOf('@')..]);
         File.Move(new1, renamed);
-        await WaitUntilAsync(() => !target.Renames.IsEmpty);
+        await Wait.UntilAsync(() => !target.Renames.IsEmpty);
         var rename = Assert.Single(target.Renames);
         Assert.Equal((Path.GetFullPath(new1), Path.GetFullPath(renamed), "Ideas"), rename);
     }
 
-    /// <summary>
-    /// A session rewritten without a tab (closed, or saved as a file) forgets it; a tab new in the session is read once it
-    /// rests.
-    /// </summary>
-    /// <returns>A task.</returns>
     [Fact]
     public async Task Session_ClosedTabsGoNewTabsAreRead()
     {
@@ -153,12 +119,11 @@ public sealed class NotepadPlusPlusTabWatcherTests : IDisposable
 
         Assert.Equal([Path.GetFullPath(new2)], target.Forgotten.Single());
 
-        clock.Advance(watcher.QuietTime);
+        clock.Advance(Timing.QuietTime);
         await watcher.ProcessDueAsync();
         Assert.Contains(target.Recorded, r => r.Version.Text == "BC-TEST added");
     }
 
-    /// <summary>A backup is read while Notepad++ could write it: the watcher's open never locks Notepad++ out.</summary>
     [Fact]
     public void Read_NeverLocksNotepadPlusPlusOut()
     {
@@ -169,15 +134,9 @@ public sealed class NotepadPlusPlusTabWatcherTests : IDisposable
         Assert.False(File.Exists(new1));
     }
 
-    /// <summary>Creates the watcher over the stand-in folder (big size limit, Windows-1252 as the ANSI code page).</summary>
-    /// <returns>The watcher (not started).</returns>
     private NotepadPlusPlusTabWatcher CreateWatcher() =>
-        new([data], target, () => 64L * 1024 * 1024, 1252, clock, TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(5), TimeSpan.FromHours(1));
+        new([data], target, () => 64L * 1024 * 1024, 1252, clock, Timing);
 
-    /// <summary>Writes a backup file named like Notepad++'s.</summary>
-    /// <param name="tabName">The tab's name.</param>
-    /// <param name="text">The text (UTF-8, no BOM, like a new document).</param>
-    /// <returns>The file's path.</returns>
     private string WriteBackup(string tabName, string text)
     {
         // A valid, distinct stamp per tab (10:mm:ss), as Notepad++ writes the local time of the tab's first backup.
@@ -187,45 +146,20 @@ public sealed class NotepadPlusPlusTabWatcherTests : IDisposable
         return path;
     }
 
-    /// <summary>Writes the session file, one <c>File</c> per tab.</summary>
-    /// <param name="tabs">(file name, backup path) pairs.</param>
     private void WriteSession(params (string FileName, string Backup)[] tabs)
     {
         var files = string.Concat(tabs.Select(t => $"<File encoding=\"-1\" filename=\"{t.FileName}\" backupFilePath=\"{t.Backup}\" />"));
         File.WriteAllText(Path.Combine(data, "session.xml"), $"<?xml version=\"1.0\" encoding=\"UTF-8\" ?><NotepadPlus><Session activeView=\"0\"><mainView activeIndex=\"0\">{files}</mainView><subView activeIndex=\"0\" /></Session></NotepadPlus>");
     }
 
-    /// <summary>Polls until a condition holds (10 s cap).</summary>
-    /// <param name="condition">The condition.</param>
-    /// <returns>A task.</returns>
-    /// <exception cref="TimeoutException">It never held.</exception>
-    internal static async Task WaitUntilAsync(Func<bool> condition)
-    {
-        var deadline = DateTime.UtcNow.AddSeconds(10);
-        while (!condition())
-        {
-            if (DateTime.UtcNow > deadline)
-            {
-                throw new TimeoutException("The condition did not become true within 10 s.");
-            }
-
-            await Task.Delay(25, TestContext.Current.CancellationToken);
-        }
-    }
-
-    /// <summary>Records what the watcher hands over.</summary>
     private sealed class FakeTarget : INotepadPlusPlusTabTarget
     {
-        /// <summary>Versions recorded, with whether they were an import.</summary>
         public ConcurrentQueue<(NotepadPlusPlusTabVersion Version, bool IsImport)> Recorded { get; } = new();
 
-        /// <summary>Renames.</summary>
         public ConcurrentQueue<(string Old, string New, string Title)> Renames { get; } = new();
 
-        /// <summary>Forgotten keys, per call.</summary>
         public ConcurrentQueue<string[]> Forgotten { get; } = new();
 
-        /// <inheritdoc/>
         public Task RecordAsync(IReadOnlyList<NotepadPlusPlusTabVersion> versions, bool isImport)
         {
             foreach (var version in versions)
@@ -236,14 +170,12 @@ public sealed class NotepadPlusPlusTabWatcherTests : IDisposable
             return Task.CompletedTask;
         }
 
-        /// <inheritdoc/>
         public Task RenameAsync(string oldKey, string newKey, string newTitle)
         {
             Renames.Enqueue((oldKey, newKey, newTitle));
             return Task.CompletedTask;
         }
 
-        /// <inheritdoc/>
         public Task ForgetAsync(IReadOnlyCollection<string> keys)
         {
             Forgotten.Enqueue([.. keys]);
@@ -252,26 +184,18 @@ public sealed class NotepadPlusPlusTabWatcherTests : IDisposable
     }
 }
 
-/// <summary>
-/// Tests for <see cref="NotepadPlusPlusIntegration"/> over a real history service and a stand-in settings folder: the first
-/// activation imports the tabs, a restart catches up (a small change in place, a big one as a new copy), and off forgets the
-/// mappings while the entries stay.
-/// </summary>
-[Collection(SqlitePoolsCollection.Name)]
 public sealed class NotepadPlusPlusIntegrationTests : IAsyncLifetime
 {
-    private readonly string root = Path.Combine(Path.GetTempPath(), "BetterClipboard.Tests", Guid.NewGuid().ToString("N"));
+    private readonly TempDirectory temp = new();
     private string data = null!;
     private string small = null!;
     private string big = null!;
     private ClipStore store = null!;
     private ClipHistoryService history = null!;
 
-    /// <summary>Creates the settings folder with two tabs and a history over a temp store.</summary>
-    /// <returns>A completed task.</returns>
     public ValueTask InitializeAsync()
     {
-        data = Directory.CreateDirectory(Path.Combine(root, "Notepad++")).FullName;
+        data = temp.Folder("Notepad++");
         var backup = Directory.CreateDirectory(Path.Combine(data, "backup")).FullName;
         small = Path.Combine(backup, "new 1@2026-11-08_100000");
         big = Path.Combine(backup, "new 2@2026-11-08_100100");
@@ -279,39 +203,24 @@ public sealed class NotepadPlusPlusIntegrationTests : IAsyncLifetime
         File.WriteAllText(big, "BC-TEST big change: " + new string('x', 80));
         File.WriteAllText(Path.Combine(data, "session.xml"),
             $"<NotepadPlus><Session><mainView><File encoding=\"-1\" filename=\"new 1\" backupFilePath=\"{small}\" /><File encoding=\"-1\" filename=\"new 2\" backupFilePath=\"{big}\" /></mainView></Session></NotepadPlus>");
-        store = new ClipStore(Path.Combine(root, "history.db"));
-        store.Initialize();
+        store = temp.OpenStore();
         history = new ClipHistoryService(store, null, () => new CaptureRules { Retention = RetentionPolicy.Unlimited });
         history.Start();
         return ValueTask.CompletedTask;
     }
 
-    /// <summary>Stops the history and deletes the temp tree.</summary>
-    /// <returns>A task.</returns>
     public async ValueTask DisposeAsync()
     {
         await history.DisposeAsync();
-        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
-        try
-        {
-            Directory.Delete(root, recursive: true);
-        }
-        catch (IOException)
-        {
-            // Best effort.
-        }
+        temp.Dispose();
     }
 
-    /// <summary>The whole life cycle: first import, restart catch-up, off.</summary>
-    /// <returns>A task.</returns>
     [Fact]
     public async Task FirstImport_CatchUp_Off()
     {
         await using (var integration = Create())
         {
-            await integration.StartAsync(keepTabs: true, recordFiles: false);
-            Assert.True(integration.IsWatchingTabs);
-            Assert.Equal(2, integration.TabCount);
+            await integration.SetEnabledAsync(keepTabs: true, recordFiles: false);
         }
 
         var first = store.Query(new ClipQuery { Filter = ClipFilter.NotepadPlusPlus }, TestContext.Current.CancellationToken);
@@ -325,8 +234,7 @@ public sealed class NotepadPlusPlusIntegrationTests : IAsyncLifetime
         File.WriteAllText(big, "BC-TEST rewritten");
         await using (var integration = Create())
         {
-            await integration.StartAsync(keepTabs: true, recordFiles: false);
-            Assert.Equal(2, integration.TabsRecordedThisSession);
+            await integration.SetEnabledAsync(keepTabs: true, recordFiles: false);
             var after = store.Query(new ClipQuery { Filter = ClipFilter.NotepadPlusPlus }, TestContext.Current.CancellationToken);
             Assert.Equal(3, after.Count);
             var updated = store.GetEntry(smallId)!;
@@ -335,42 +243,19 @@ public sealed class NotepadPlusPlusIntegrationTests : IAsyncLifetime
             Assert.Equal(2, after.Count(e => e.SourceTitle == "new 2"));
 
             await integration.SetEnabledAsync(keepTabs: false, recordFiles: false);
-            Assert.False(integration.IsWatchingTabs);
         }
 
-        Assert.Empty(store.GetDocuments(NotepadPlusPlusSources.DocumentScope));
         Assert.True(string.IsNullOrEmpty(store.GetStateValue(NotepadPlusPlusIntegration.ImportedStateName)));
         Assert.Equal(3, store.Query(new ClipQuery { Filter = ClipFilter.NotepadPlusPlus }, TestContext.Current.CancellationToken).Count);
     }
 
-    /// <summary>No Notepad++ found: nothing is watched, nothing breaks.</summary>
-    /// <returns>A task.</returns>
-    [Fact]
-    public async Task NotInstalled_WatchesNothing()
-    {
-        await using var integration = new NotepadPlusPlusIntegration(history, () => long.MaxValue, () => NotepadPlusPlusLocation.None);
-        await integration.StartAsync(keepTabs: true, recordFiles: false);
-        Assert.False(integration.IsWatchingTabs);
-        Assert.False(integration.Location.IsInstalled);
-    }
-
-    /// <summary>The integration over the stand-in folder (no running Notepad++ is asked: opened files stay off in these tests).</summary>
-    /// <returns>The integration (not started).</returns>
     private NotepadPlusPlusIntegration Create() =>
-        new(history, () => 64L * 1024 * 1024, () => new NotepadPlusPlusLocation(null, null, [data], "test", NotepadPlusPlusConfig.Defaults));
+        new(history, () => 64L * 1024 * 1024, () => new NotepadPlusPlusLocation(null, [data], KeepsUnsavedTabs: true));
 }
 
-/// <summary>
-/// Tests for <see cref="NotepadPlusPlusClient"/>, <see cref="NotepadPlusPlusFileWatcher"/> and the locator's rules against a
-/// fake Notepad++ inside the test process: a window of a class of its own answering Notepad++'s plugin messages, writing
-/// paths into the buffer the client places in "its" process (this one). Nothing reaches a real Notepad++.
-/// </summary>
+/// <summary>Against a fake Notepad++ in this process: a window that answers its plugin messages.</summary>
 public sealed class NotepadPlusPlusClientTests
 {
-    /// <summary>
-    /// The client reads what the fake Notepad++ answers: counts per view, ids, the document in front, paths through its
-    /// buffer, the version, and its process's start time and command line.
-    /// </summary>
     [Fact]
     public void Client_ReadsDocumentsAndPaths()
     {
@@ -386,27 +271,20 @@ public sealed class NotepadPlusPlusClientTests
         Assert.Equal(@"C:\BC-TEST\a.txt", client.PathOf(101));
         Assert.Equal(@"\\server\share\BC-TEST.txt", client.PathOf(103));
         Assert.Null(client.PathOf(999));
-        Assert.Equal("8.9.1", client.Version());
         Assert.NotNull(client.StartTime());
         Assert.False(string.IsNullOrEmpty(client.CommandLine()));
     }
 
-    /// <summary>An untrusted owner is refused with its reason, before anything is opened.</summary>
     [Fact]
     public void Client_RefusesAnUntrustedOwner()
     {
         using var fake = new FakeNotepadPlusPlus();
         var window = Assert.Single(NotepadPlusPlusClient.FindWindows(fake.ClassName));
-        Assert.Null(NotepadPlusPlusClient.TryOpen(window.Window, window.ProcessId, _ => new NotepadPlusPlusTrust(false, null, "BC-TEST impostor"), out var problem));
+        Assert.Null(NotepadPlusPlusClient.TryOpen(window.Window, window.ProcessId, _ => new ProgramCheck(null, "BC-TEST impostor"), out var problem));
         Assert.Equal("BC-TEST impostor", problem);
-        Assert.False(NotepadPlusPlusOwnerVerifier.VerifyFile(Environment.ProcessPath!).IsTrusted);
+        Assert.False(SignedProgram.NotepadPlusPlus.CheckFile(Environment.ProcessPath!).IsTrusted);
     }
 
-    /// <summary>
-    /// The watcher: the documents open at its first look are a baseline; a file opened afterwards is handed over once, an
-    /// untitled tab never, a tab switch never, and a file closed and opened again is handed over again.
-    /// </summary>
-    /// <returns>A task.</returns>
     [Fact]
     public async Task FileWatcher_HandsOverOpenedFiles()
     {
@@ -417,8 +295,6 @@ public sealed class NotepadPlusPlusClientTests
         watcher.Start();
         await watcher.ScanNowAsync();
         Assert.Empty(opened);
-        var instance = Assert.Single(watcher.Instances);
-        Assert.Equal("8.9.1", instance.Version);
 
         fake.SetDocuments(main: [(1, @"C:\BC-TEST\restored.txt"), (2, @"C:\BC-TEST\opened.txt"), (3, "new 1")], sub: [], current: 2);
         await watcher.ScanNowAsync();
@@ -433,12 +309,8 @@ public sealed class NotepadPlusPlusClientTests
         fake.SetDocuments(main: [(1, @"C:\BC-TEST\restored.txt"), (3, "new 1"), (2, @"C:\BC-TEST\opened.txt")], sub: [], current: 2);
         await watcher.ScanNowAsync();
         Assert.Equal(2, opened.Count);
-        Assert.Equal(2, watcher.RecordedThisSession);
     }
 
-    /// <summary><c>-settingsDir=</c> on a command line, quoted or not.</summary>
-    /// <param name="commandLine">The command line.</param>
-    /// <param name="expected">The folder, or <see langword="null"/>.</param>
     [Theory]
     [InlineData("\"C:\\npp\\notepad++.exe\" -settingsDir=\"D:\\BC-TEST settings\" a.txt", "D:\\BC-TEST settings")]
     [InlineData("C:\\npp\\notepad++.exe -settingsDir=D:\\BC-TEST -nosession", "D:\\BC-TEST")]
@@ -447,44 +319,28 @@ public sealed class NotepadPlusPlusClientTests
     public void Locator_SettingsDirArgument(string? commandLine, string? expected) =>
         Assert.Equal(expected, NotepadPlusPlusLocator.SettingsDirArgument(commandLine));
 
-    /// <summary>A portable Notepad++ (doLocalConf.xml next to it, outside Program Files) keeps its settings in its own folder.</summary>
     [Fact]
     public void Locator_PortableKeepsItsOwnFolder()
     {
-        var folder = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "BetterClipboard.Tests", Guid.NewGuid().ToString("N"), "npp")).FullName;
-        try
-        {
-            var exe = Path.Combine(folder, "notepad++.exe");
-            Assert.NotEqual(folder, NotepadPlusPlusLocator.SettingsFolderOf(exe, null));
-            File.WriteAllText(Path.Combine(folder, "doLocalConf.xml"), string.Empty);
-            Assert.Equal(folder, NotepadPlusPlusLocator.SettingsFolderOf(exe, null));
-            Assert.Equal(@"D:\BC-TEST", NotepadPlusPlusLocator.SettingsFolderOf(exe, "x -settingsDir=D:\\BC-TEST"));
-        }
-        finally
-        {
-            Directory.Delete(Path.GetDirectoryName(folder)!, recursive: true);
-        }
+        using var temp = new TempDirectory();
+        string exe = Path.Combine(temp.Path, "notepad++.exe");
+        Assert.NotEqual(temp.Path, NotepadPlusPlusLocator.SettingsFolderOf(exe, null));
+        File.WriteAllText(Path.Combine(temp.Path, "doLocalConf.xml"), string.Empty);
+        Assert.Equal(temp.Path, NotepadPlusPlusLocator.SettingsFolderOf(exe, null));
+        Assert.Equal(@"D:\BC-TEST", NotepadPlusPlusLocator.SettingsFolderOf(exe, "x -settingsDir=D:\\BC-TEST"));
     }
 
-    /// <summary>The real Notepad++ on this PC, when one is installed, passes the owner check (signer "NOTEPAD++").</summary>
     [Fact]
     public void OwnerVerifier_TrustsTheRealNotepadPlusPlus()
     {
         var installed = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Notepad++", "notepad++.exe");
         Assert.SkipUnless(File.Exists(installed), "Notepad++ is not installed here.");
-        var trust = NotepadPlusPlusOwnerVerifier.VerifyFile(installed);
-        Assert.True(trust.IsTrusted, trust.Reason);
+        Assert.Null(SignedProgram.NotepadPlusPlus.CheckFile(installed).Problem);
     }
 
-    /// <summary>Trusts the fake's owner (this process), as the real check would trust a signed Notepad++.</summary>
-    /// <param name="processId">The process.</param>
-    /// <returns>Trusted.</returns>
-    private static NotepadPlusPlusTrust Trusted(uint processId) => new(true, Environment.ProcessPath, "BC-TEST fake");
+    /// <summary>This process owns the fake.</summary>
+    private static ProgramCheck Trusted(uint processId) => new(Environment.ProcessPath, null);
 
-    /// <summary>
-    /// A fake Notepad++: a visible, zero-sized top-level window of a class of its own on its own thread, answering the plugin
-    /// messages the client sends from a document list the test sets.
-    /// </summary>
     private sealed class FakeNotepadPlusPlus : IDisposable
     {
         private readonly MessageWindowThread thread;
@@ -493,7 +349,6 @@ public sealed class NotepadPlusPlusClientTests
         private (long Id, string Path)[] sub = [];
         private long current;
 
-        /// <summary>Creates the window and shows it (zero-sized: nothing is drawn).</summary>
         public FakeNotepadPlusPlus()
         {
             ClassName = "BC-TEST Notepad++ " + Guid.NewGuid().ToString("N");
@@ -501,13 +356,8 @@ public sealed class NotepadPlusPlusClientTests
             ShowWindow(thread.Handle, 8);
         }
 
-        /// <summary>The window class tests look for.</summary>
         public string ClassName { get; }
 
-        /// <summary>Replaces the documents and changes the title (as Notepad++ does when a document comes to the front).</summary>
-        /// <param name="main">The main view's documents.</param>
-        /// <param name="sub">The sub view's documents.</param>
-        /// <param name="current">The id in front.</param>
         public void SetDocuments((long Id, string Path)[] main, (long Id, string Path)[] sub, long current)
         {
             lock (gate)
@@ -520,14 +370,8 @@ public sealed class NotepadPlusPlusClientTests
             SetWindowText(thread.Handle, $"BC-TEST {current} - Notepad++");
         }
 
-        /// <summary>Closes the window and its thread.</summary>
         public void Dispose() => thread.Dispose();
 
-        /// <summary>Answers Notepad++'s plugin messages.</summary>
-        /// <param name="message">The message.</param>
-        /// <param name="wParam">First parameter.</param>
-        /// <param name="lParam">Second parameter.</param>
-        /// <returns>The answer, or <see langword="null"/> for other messages.</returns>
         private nint? Answer(uint message, nint wParam, nint lParam)
         {
             lock (gate)
@@ -541,8 +385,6 @@ public sealed class NotepadPlusPlusClientTests
                         return wParam >= 0 && wParam < view.Length ? (nint)view[wParam].Id : 0;
                     case NativeMethods.NPPM_GETCURRENTBUFFERID:
                         return (nint)current;
-                    case NativeMethods.NPPM_GETNPPVERSION:
-                        return (8 << 16) | 910;
                     case NativeMethods.NPPM_GETFULLPATHFROMBUFFERID:
                         var document = main.Concat(sub).FirstOrDefault(d => d.Id == wParam);
                         if (document.Path is null)
@@ -563,50 +405,33 @@ public sealed class NotepadPlusPlusClientTests
             }
         }
 
-        /// <summary>Shows a window (8 = SW_SHOWNA: without activating it).</summary>
-        /// <param name="hWnd">The window.</param>
-        /// <param name="nCmdShow">How.</param>
-        /// <returns>Whether it was visible before.</returns>
         [DllImport("user32.dll")]
         private static extern bool ShowWindow(nint hWnd, int nCmdShow);
 
-        /// <summary>Sets a window's title.</summary>
-        /// <param name="hWnd">The window.</param>
-        /// <param name="text">The title.</param>
-        /// <returns>Whether it was set.</returns>
         [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "SetWindowTextW")]
         private static extern bool SetWindowText(nint hWnd, string text);
     }
 }
 
-/// <summary>A clock the test moves by hand; its timers never fire (tests call the work directly).</summary>
-/// <param name="start">The first time.</param>
+/// <summary>Its timers never fire: the tests call the work themselves.</summary>
 internal sealed class ManualClock(DateTimeOffset start) : TimeProvider
 {
     private DateTimeOffset now = start;
 
-    /// <summary>Moves the clock forward.</summary>
-    /// <param name="by">How far.</param>
     public void Advance(TimeSpan by) => now += by;
 
-    /// <inheritdoc/>
     public override DateTimeOffset GetUtcNow() => now;
 
-    /// <inheritdoc/>
     public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) => new NeverTimer();
 
-    /// <summary>A timer that never fires.</summary>
     private sealed class NeverTimer : ITimer
     {
-        /// <inheritdoc/>
         public bool Change(TimeSpan dueTime, TimeSpan period) => true;
 
-        /// <inheritdoc/>
         public void Dispose()
         {
         }
 
-        /// <inheritdoc/>
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 }

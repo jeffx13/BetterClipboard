@@ -1,45 +1,41 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Reflection;
 using System.Security.Principal;
 using System.Text;
-using System.Text.Json;
 using BetterClipboard.Core;
 using BetterClipboard.Core.Cli;
+using BetterClipboard.Core.Localization;
 using BetterClipboard.Core.Settings;
-using BetterClipboard.Windows.Packaging;
 
 namespace BetterClipboard.Cli;
 
-/// <summary>
-/// <c>bclip</c> entry point: parse → gate on the app's setting → send over the pipe (starting the app in
-/// the background if needed) → print.
-/// </summary>
 internal static class Program
 {
-    /// <summary>First connection attempt: the running app accepts within milliseconds.</summary>
     private static readonly TimeSpan QuickConnect = TimeSpan.FromMilliseconds(800);
 
-    /// <summary>After starting the app: opening the encrypted store and importing may take a few seconds.</summary>
+    /// <summary>For an app that has to start and open its history first.</summary>
     private static readonly TimeSpan StartupConnect = TimeSpan.FromSeconds(20);
 
     private static TextWriter stdout = Console.Out;
     private static TextWriter stderr = Console.Error;
 
-    /// <summary>
-    /// Runs one command.
-    /// </summary>
-    /// <param name="args">Command-line arguments.</param>
-    /// <returns>An exit code from <see cref="CliExitCodes"/> (130 on Ctrl+C).</returns>
     private static async Task<int> Main(string[] args)
     {
-        // bclip's output is read by scripts and AI agents: English, whatever the app's or Windows' language. Without
-        // this, any Core text bclip prints through UiText would follow Windows' display language (bclip never reads
-        // the app's language setting), and a script written on one PC would misread another's output.
-        Core.Localization.UiText.Language = Core.Localization.UiText.EnglishTag;
+        // Scripts read the output, so it is English whatever the language of Windows.
+        UiText.Language = UiText.EnglishTag;
         (stdout, stderr) = ConsoleText.CreateWriters();
         try
         {
-            return await RunAsync(args).ConfigureAwait(false);
+            return await RunAsync(CliArguments.Parse(args, DateTimeOffset.Now)).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            return 130;
+        }
+        catch (Exception ex)
+        {
+            return await FailAsync(CliExitCodes.Error, ex.Message).ConfigureAwait(false);
         }
         finally
         {
@@ -48,28 +44,24 @@ internal static class Program
         }
     }
 
-    /// <summary>The command flow (see the class summary).</summary>
-    /// <param name="args">Arguments.</param>
-    /// <returns>The exit code.</returns>
-    private static async Task<int> RunAsync(string[] args)
+    private static async Task<int> RunAsync(CliInvocation invocation)
     {
-        var invocation = CliArguments.Parse(args, DateTimeOffset.Now);
         if (invocation.Error is { } error)
         {
-            await stderr.WriteLineAsync($"bclip: {error}").ConfigureAwait(false);
-            return CliExitCodes.Usage;
+            return await FailAsync(CliExitCodes.Usage, error).ConfigureAwait(false);
         }
 
-        if (invocation.ShowHelp)
+        if (invocation.ShowHelp || invocation.ShowVersion)
         {
-            await stdout.WriteAsync(CliArguments.Help(invocation.HelpTopic)).ConfigureAwait(false);
+            await stdout.WriteAsync(invocation.ShowHelp ? CliArguments.Help(invocation.HelpTopic) : $"bclip {Version}\n").ConfigureAwait(false);
             return CliExitCodes.Ok;
         }
 
-        if (invocation.ShowVersion)
+        // A settings file that cannot be read says nothing; whether the pipe is there decides then.
+        var paths = AppPaths.ResolveDefault();
+        if (SettingsStore.TryReadSnapshot(paths.SettingsPath) is { EnableCommandLine: false })
         {
-            await stdout.WriteLineAsync($"bclip {Version}").ConfigureAwait(false);
-            return CliExitCodes.Ok;
+            return await EmitAsync(invocation, Unavailable("Command-line access is off. Turn it on in BetterClipboard's Settings › Privacy."), CancellationToken.None).ConfigureAwait(false);
         }
 
         var request = invocation.Request!;
@@ -77,8 +69,7 @@ internal static class Program
         {
             if (!Console.IsInputRedirected)
             {
-                await stderr.WriteLineAsync("bclip: put needs text — pass it as an argument or pipe it in (echo hello | bclip put).").ConfigureAwait(false);
-                return CliExitCodes.Usage;
+                return await FailAsync(CliExitCodes.Usage, "put needs text: pass it as an argument or pipe it in (echo hello | bclip put).").ConfigureAwait(false);
             }
 
             request = request with { Text = ConsoleText.TrimOneTrailingNewline(await ConsoleText.ReadStdinAsync().ConfigureAwait(false)) };
@@ -86,124 +77,68 @@ internal static class Program
 
         if (request.Command is CliCommands.Export or CliCommands.Import)
         {
-            request = request with { Path = Path.GetFullPath(request.Path!) };
-            var password = await ReadPasswordAsync(invocation.PasswordFromStdin, confirm: request.Command == CliCommands.Export).ConfigureAwait(false);
-            if (password is null)
+            var (password, problem) = await ReadPasswordAsync(invocation.PasswordFromStdin, confirm: request.Command == CliCommands.Export).ConfigureAwait(false);
+            if (problem is not null)
             {
-                return CliExitCodes.Usage;
+                return await FailAsync(CliExitCodes.Usage, problem).ConfigureAwait(false);
             }
 
-            request = request with { Password = password };
-        }
-
-        // Fail fast with a clear message when the user has not opted in (the pipe would not exist anyway).
-        // An unreadable settings file (app mid-save) is "unknown": fall through and let the pipe decide.
-        // The package family name makes bclip from the Microsoft Store package read the folder that edition's app recorded:
-        // the shared one once proven, else the package's own (StoreDataFolder.ResolveReadOnly; bclip never sets it up).
-        var paths = AppPaths.ResolveDefault(PackageIdentity.FamilyName);
-        var settings = SettingsStore.TryReadSnapshot(paths.SettingsPath);
-        if (settings is { EnableCommandLine: false })
-        {
-            await stderr.WriteLineAsync("bclip: command-line access is off. Turn it on in BetterClipboard › Settings › Command line.").ConfigureAwait(false);
-            return CliExitCodes.Unavailable;
+            request = request with { Path = Path.GetFullPath(request.Path!), Password = password };
         }
 
         using var cancel = new CancellationTokenSource();
         Console.CancelKeyPress += (_, e) =>
         {
-            // Let "bclip wait" end cleanly; the server sees the hang-up and cancels too.
+            // The app sees the pipe close and stops too.
             e.Cancel = true;
             cancel.Cancel();
         };
-
-        CliResponse response;
-        try
-        {
-            response = await SendAsync(request, cancel.Token).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException)
-        {
-            return 130;
-        }
-        catch (TimeoutException)
-        {
-            await stderr.WriteLineAsync(IsInstanceRunning(paths.InstanceName)
-                ? "bclip: BetterClipboard is running but does not accept bclip — turn on Settings › Command line (BetterClipboard 0.2.0 or later)."
-                : "bclip: BetterClipboard is not running and could not be started — start it, and check that Settings › Command line is on.").ConfigureAwait(false);
-            return CliExitCodes.Unavailable;
-        }
-        catch (CliPipeOwnerException)
-        {
-            await stderr.WriteLineAsync("bclip: the BetterClipboard pipe is not owned by your account — refusing to use it.").ConfigureAwait(false);
-            return CliExitCodes.Unavailable;
-        }
-        catch (UnauthorizedAccessException)
-        {
-            // Opening was denied (not an impostor): typically the app runs as administrator and this
-            // terminal does not, and the elevated app's pipe is out of reach of a normal process.
-            await stderr.WriteLineAsync("bclip: Windows denied access to BetterClipboard's pipe — is BetterClipboard running as administrator? Start it normally.").ConfigureAwait(false);
-            return CliExitCodes.Unavailable;
-        }
-        catch (Exception ex) when (ex is IOException or InvalidDataException or JsonException)
-        {
-            await stderr.WriteLineAsync($"bclip: {ex.Message}").ConfigureAwait(false);
-            return CliExitCodes.Error;
-        }
-
-        return await EmitAsync(invocation, response, cancel.Token).ConfigureAwait(false);
+        return await EmitAsync(invocation, await SendAsync(request, cancel.Token).ConfigureAwait(false), cancel.Token).ConfigureAwait(false);
     }
 
-    private static async Task<string?> ReadPasswordAsync(bool fromStdin, bool confirm)
+    private static async Task<int> FailAsync(int exitCode, string message)
+    {
+        await stderr.WriteLineAsync($"bclip: {message}").ConfigureAwait(false);
+        return exitCode;
+    }
+
+    private static CliResponse Unavailable(string message) => CliResponse.Fail(CliErrorCodes.Unavailable, message);
+
+    private static async Task<(string? Password, string? Problem)> ReadPasswordAsync(bool fromStdin, bool confirm)
     {
         string? password;
         if (fromStdin)
         {
             if (!Console.IsInputRedirected)
             {
-                await stderr.WriteLineAsync("bclip: --password-stdin needs the password piped in (echo ... | bclip export FILE --password-stdin).").ConfigureAwait(false);
-                return null;
+                return (null, "--password-stdin needs the password piped in (echo ... | bclip export FILE --password-stdin).");
             }
 
-            using var reader = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false), detectEncodingFromByteOrderMarks: true);
-            password = (await reader.ReadLineAsync().ConfigureAwait(false))?.TrimEnd('\r');
+            password = (await ConsoleText.ReadStdinAsync().ConfigureAwait(false)).Split('\n')[0].TrimEnd('\r');
         }
         else if (Console.IsInputRedirected)
         {
-            await stderr.WriteLineAsync("bclip: the password is read from standard input only with --password-stdin; run bclip in a terminal to type it at a prompt.").ConfigureAwait(false);
-            return null;
+            return (null, "the password is read from standard input only with --password-stdin; run bclip in a terminal to type it at a prompt.");
         }
         else
         {
             password = await PromptHiddenAsync("Password: ").ConfigureAwait(false);
-            if (confirm && password is { Length: > 0 } && password != await PromptHiddenAsync("Password again: ").ConfigureAwait(false))
+            if (confirm && password.Length > 0 && password != await PromptHiddenAsync("Password again: ").ConfigureAwait(false))
             {
-                await stderr.WriteLineAsync("bclip: the two passwords differ.").ConfigureAwait(false);
-                return null;
+                return (null, "the two passwords differ.");
             }
         }
 
-        if (string.IsNullOrEmpty(password))
-        {
-            await stderr.WriteLineAsync("bclip: a password is needed.").ConfigureAwait(false);
-            return null;
-        }
-
-        return password;
+        return password.Length == 0 ? (null, "a password is needed.") : (password, null);
     }
 
-    private static async Task<string?> PromptHiddenAsync(string prompt)
+    private static async Task<string> PromptHiddenAsync(string prompt)
     {
         await stderr.WriteAsync(prompt).ConfigureAwait(false);
         await stderr.FlushAsync().ConfigureAwait(false);
         var typed = new StringBuilder();
-        while (true)
+        for (var key = Console.ReadKey(intercept: true); key.Key != ConsoleKey.Enter; key = Console.ReadKey(intercept: true))
         {
-            var key = Console.ReadKey(intercept: true);
-            if (key.Key == ConsoleKey.Enter)
-            {
-                break;
-            }
-
             if (key.Key == ConsoleKey.Escape)
             {
                 typed.Clear();
@@ -224,71 +159,75 @@ internal static class Program
         return typed.ToString();
     }
 
-    /// <summary>
-    /// Sends a request; if nothing answers and BetterClipboard is not running in this session, starts it in
-    /// the background (only when the setting says command-line access is on) and retries.
-    /// </summary>
-    /// <param name="request">Request.</param>
-    /// <param name="cancellationToken">Ctrl+C.</param>
-    /// <returns>The response.</returns>
-    /// <exception cref="TimeoutException">Still unreachable.</exception>
-    /// <exception cref="InvalidOperationException">The process's token has no user SID, so the pipe's name cannot be made.</exception>
+    /// <summary>Asks the app, and starts it in the background when it is not running.</summary>
     private static async Task<CliResponse> SendAsync(CliRequest request, CancellationToken cancellationToken)
     {
-        var sid = WindowsIdentity.GetCurrent().User?.Value ?? throw new InvalidOperationException("No user SID.");
-        int session = Process.GetCurrentProcess().SessionId;
-
-        // Same scoping as the app: with BETTERCLIPBOARD_DATA_DIR set, bclip talks to that isolated instance only.
-        var paths = AppPaths.ResolveDefault(PackageIdentity.FamilyName);
-        var pipeName = CliEndpoint.PipeName(sid, session, paths.InstanceScope);
+        var paths = AppPaths.ResolveDefault();
+        using var identity = WindowsIdentity.GetCurrent();
+        using var self = Process.GetCurrentProcess();
+        var pipeName = CliEndpoint.PipeName(identity.User!.Value, self.SessionId, paths.InstanceScope);
         try
         {
-            return await CliClient.SendAsync(pipeName, request, QuickConnect, cancellationToken).ConfigureAwait(false);
+            try
+            {
+                return await CliClient.SendAsync(pipeName, request, QuickConnect, cancellationToken).ConfigureAwait(false);
+            }
+            catch (TimeoutException) when (!IsRunning(paths.InstanceName) && TryStartApp())
+            {
+                return await CliClient.SendAsync(pipeName, request, StartupConnect, cancellationToken).ConfigureAwait(false);
+            }
         }
-        catch (TimeoutException) when (!IsInstanceRunning(paths.InstanceName) && TryStartApp())
+        catch (TimeoutException)
         {
-            return await CliClient.SendAsync(pipeName, request, StartupConnect, cancellationToken).ConfigureAwait(false);
+            return Unavailable(IsRunning(paths.InstanceName)
+                ? "BetterClipboard is running but does not accept bclip. Turn it on in Settings › Privacy."
+                : "BetterClipboard is not running and could not be started. Start it, then try again.");
+        }
+        catch (CliPipeOwnerException ex)
+        {
+            return Unavailable(ex.Message);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return Unavailable("Windows denied access to BetterClipboard. Is it running as administrator? Start it normally.");
         }
     }
 
-    /// <summary>Writes the response as JSON or human text and maps it to an exit code.</summary>
-    /// <param name="invocation">Parsed command line.</param>
-    /// <param name="response">Response.</param>
-    /// <param name="cancellationToken">Ctrl+C.</param>
-    /// <returns>The exit code.</returns>
     private static async Task<int> EmitAsync(CliInvocation invocation, CliResponse response, CancellationToken cancellationToken)
     {
         var command = invocation.Request!.Command;
-
-        // wait -o FILE on an image: the wait answer carries no pixels, fetch them now.
-        if (response.Ok && command == CliCommands.Wait && invocation.OutputFile is not null && response.Item is { Kind: "image" } image)
-        {
-            response = await SendAsync(new CliRequest { Command = CliCommands.Get, Id = image.Id, Format = "png" }, cancellationToken).ConfigureAwait(false);
-            command = CliCommands.Get;
-        }
-
-        // Content to a file (get/wait -o): written before printing, so JSON can report it.
         if (response.Ok && invocation.OutputFile is { } file)
         {
-            long written = await WriteOutputFileAsync(file, response).ConfigureAwait(false);
-            response = response with
+            if (command == CliCommands.Wait && response.Item is { Kind: "image" } image)
             {
-                Content = response.Content is null ? null : response.Content with { DataBase64 = null },
-                Message = $"Saved {written:N0} bytes to {Path.GetFullPath(file)}.",
-            };
-            if (!invocation.Json)
+                response = await SendAsync(new CliRequest { Command = CliCommands.Get, Id = image.Id, Format = "png" }, cancellationToken).ConfigureAwait(false);
+                command = CliCommands.Get;
+            }
+
+            if (response.Ok)
             {
-                await stderr.WriteLineAsync(response.Message).ConfigureAwait(false);
-                return CliExitCodes.Ok;
+                var bytes = response.Content?.DataBase64 is { } base64
+                    ? Convert.FromBase64String(base64)
+                    : Encoding.UTF8.GetBytes(CliOutput.Render(command, response, DateTimeOffset.Now));
+                await File.WriteAllBytesAsync(file, bytes, cancellationToken).ConfigureAwait(false);
+                response = response with
+                {
+                    Content = response.Content is null ? null : response.Content with { DataBase64 = null },
+                    Message = $"Saved {bytes.Length} bytes to {Path.GetFullPath(file)}.",
+                };
+                if (!invocation.Json)
+                {
+                    await stderr.WriteLineAsync(response.Message).ConfigureAwait(false);
+                    return CliExitCodes.Ok;
+                }
             }
         }
 
-        bool binary = response.Content?.DataBase64 is not null;
-        if (binary)
+        // Never a picture's bytes in a terminal or in what an AI agent reads.
+        if (response.Content is { DataBase64: not null } picture)
         {
-            // Never dump image bytes into a terminal or an agent's context window.
-            response = response with { Content = response.Content! with { DataBase64 = null } };
-            await stderr.WriteLineAsync($"bclip: item {response.Item?.Id} is an image — save it with -o FILE.png").ConfigureAwait(false);
+            response = response with { Content = picture with { DataBase64 = null } };
+            await FailAsync(CliExitCodes.Usage, $"item {response.Item?.Id} is an image. Save it with -o FILE.png").ConfigureAwait(false);
             if (!invocation.Json)
             {
                 return CliExitCodes.Usage;
@@ -303,15 +242,13 @@ internal static class Program
 
         if (!response.Ok)
         {
-            await stderr.WriteLineAsync($"bclip: {response.Error}").ConfigureAwait(false);
-            return CliExitCodes.For(response);
+            return await FailAsync(CliExitCodes.For(response), response.Error ?? "failed.").ConfigureAwait(false);
         }
 
-        // A listing sorted by size shows each item's size: that is what the order is about.
-        var text = CliOutput.Render(command, response, DateTimeOffset.Now, showSizes: invocation.Request?.Sort == "size");
+        var text = CliOutput.Render(command, response, DateTimeOffset.Now, showSizes: invocation.Request.Sort == "size");
         await stdout.WriteAsync(text).ConfigureAwait(false);
 
-        // Content commands print the payload verbatim; add a final newline only for a human's terminal.
+        // Content is printed exactly as it is; only a terminal gets a line end after it.
         if (!Console.IsOutputRedirected && text.Length > 0 && !text.EndsWith('\n'))
         {
             await stdout.WriteLineAsync().ConfigureAwait(false);
@@ -319,94 +256,44 @@ internal static class Program
 
         if (command == CliCommands.Wait && response.Item is { Kind: "image" } waited)
         {
-            await stderr.WriteLineAsync($"bclip: item {waited.Id} is an image — save it with: bclip get {waited.Id} -o FILE.png").ConfigureAwait(false);
+            await FailAsync(CliExitCodes.Ok, $"item {waited.Id} is an image. Save it with: bclip get {waited.Id} -o FILE.png").ConfigureAwait(false);
         }
 
         return CliExitCodes.Ok;
     }
 
-    /// <summary>Writes a get/wait payload to a file (PNG bytes, or text as UTF-8 without BOM).</summary>
-    /// <param name="file">Target path.</param>
-    /// <param name="response">A successful response.</param>
-    /// <returns>Bytes written.</returns>
-    /// <exception cref="IOException">The file could not be written.</exception>
-    private static async Task<long> WriteOutputFileAsync(string file, CliResponse response)
+    private static bool IsRunning(string instanceName)
     {
-        byte[] bytes = response.Content?.DataBase64 is { } base64
-            ? Convert.FromBase64String(base64)
-            : new UTF8Encoding(false).GetBytes(response.Content?.Text ?? response.Item?.Text ?? string.Empty);
-        await File.WriteAllBytesAsync(file, bytes).ConfigureAwait(false);
-        return bytes.Length;
+        using var mutex = Mutex.TryOpenExisting($@"Local\{instanceName}.Instance", out var found) ? found : null;
+        return mutex is not null;
     }
 
-    /// <summary>
-    /// Whether the BetterClipboard instance bclip targets is running in this session (then a missing pipe
-    /// means "access off", not "not started"). Checks the instance's single-instance lock rather than
-    /// process names, so an isolated dev instance and the installed app are told apart.
-    /// </summary>
-    /// <param name="instanceName">From <see cref="AppPaths.InstanceName"/>.</param>
-    /// <returns>Whether it runs.</returns>
-    private static bool IsInstanceRunning(string instanceName)
-    {
-        if (Mutex.TryOpenExisting($@"Local\{instanceName}.Instance", out var mutex))
-        {
-            mutex.Dispose();
-            return true;
-        }
-
-        return false;
-    }
-
-    /// <summary>Starts the app that ships next to <c>bclip</c> in tray-only mode.</summary>
-    /// <returns>Whether it was started.</returns>
     private static bool TryStartApp()
     {
-        var exe = Path.Combine(AppContext.BaseDirectory, "BetterClipboard.exe");
-        if (!File.Exists(exe))
-        {
-            return false;
-        }
-
         try
         {
-            // UseShellExecute = true on purpose: with CreateProcess-style starts the long-lived app inherits
-            // bclip's stdout/stderr, so "bclip status | grep" (or an AI tool capturing output) would wait for
-            // EOF until the app exits — i.e. hang. ShellExecute passes no handles but still hands down our
-            // environment, so a BETTERCLIPBOARD_DATA_DIR override reaches the started (scoped) instance.
-            using var started = Process.Start(new ProcessStartInfo(exe, "--background") { UseShellExecute = true, WindowStyle = ProcessWindowStyle.Hidden });
-            return started is not null;
+            // Through the shell: else the app would inherit bclip's output, and "bclip status | grep" would wait until the app ends.
+            using var app = Process.Start(new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "BetterClipboard.exe"), "--background") { UseShellExecute = true });
+            return app is not null;
         }
-        catch (System.ComponentModel.Win32Exception)
+        catch (Win32Exception)
         {
             return false;
         }
     }
 
-    /// <summary>Informational version of bclip (matches the app it ships with).</summary>
     private static string Version =>
         typeof(Program).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "0.0.0";
 }
 
 /// <summary>
-/// Console text I/O that is correct for both humans and machines on Windows.
+/// A terminal gets UTF-16, which shows every character and leaves the code page of the user's shell alone. Pipes and files get
+/// UTF-8 without a byte order mark.
 /// </summary>
-/// <remarks>
-/// <para>
-/// <b>Terminal:</b> <see cref="Console.OutputEncoding"/> is set to UTF-16, which makes .NET write with
-/// <c>WriteConsoleW</c> — every character displays, and (unlike UTF-8) the console's code page is left
-/// untouched, so the user's shell is not changed after bclip exits.
-/// </para>
-/// <para>
-/// <b>Redirected</b> (pipes, files, AI tools capturing output): raw UTF-8 without BOM — exactly what
-/// scripts expect — independent of the console code page.
-/// </para>
-/// </remarks>
 internal static class ConsoleText
 {
     private static readonly UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: false);
 
-    /// <summary>Creates the stdout/stderr writers described in the remarks.</summary>
-    /// <returns>(stdout, stderr).</returns>
     public static (TextWriter Out, TextWriter Error) CreateWriters()
     {
         if (!Console.IsOutputRedirected || !Console.IsErrorRedirected)
@@ -417,35 +304,23 @@ internal static class ConsoleText
             }
             catch (IOException)
             {
-                // No console attached after all; the redirected writers below still work.
+                // No console after all.
             }
         }
 
         return (
-            Console.IsOutputRedirected ? new StreamWriter(Console.OpenStandardOutput(), Utf8) { AutoFlush = false } : Console.Out,
+            Console.IsOutputRedirected ? new StreamWriter(Console.OpenStandardOutput(), Utf8) : Console.Out,
             Console.IsErrorRedirected ? new StreamWriter(Console.OpenStandardError(), Utf8) { AutoFlush = true } : Console.Error);
     }
 
-    /// <summary>
-    /// Reads all of standard input as text: UTF-8, or UTF-16/UTF-8 when a byte-order mark says so (Windows
-    /// PowerShell pipes UTF-16 to files but not to programs; most tools send UTF-8).
-    /// </summary>
-    /// <returns>The text.</returns>
+    /// <summary>UTF-8, or what a byte order mark says.</summary>
     public static async Task<string> ReadStdinAsync()
     {
-        using var input = Console.OpenStandardInput();
-        using var buffer = new MemoryStream();
-        await input.CopyToAsync(buffer).ConfigureAwait(false);
-        var bytes = buffer.ToArray();
-        using var reader = new StreamReader(new MemoryStream(bytes), Utf8, detectEncodingFromByteOrderMarks: true);
+        using var reader = new StreamReader(Console.OpenStandardInput(), Utf8, detectEncodingFromByteOrderMarks: true);
         return await reader.ReadToEndAsync().ConfigureAwait(false);
     }
 
-    /// <summary>
-    /// Drops one trailing line break (<c>echo text | bclip put</c> should copy "text", not "text\n").
-    /// </summary>
-    /// <param name="text">Piped text.</param>
-    /// <returns>The text without a single trailing <c>\n</c> or <c>\r\n</c>.</returns>
+    /// <summary><c>echo text | bclip put</c> copies "text", without the line end.</summary>
     public static string TrimOneTrailingNewline(string text) =>
         text.EndsWith("\r\n", StringComparison.Ordinal) ? text[..^2] : text.EndsWith('\n') ? text[..^1] : text;
 }

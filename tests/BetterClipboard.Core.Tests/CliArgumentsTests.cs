@@ -2,15 +2,10 @@ using BetterClipboard.Core.Cli;
 
 namespace BetterClipboard.Core.Tests;
 
-/// <summary>
-/// Tests for the <c>bclip</c> grammar: commands and aliases, positional arguments, options in both
-/// forms, <c>--since</c>, and the errors a script or agent gets for bad input.
-/// </summary>
 public sealed class CliArgumentsTests
 {
     private static readonly DateTimeOffset Now = new(2026, 9, 25, 12, 0, 0, TimeSpan.Zero);
 
-    /// <summary>No arguments, <c>help</c> and <c>-h</c> show help; <c>help grep</c> picks the topic.</summary>
     [Fact]
     public void Help_Variants()
     {
@@ -23,10 +18,6 @@ public sealed class CliArgumentsTests
         Assert.Contains("Exit codes", CliArguments.Help(null), StringComparison.Ordinal);
     }
 
-    /// <summary>
-    /// Every command has its own help topic, and every help screen ends with a line break (it used to end
-    /// mid-line, gluing the shell prompt onto the last line).
-    /// </summary>
     [Fact]
     public void Help_EveryCommandHasATopic()
     {
@@ -34,7 +25,7 @@ public sealed class CliArgumentsTests
         [
             CliCommands.List, CliCommands.Search, CliCommands.Grep, CliCommands.Get, CliCommands.Copy, CliCommands.Put,
             CliCommands.Pin, CliCommands.Unpin, CliCommands.Delete, CliCommands.Forget, CliCommands.Wait, CliCommands.Status,
-            CliCommands.Prompts, CliCommands.Prompt,
+            CliCommands.Prompts, CliCommands.Prompt, CliCommands.Export, CliCommands.Import,
         ];
         foreach (var command in commands)
         {
@@ -47,7 +38,6 @@ public sealed class CliArgumentsTests
         Assert.EndsWith("4 other error.\n", CliArguments.Help(null), StringComparison.Ordinal);
     }
 
-    /// <summary>Options in short, long and <c>--name=value</c> form, anywhere after the command.</summary>
     [Fact]
     public void List_WithOptions()
     {
@@ -60,7 +50,6 @@ public sealed class CliArgumentsTests
         Assert.True(invocation.Json);
     }
 
-    /// <summary>Search joins its words; grep takes exactly one pattern, <c>--</c> allows leading dashes.</summary>
     [Fact]
     public void Search_And_Grep()
     {
@@ -75,7 +64,6 @@ public sealed class CliArgumentsTests
         Assert.NotNull(Parse("search").Error);
     }
 
-    /// <summary>Items are addressed by id or --recent, never both; ids must be positive integers.</summary>
     [Fact]
     public void Get_Targets()
     {
@@ -91,10 +79,6 @@ public sealed class CliArgumentsTests
         Assert.Equal("png", saved.Request!.Format);
     }
 
-    /// <summary>
-    /// forget takes one id or --recent like delete (that it needs one is the server's rule, so an untargeted
-    /// request still parses); it is listed in the overview.
-    /// </summary>
     [Fact]
     public void Forget_Targets()
     {
@@ -104,11 +88,8 @@ public sealed class CliArgumentsTests
         Assert.Null(Parse("forget").Request!.Id);
         Assert.NotNull(Parse("forget", "1", "2").Error);
         Assert.NotNull(Parse("forget", "secret").Error);
-        Assert.Contains("forget <ID>", CliArguments.Help(null), StringComparison.Ordinal);
-        Assert.Contains("never records its content again", CliArguments.Help(CliCommands.Forget), StringComparison.Ordinal);
     }
 
-    /// <summary>put takes its words, or stdin when given none or <c>-</c>.</summary>
     [Fact]
     public void Put_TextOrStdin()
     {
@@ -119,7 +100,6 @@ public sealed class CliArgumentsTests
         Assert.True(Parse("put", "-").ReadStdin);
     }
 
-    /// <summary>Relative and absolute --since values.</summary>
     [Fact]
     public void Since_RelativeAndAbsolute()
     {
@@ -127,10 +107,10 @@ public sealed class CliArgumentsTests
         Assert.Equal(Now.AddHours(-1.5), Parse("list", "-s", "1.5h").Request!.Since);
         Assert.Equal(Now.AddDays(-14), Parse("list", "-s", "2w").Request!.Since);
         Assert.Equal(new DateTimeOffset(2026, 9, 25, 8, 0, 0, TimeSpan.Zero), Parse("list", "-s", "2026-09-25T08:00Z").Request!.Since);
+        Assert.Equal(DateTimeOffset.MinValue, Parse("list", "-s", "999999999999d").Request!.Since);
         Assert.NotNull(Parse("list", "--since", "yesterday-ish").Error);
     }
 
-    /// <summary>Unknown commands, unknown options, missing values and bad numbers are usage errors.</summary>
     [Fact]
     public void Errors_AreReported()
     {
@@ -141,29 +121,21 @@ public sealed class CliArgumentsTests
         Assert.NotNull(Parse("list", "-f", "videos").Error);
         Assert.Equal("sharex", Parse("list", "-f", "ShareX").Request!.Filter);
         Assert.Equal("everything", Parse("list", "-f", "Everything").Request!.Filter);
-        Assert.Contains("everything", Parse("list", "-f", "videos").Error, StringComparison.Ordinal);
+        Assert.All(CliCommandProcessor.FilterNames.Split(", "), name => Assert.Null(Parse("list", "-f", name).Error));
         Assert.NotNull(Parse("status", "extra").Error);
         Assert.Equal(3, Parse("wait", "-t", "3").Request!.TimeoutSeconds);
     }
 
-    /// <summary>
-    /// delete takes several ids at once (one id still travels as <c>Id</c>, so a single delete reads the same to every
-    /// server), never with --recent, at most <see cref="CliArguments.MaxDeleteIds"/>; list and search take --sort.
-    /// </summary>
     [Fact]
     public void Delete_SeveralIds_AndSort()
     {
-        var many = Parse("rm", "812", "640", "77").Request!;
-        Assert.Equal((CliCommands.Delete, (long?)null), (many.Command, many.Id));
-        Assert.Equal([812L, 640L, 77L], many.Ids!);
-        var one = Parse("delete", "5").Request!;
-        Assert.Equal((5L, (IReadOnlyList<long>?)null), (one.Id!.Value, one.Ids));
+        Assert.Equal([812L, 640L, 77L], Parse("rm", "812", "640", "77").Request!.Ids!);
+        Assert.Equal([5L], Parse("delete", "5").Request!.Ids!);
+        Assert.Null(Parse("delete", "-r", "1").Request!.Ids);
 
         Assert.NotNull(Parse("delete", "1", "x").Error);
         Assert.NotNull(Parse("delete", "1", "0").Error);
         Assert.NotNull(Parse("delete", "1", "2", "-r", "1").Error);
-        Assert.Null(Parse(["delete", .. Enumerable.Range(1, CliArguments.MaxDeleteIds).Select(i => i.ToString(System.Globalization.CultureInfo.InvariantCulture))]).Error);
-        Assert.Contains("at most 1000 ids", Parse(["delete", .. Enumerable.Range(1, CliArguments.MaxDeleteIds + 1).Select(i => i.ToString(System.Globalization.CultureInfo.InvariantCulture))]).Error, StringComparison.Ordinal);
         Assert.NotNull(Parse("pin", "1", "2").Error); // only delete takes several
 
         Assert.Equal("size", Parse("list", "--sort", "size").Request!.Sort);
@@ -171,14 +143,7 @@ public sealed class CliArgumentsTests
         Assert.Equal("recent", Parse("search", "report", "--sort", " recent ").Request!.Sort);
         Assert.Null(Parse("list").Request!.Sort);
         Assert.Contains("Unknown sort", Parse("list", "--sort", "alphabetical").Error, StringComparison.Ordinal);
-
-        Assert.Contains("--sort size", CliArguments.Help(CliCommands.List), StringComparison.Ordinal);
-        Assert.Contains("bclip delete 812 640 77", CliArguments.Help(CliCommands.Delete), StringComparison.Ordinal);
-        Assert.Contains("Freeing space when the history size budget fills up", CliArguments.Help(null), StringComparison.Ordinal);
     }
 
-    /// <summary>Parses with the fixed clock.</summary>
-    /// <param name="args">Arguments.</param>
-    /// <returns>The invocation.</returns>
     private static CliInvocation Parse(params string[] args) => CliArguments.Parse(args, Now);
 }

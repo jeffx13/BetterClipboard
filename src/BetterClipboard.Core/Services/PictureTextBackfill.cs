@@ -3,20 +3,21 @@ using BetterClipboard.Core.Diagnostics;
 
 namespace BetterClipboard.Core.Services;
 
+/// <summary>Reads the text in stored pictures one after another, the newest first, so that searches find it; never while the panel is open.</summary>
 public sealed class PictureTextBackfill : IDisposable
 {
     private readonly ClipHistoryService history;
     private readonly TimeSpan pause;
     private readonly object gate = new();
-    private readonly Queue<long> fresh = new();
-    private readonly HashSet<long> failed = [];
+    private readonly HashSet<long> unreadable = [];
     private readonly Thread thread;
     private CancellationTokenSource? reading;
     private bool enabled;
     private bool panelOpen;
+    private bool allRead;
     private bool disposed;
-    private bool idle;
 
+    /// <param name="pause">Rest between two pictures.</param>
     public PictureTextBackfill(ClipHistoryService history, TimeSpan pause)
     {
         this.history = history;
@@ -25,70 +26,45 @@ public sealed class PictureTextBackfill : IDisposable
         thread.Start();
     }
 
-    public void SetEnabled(bool on)
+    public void SetEnabled(bool on) => Change(() =>
     {
-        lock (gate)
-        {
-            enabled = on;
-            idle = false;
-            if (!on)
-            {
-                reading?.Cancel();
-            }
+        enabled = on;
+        allRead = false;
+    });
 
-            Monitor.PulseAll(gate);
-        }
-    }
+    public void SetPanelOpen(bool open) => Change(() => panelOpen = open);
 
-    public void SetPanelOpen(bool open)
-    {
-        lock (gate)
-        {
-            panelOpen = open;
-            if (open)
-            {
-                reading?.Cancel();
-            }
-
-            Monitor.PulseAll(gate);
-        }
-    }
-
-    public void Add(long id)
-    {
-        lock (gate)
-        {
-            if (!enabled || disposed)
-            {
-                return;
-            }
-
-            fresh.Enqueue(id);
-            idle = false;
-            Monitor.PulseAll(gate);
-        }
-    }
+    /// <summary>There may be new pictures.</summary>
+    public void Wake() => Change(() => allRead = false);
 
     public void Dispose()
     {
+        Change(() => disposed = true);
+        thread.Join(TimeSpan.FromSeconds(2));
+    }
+
+    private void Change(Action change)
+    {
         lock (gate)
         {
-            disposed = true;
-            reading?.Cancel();
+            change();
+            if (disposed || panelOpen || !enabled)
+            {
+                reading?.Cancel();
+            }
+
             Monitor.PulseAll(gate);
         }
-
-        thread.Join(TimeSpan.FromSeconds(2));
     }
 
     private void Run()
     {
         while (true)
         {
-            CancellationToken token;
+            using var stop = new CancellationTokenSource();
             lock (gate)
             {
-                while (!disposed && !(enabled && !panelOpen && !idle))
+                while (!disposed && (!enabled || panelOpen || allRead))
                 {
                     Monitor.Wait(gate);
                 }
@@ -98,73 +74,51 @@ public sealed class PictureTextBackfill : IDisposable
                     return;
                 }
 
-                reading = new CancellationTokenSource();
-                token = reading.Token;
+                reading = stop;
+                allRead = true;
             }
 
+            bool more = false;
             try
             {
-                long id = NextPicture();
-                if (id == 0)
-                {
-                    SetIdle();
-                    continue;
-                }
-
-                var result = history.GetPictureTextAsync(id, token).GetAwaiter().GetResult();
-                if (result.Outcome == PictureTextOutcome.NoLanguage)
-                {
-                    SetIdle();
-                }
-                else if (result.Outcome == PictureTextOutcome.Failed)
-                {
-                    failed.Add(id);
-                }
+                more = ReadNext(stop.Token);
             }
             catch (OperationCanceledException)
             {
+                more = true;
             }
             catch (Exception ex)
             {
-                AppLog.Warn($"Reading the text of pictures in the background failed ({ex.GetType().Name}: {ex.Message}).");
-                SetIdle();
+                AppLog.Warn($"Reading the text of pictures stopped: {ex.Message}");
             }
-            finally
+
+            lock (gate)
             {
-                lock (gate)
+                reading = null;
+                allRead &= !more;
+                if (more && !disposed && pause > TimeSpan.Zero)
                 {
-                    reading?.Dispose();
-                    reading = null;
-                    if (!disposed && pause > TimeSpan.Zero)
-                    {
-                        Monitor.Wait(gate, pause);
-                    }
+                    Monitor.Wait(gate, pause);
                 }
             }
         }
     }
 
-    private void SetIdle()
+    /// <returns>Whether it is worth going on.</returns>
+    private bool ReadNext(CancellationToken stop)
     {
-        lock (gate)
+        long id = history.Store.FindUnreadPictures(unreadable.Count + 1).FirstOrDefault(id => !unreadable.Contains(id));
+        if (id == 0)
         {
-            idle = true;
-        }
-    }
-
-    private long NextPicture()
-    {
-        lock (gate)
-        {
-            while (fresh.TryDequeue(out long next))
-            {
-                if (!failed.Contains(next))
-                {
-                    return next;
-                }
-            }
+            return false;
         }
 
-        return history.Store.FindUnreadPictures(failed.Count + 1).FirstOrDefault(id => !failed.Contains(id));
+        var result = history.GetPictureTextAsync(id, stop).GetAwaiter().GetResult();
+        if (result.Outcome == PictureTextOutcome.Failed)
+        {
+            unreadable.Add(id);
+        }
+
+        return result.Outcome != PictureTextOutcome.NoLanguage;
     }
 }

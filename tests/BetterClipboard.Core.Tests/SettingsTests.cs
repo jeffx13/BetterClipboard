@@ -1,149 +1,147 @@
+using System.Text.Json;
 using BetterClipboard.Core.Model;
 using BetterClipboard.Core.Services;
 using BetterClipboard.Core.Settings;
-using BetterClipboard.Core.Storage;
 
 namespace BetterClipboard.Core.Tests;
 
-/// <summary>
-/// Tests for settings persistence/normalization, rule derivation and the search query builder.
-/// </summary>
 public sealed class SettingsTests : IDisposable
 {
     private readonly TempDirectory temp = TestData.NewTempDirectory();
 
-    /// <summary>Deletes the temp directory.</summary>
+    private string FilePath => Path.Combine(temp.Path, "settings.json");
+
     public void Dispose() => temp.Dispose();
 
-    /// <summary>A missing file yields defaults (the app must always start).</summary>
     [Fact]
-    public void Load_MissingFile_UsesDefaults()
+    public void NoFile_MeansTheUsualSettings()
     {
-        var store = new SettingsStore(Path.Combine(temp.Path, "settings.json"));
-        Assert.Equal("Win+V", store.Load().OpenHotkey);
+        var settings = new SettingsStore(FilePath).Load();
+
+        Assert.Equal(["Win+V"], settings.OpenHotkeys);
+        Assert.Equal((0, 16_384), (settings.RetentionDays, settings.MaxTotalSizeMB));
+        Assert.True(settings.LeaveFocusInApp);
+        Assert.False(File.Exists(FilePath));
     }
 
-    /// <summary>
-    /// The Everything tab is on by default (it only reads, and only when opened), also for a settings file written
-    /// before the setting existed; switching it off persists.
-    /// </summary>
     [Fact]
-    public void ShowEverythingTab_DefaultsOn_AndPersistsOff()
+    public void Changes_AreToldAndSurviveARestart()
     {
-        var path = Path.Combine(temp.Path, "settings.json");
-        File.WriteAllText(path, "{ \"MaxItems\": 50 }");
-        var store = new SettingsStore(path);
-        Assert.True(store.Load().ShowEverythingTab);
-
-        store.Update(s => s with { ShowEverythingTab = false });
-
-        Assert.False(new SettingsStore(path).Load().ShowEverythingTab);
-        Assert.True(new AppSettings().ShowEverythingTab);
-    }
-
-    /// <summary>
-    /// The panel's size defaults to 400 × 560 DIPs (also for a settings file written before it could be resized), a
-    /// resized panel's size persists, and sizes from a hand-edited file are kept inside the panel's limits.
-    /// </summary>
-    [Fact]
-    public void FlyoutSize_DefaultsPersistsAndClamps()
-    {
-        var path = Path.Combine(temp.Path, "settings.json");
-        File.WriteAllText(path, "{ \"MaxItems\": 50 }");
-        var store = new SettingsStore(path);
-        Assert.Equal((AppSettings.DefaultFlyoutWidth, AppSettings.DefaultFlyoutHeight), (store.Load().FlyoutWidth, store.Current.FlyoutHeight));
-        Assert.Equal((400, 560), (new AppSettings().FlyoutWidth, new AppSettings().FlyoutHeight));
-
-        store.Update(s => s with { FlyoutWidth = 612, FlyoutHeight = 830 });
-        var reloaded = new SettingsStore(path).Load();
-        Assert.Equal((612, 830), (reloaded.FlyoutWidth, reloaded.FlyoutHeight));
-
-        // Too small would cut the header off; absurdly large is a typo. Both come back inside the limits.
-        File.WriteAllText(path, "{ \"FlyoutWidth\": 100, \"FlyoutHeight\": 999999 }");
-        var clamped = new SettingsStore(path).Load();
-        Assert.Equal((AppSettings.MinFlyoutWidth, AppSettings.MaxFlyoutSize), (clamped.FlyoutWidth, clamped.FlyoutHeight));
-        var normalized = new AppSettings { FlyoutWidth = int.MaxValue, FlyoutHeight = -3 }.Normalize();
-        Assert.Equal((AppSettings.MaxFlyoutSize, AppSettings.MinFlyoutHeight), (normalized.FlyoutWidth, normalized.FlyoutHeight));
-    }
-
-    /// <summary>A corrupt file is quarantined (recoverable) and defaults are used.</summary>
-    [Fact]
-    public void Load_CorruptFile_IsQuarantined()
-    {
-        var path = Path.Combine(temp.Path, "settings.json");
-        File.WriteAllText(path, "{ not json");
-        var store = new SettingsStore(path);
-        Assert.Equal(AppSettings.DefaultMaxTotalSizeMB, store.Load().MaxTotalSizeMB);
-        Assert.False(File.Exists(path));
-        Assert.Single(Directory.GetFiles(temp.Path, "settings.json.corrupt-*"));
-    }
-
-    /// <summary>Updates persist, normalize and notify.</summary>
-    [Fact]
-    public void Update_PersistsNormalizesAndNotifies()
-    {
-        var path = Path.Combine(temp.Path, "settings.json");
-        var store = new SettingsStore(path);
+        var store = new SettingsStore(FilePath);
         store.Load();
-        AppSettings? notified = null;
-        store.Changed += (_, s) => notified = s;
+        AppSettings? told = null;
+        store.Changed += (_, settings) => told = settings;
 
-        store.Update(s => s with { MaxItems = -5, IgnoredApps = [" KeePass.exe ", "keepass.exe", ""], Placement = (FlyoutPlacement)42 });
+        store.Update(settings => settings.WithOpenHotkeys(["Alt+Win+V", "Ctrl+Alt+F9"]) with
+        {
+            Placement = FlyoutPlacement.CenterScreen,
+            CenterOnMainScreen = true,
+            Theme = AppTheme.Dark,
+            InterfaceLanguage = "ru",
+            LinesPerCard = 7,
+            CodeFont = "Consolas",
+            LeaveFocusInApp = false,
+            PasteOnSelect = false,
+            RetentionDays = 30,
+            FlyoutWidth = 612,
+            LastTab = "Links",
+            TabOrder = ["Links", "Pinned"],
+            HiddenTabs = ["Files"],
+            TextViewerTextSize = 1.2,
+        });
 
-        Assert.Equal(0, store.Current.MaxItems);
-        Assert.Equal(["KeePass.exe"], store.Current.IgnoredApps);
-        Assert.Equal(FlyoutPlacement.NearCaret, store.Current.Placement);
-        Assert.Same(store.Current, notified);
-
-        var reloaded = new SettingsStore(path).Load();
-        Assert.Equal(store.Current.IgnoredApps, reloaded.IgnoredApps);
-        Assert.Contains("\"NearCaret\"", File.ReadAllText(path)); // enums persist by name
+        Assert.Same(store.Current, told);
+        Assert.Equal(["Alt+Win+V", "Ctrl+Alt+F9"], told!.OpenHotkeys);
+        Assert.Equal(JsonSerializer.Serialize(told), JsonSerializer.Serialize(new SettingsStore(FilePath).Load()));
+        Assert.Contains("\"CenterScreen\"", File.ReadAllText(FilePath), StringComparison.Ordinal);
     }
 
-    /// <summary>Process names from user input are normalized for the ignore list.</summary>
-    /// <param name="input">User input.</param>
-    /// <param name="expected">Normalized name.</param>
-    [Theory]
-    [InlineData("KeePass.exe", "KeePass")]
-    [InlineData(@"C:\Program Files\KeePass\KeePass.EXE", "KeePass")]
-    [InlineData("  1Password  ", "1Password")]
-    [InlineData("", "")]
-    public void NormalizeProcessName(string input, string expected)
-    {
-        Assert.Equal(expected, CaptureRules.NormalizeProcessName(input));
-    }
-
-    /// <summary>Settings map onto capture rules (MB → bytes, days → TimeSpan, 0 = unlimited).</summary>
     [Fact]
-    public void Rules_FromSettings()
+    public void Values_StayWithinTheirBounds()
     {
-        var rules = CaptureRules.FromSettings(new AppSettings { MaxItemSizeMB = 2, RetentionDays = 0, MaxTotalSizeMB = 1, IgnoredApps = ["KeePass.exe"] });
-        Assert.Equal(2L * 1024 * 1024, rules.MaxItemBytes);
-        Assert.Null(rules.Retention.MaxAge);
-        Assert.Equal(1024L * 1024, rules.Retention.MaxTotalBytes);
-        Assert.True(rules.IsIgnored(new SourceAppInfo("keepass", null, "KeePass")));
+        var settings = Read("""
+            {
+              "SchemaVersion": 2, "MaxItems": 50, "ShowSomethingGone": true,
+              "OpenHotkey": " Win+V ", "ExtraOpenHotkeys": ["", "win + v", "Alt+Win+V", "ALT+WIN+V", null],
+              "LinesPerCard": 0, "FlyoutWidth": 100, "FlyoutHeight": 999999, "RetentionDays": -1, "MaxTotalSizeMB": 2048,
+              "Placement": 42, "CenterOnMainScreen": true, "LastTab": "Nowhere", "TabOrder": ["Run", "run", "Nowhere", "All"], "HiddenTabs": null,
+              "TextViewerTextSize": 99
+            }
+            """);
+
+        Assert.Equal(["Win+V", "Alt+Win+V"], settings.OpenHotkeys);
+        Assert.Equal((1, AppSettings.MinFlyoutWidth, AppSettings.MaxFlyoutSize), (settings.LinesPerCard, settings.FlyoutWidth, settings.FlyoutHeight));
+        Assert.Equal((0, 2048), (settings.RetentionDays, settings.MaxTotalSizeMB));
+        Assert.Equal((FlyoutPlacement.NearCaret, true), (settings.Placement, settings.CenterOnMainScreen));
+        Assert.Equal("All", settings.LastTab);
+        Assert.Equal(["Run"], settings.TabOrder);
+        Assert.Empty(settings.HiddenTabs);
+        Assert.Equal(AppSettings.MaxTextScale, settings.TextViewerTextSize);
+    }
+
+    [Fact]
+    public void DamagedFile_IsSetAside()
+    {
+        Assert.Equal("Win+V", Read("{ not json").OpenHotkey);
+        Assert.False(File.Exists(FilePath));
+        Assert.Equal("{ not json", File.ReadAllText(Assert.Single(Directory.GetFiles(temp.Path, "settings.json.corrupt-*"))));
+    }
+
+    /// <summary>Another program may hold the file for a moment, such as a backup: the settings in it must not be lost.</summary>
+    [Fact]
+    public void UnreadableFile_IsNotOverwritten()
+    {
+        File.WriteAllText(FilePath, """{ "LinesPerCard": 9 }""");
+        var store = new SettingsStore(FilePath);
+        using (new FileStream(FilePath, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            store.Load();
+        }
+
+        store.Update(settings => settings with { PasteOnSelect = false });
+
+        Assert.False(store.Current.PasteOnSelect);
+        Assert.NotNull(store.SaveProblem);
+        Assert.Equal(9, new SettingsStore(FilePath).Load().LinesPerCard);
+    }
+
+    [Fact]
+    public void PasswordManagers_AreIgnoredUntilTheUserRemovesOne()
+    {
+        var first = Read("""{ "IgnoredApps": ["Vault", "keepass.EXE"] }""");
+        Assert.Equal(["Vault", "keepass.EXE"], first.IgnoredApps.Take(2));
+        Assert.Contains("Bitwarden", first.IgnoredApps);
+        Assert.DoesNotContain("KeePass", first.IgnoredApps);
+        Assert.Equal(first.IgnoredApps, first.Normalize().IgnoredApps);
+
+        var store = new SettingsStore(FilePath);
+        store.Load();
+        store.Update(settings => settings with { IgnoredApps = [.. settings.IgnoredApps.Where(app => app != "Bitwarden")] });
+        var restarted = new SettingsStore(FilePath).Load();
+        Assert.DoesNotContain("Bitwarden", restarted.IgnoredApps);
+        Assert.Contains("KeePassXC", restarted.IgnoredApps);
+
+        // A name that a later version adds arrives once.
+        var updated = (restarted with { IgnoredApps = ["Vault"], SeededIgnoredApps = [.. restarted.SeededIgnoredApps.Where(app => app != "WinAuth")] }).Normalize();
+        Assert.Equal(["Vault", "WinAuth"], updated.IgnoredApps);
+    }
+
+    [Fact]
+    public void Rules_FollowTheSettings()
+    {
+        var rules = CaptureRules.FromSettings(new AppSettings { MaxTotalSizeMB = 1, RetentionDays = 2, IgnoredApps = [@"C:\Apps\Vault.EXE", " Safe "] });
+
+        Assert.Equal((TimeSpan.FromDays(2), 1L << 20), (rules.Retention.MaxAge, rules.Retention.MaxTotalBytes));
+        Assert.True(rules.IsIgnored(new SourceAppInfo("vault", null, "Vault")));
+        Assert.True(rules.IsIgnored(new SourceAppInfo("Safe", null, "Safe")));
+        Assert.False(rules.IsIgnored(new SourceAppInfo("notepad", null, "Notepad")));
         Assert.False(rules.IsIgnored(null));
+        Assert.Null(CaptureRules.FromSettings(new AppSettings()).Retention.MaxAge);
     }
 
-    /// <summary>Long terms go to the trigram index, short ones to escaped LIKE patterns.</summary>
-    [Fact]
-    public void SearchQueryBuilder_SplitsTerms()
+    private AppSettings Read(string json)
     {
-        var (fts, likes) = SearchQueryBuilder.Build("clip \"quoted\" 5% ab");
-        Assert.Equal("\"clip\" AND \"\"\"quoted\"\"\"", fts);
-        Assert.Equal([@"%5\%%", "%ab%"], likes);
-
-        var (blankFts, blankLikes) = SearchQueryBuilder.Build("   ");
-        Assert.Null(blankFts);
-        Assert.Empty(blankLikes);
-    }
-
-    /// <summary>A single emoji is one text element, so it is matched with LIKE (trigrams need 3 chars).</summary>
-    [Fact]
-    public void SearchQueryBuilder_CountsTextElements()
-    {
-        var (fts, likes) = SearchQueryBuilder.Build("😀");
-        Assert.Null(fts);
-        Assert.Single(likes);
+        File.WriteAllText(FilePath, json);
+        return new SettingsStore(FilePath).Load();
     }
 }

@@ -11,32 +11,14 @@ using static BetterClipboard.Windows.Interop.NativeMethods;
 namespace BetterClipboard.Windows.Cli;
 
 /// <summary>
-/// The app side of <c>bclip</c>: a named pipe that accepts one JSON request per connection and answers
-/// with one JSON response, serving up to <see cref="MaxInstances"/> clients at once.
+/// The app's side of <c>bclip</c>: a named pipe only this user's programs on this PC can open. The first one is created as the
+/// first of its name, so that no other process can have taken the name. The user is set as the owner, because bclip checks that,
+/// also from an elevated terminal.
 /// </summary>
-/// <remarks>
-/// <para>
-/// <b>Who can connect.</b> The pipe's DACL grants access to the current user only and explicitly denies
-/// network logons (<c>NT AUTHORITY\NETWORK</c>), so it is reachable by local programs running as this
-/// user — which is exactly the population the setting warns about. The owner is set explicitly to the
-/// user SID (not the token's default owner, which is <c>BUILTIN\Administrators</c> when elevated), because
-/// that is what <see cref="CliClient.VerifyServerOwner"/> accepts — from elevated and normal terminals alike.
-/// </para>
-/// <para>
-/// <b>Squatting.</b> The first instance is created with <see cref="PipeOptions.FirstPipeInstance"/>: if any
-/// process (another account, a stale second copy) already owns the name, <see cref="Start"/> fails instead
-/// of silently sharing the name with an impostor.
-/// </para>
-/// <para>
-/// <b>Lifetime of a connection.</b> Read one bounded line → handle it while watching for the client to
-/// hang up (Ctrl+C on <c>bclip wait</c> cancels the handler) → write the response → wait (≤ 5 s) for the
-/// client to close before disposing, because closing the server end first could discard an unread reply.
-/// </para>
-/// </remarks>
 public sealed class CliPipeServer : IAsyncDisposable
 {
-    /// <summary>Concurrent connections (a long <c>wait</c> must not block other commands).</summary>
-    public const int MaxInstances = 8;
+    /// <summary>Several at once, because <c>bclip wait</c> keeps one busy.</summary>
+    private const int MaxInstances = 8;
 
     private readonly Func<CliRequest, CancellationToken, Task<CliResponse>> handler;
     private readonly PipeSecurity security = CreateSecurity();
@@ -44,35 +26,15 @@ public sealed class CliPipeServer : IAsyncDisposable
     private readonly ConcurrentDictionary<Task, byte> connections = new();
     private Task? acceptLoop;
 
-    /// <summary>
-    /// Clients being served right now (connected, and not yet answered and hung up). The silent restart waits while any is
-    /// (CLAUDE.md §2.46): a restart would cut a <c>bclip wait</c> off from its answer.
-    /// </summary>
-    public int ActiveConnections => connections.Count;
-
-    /// <summary>
-    /// Creates a server; nothing listens until <see cref="Start"/>.
-    /// </summary>
-    /// <param name="pipeName">From <see cref="CliEndpoint.PipeName"/>.</param>
-    /// <param name="handler">Executes a request (normally <see cref="CliCommandProcessor.ExecuteAsync"/>); the token fires when the client disconnects or the server stops.</param>
-    /// <exception cref="ArgumentException"><paramref name="pipeName"/> is null or blank.</exception>
-    /// <exception cref="ArgumentNullException"><paramref name="handler"/> is <see langword="null"/>.</exception>
     public CliPipeServer(string pipeName, Func<CliRequest, CancellationToken, Task<CliResponse>> handler)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(pipeName);
         PipeName = pipeName;
-        this.handler = handler ?? throw new ArgumentNullException(nameof(handler));
+        this.handler = handler;
     }
 
-    /// <summary>The pipe name served.</summary>
     public string PipeName { get; }
 
-    /// <summary>
-    /// Creates the first pipe instance (synchronously, so conflicts surface to the caller) and starts accepting.
-    /// </summary>
-    /// <exception cref="InvalidOperationException">Already started.</exception>
-    /// <exception cref="UnauthorizedAccessException">The name is taken by a pipe we may not share (squatting or another account).</exception>
-    /// <exception cref="IOException">The name is already served (a second server).</exception>
     public void Start()
     {
         if (acceptLoop is not null)
@@ -84,8 +46,6 @@ public sealed class CliPipeServer : IAsyncDisposable
         acceptLoop = Task.Run(() => AcceptLoopAsync(first));
     }
 
-    /// <summary>Stops accepting, cancels running requests and waits (bounded) for them to finish.</summary>
-    /// <returns>A task completing when stopped.</returns>
     public async ValueTask DisposeAsync()
     {
         await shutdown.CancelAsync().ConfigureAwait(false);
@@ -107,26 +67,18 @@ public sealed class CliPipeServer : IAsyncDisposable
         shutdown.Dispose();
     }
 
-    /// <summary>The DACL described in the class remarks.</summary>
-    /// <returns>The security descriptor.</returns>
     private static PipeSecurity CreateSecurity()
     {
         var user = WindowsIdentity.GetCurrent().User ?? throw new InvalidOperationException("The process token has no user SID.");
         var security = new PipeSecurity();
         security.SetOwner(user);
 
-        // Synchronize is required for the client's GENERIC_READ|GENERIC_WRITE open; CreateNewInstance lets
-        // this process add instances; ReadPermissions (in ReadWrite) lets clients verify the owner.
+        // Synchronize: a client needs it to open the pipe. ReadPermissions: it checks the owner.
         security.AddAccessRule(new PipeAccessRule(user, PipeAccessRights.ReadWrite | PipeAccessRights.CreateNewInstance | PipeAccessRights.Synchronize, AccessControlType.Allow));
         security.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.NetworkSid, null), PipeAccessRights.FullControl, AccessControlType.Deny));
         return security;
     }
 
-    /// <summary>Creates one listening instance.</summary>
-    /// <param name="firstInstance">Fail if the name already exists (only for the very first instance).</param>
-    /// <returns>The instance.</returns>
-    /// <exception cref="IOException">All instances are busy, or (first instance) the name exists.</exception>
-    /// <exception cref="UnauthorizedAccessException">(First instance) the name exists and belongs to someone else.</exception>
     private NamedPipeServerStream CreateInstance(bool firstInstance) =>
         NamedPipeServerStreamAcl.Create(
             PipeName,
@@ -134,18 +86,13 @@ public sealed class CliPipeServer : IAsyncDisposable
             MaxInstances,
             PipeTransmissionMode.Byte,
             PipeOptions.Asynchronous | (firstInstance ? PipeOptions.FirstPipeInstance : PipeOptions.None),
-            // Real buffers: with 0 every write is a hand-off that blocks until the peer reads, which turns
-            // any ordering slip into a hang instead of a delay.
+            // Without buffers every write waits until the other side reads.
             inBufferSize: PipeBufferBytes,
             outBufferSize: PipeBufferBytes,
             security);
 
-    /// <summary>Pipe buffer per direction (a typical request or small response fits entirely).</summary>
     private const int PipeBufferBytes = 64 * 1024;
 
-    /// <summary>Accepts clients until shutdown, keeping one instance listening at all times.</summary>
-    /// <param name="first">The instance created by <see cref="Start"/>.</param>
-    /// <returns>A task completing at shutdown.</returns>
     private async Task AcceptLoopAsync(NamedPipeServerStream first)
     {
         NamedPipeServerStream? listener = first;
@@ -169,9 +116,7 @@ public sealed class CliPipeServer : IAsyncDisposable
                 continue;
             }
 
-            // Capture the connected instance by value: the lambda would otherwise capture the *variable*
-            // `listener`, which is reassigned to the next (unconnected) instance just below — if the thread
-            // pool started the lambda late, the connected client was never read and its write blocked forever.
+            // A copy, because the lambda may start after listener has become the next pipe.
             var connected = listener;
             var connection = Task.Run(() => ServeAsync(connected));
             connections[connection] = 0;
@@ -182,8 +127,7 @@ public sealed class CliPipeServer : IAsyncDisposable
         }
     }
 
-    /// <summary>Creates the next listening instance, waiting while all <see cref="MaxInstances"/> are in use.</summary>
-    /// <returns>The instance, or <see langword="null"/> at shutdown.</returns>
+    /// <returns>Null when the app ends.</returns>
     private async Task<NamedPipeServerStream?> CreateWhenAvailableAsync()
     {
         while (!shutdown.IsCancellationRequested)
@@ -209,9 +153,6 @@ public sealed class CliPipeServer : IAsyncDisposable
         return null;
     }
 
-    /// <summary>Serves one connected client (see the class remarks for the sequence).</summary>
-    /// <param name="pipe">Connected instance; disposed here.</param>
-    /// <returns>A task completing when the connection is closed.</returns>
     private async Task ServeAsync(NamedPipeServerStream pipe)
     {
         await using (pipe.ConfigureAwait(false))
@@ -225,8 +166,7 @@ public sealed class CliPipeServer : IAsyncDisposable
                     return;
                 }
 
-                // The client sends nothing after its request, so a pending read completes only when it
-                // hangs up — which cancels the handler (e.g. Ctrl+C during "bclip wait").
+                // The client sends nothing more, so this only ends when it hangs up, and that cancels the work.
                 var hangUp = pipe.ReadAsync(new byte[1], connection.Token).AsTask();
                 _ = hangUp.ContinueWith(_ => TryCancel(connection), TaskScheduler.Default);
 
@@ -250,19 +190,14 @@ public sealed class CliPipeServer : IAsyncDisposable
             }
             catch (Exception ex)
             {
-                // Last line of defense: a connection task must never fault unobserved (and must never take
-                // the accept loop with it). Log, answer if still possible, move on.
+                // One failed connection must not end the loop that accepts them.
                 AppLog.Error("Command-line connection failed unexpectedly.", ex);
                 await TryWriteAsync(pipe, CliResponse.Fail(CliErrorCodes.Internal, ex.Message)).ConfigureAwait(false);
             }
         }
     }
 
-    /// <summary>Parses and executes one request line.</summary>
-    /// <param name="line">The request JSON.</param>
-    /// <param name="pipe">The connection (for the client pid in the log).</param>
-    /// <param name="cancellationToken">Fires on hang-up or shutdown.</param>
-    /// <returns>The response, or <see langword="null"/> when the request was cancelled.</returns>
+    /// <returns>Null when the client hung up.</returns>
     private async Task<CliResponse?> HandleAsync(string line, NamedPipeServerStream pipe, CancellationToken cancellationToken)
     {
         CliRequest request;
@@ -287,9 +222,6 @@ public sealed class CliPipeServer : IAsyncDisposable
         }
     }
 
-    /// <summary>"name (pid N)" of the connected client, for the log.</summary>
-    /// <param name="pipe">Connected instance.</param>
-    /// <returns>The description.</returns>
     private static string DescribeClient(NamedPipeServerStream pipe)
     {
         if (!GetNamedPipeClientProcessId(pipe.SafePipeHandle, out uint pid))
@@ -308,10 +240,6 @@ public sealed class CliPipeServer : IAsyncDisposable
         }
     }
 
-    /// <summary>Writes a response, ignoring a vanished client.</summary>
-    /// <param name="pipe">Connection.</param>
-    /// <param name="response">Response.</param>
-    /// <returns>A task.</returns>
     private async Task TryWriteAsync(NamedPipeServerStream pipe, CliResponse response)
     {
         try
@@ -324,8 +252,6 @@ public sealed class CliPipeServer : IAsyncDisposable
         }
     }
 
-    /// <summary>Cancels a connection's token unless it was already disposed.</summary>
-    /// <param name="connection">The source.</param>
     private static void TryCancel(CancellationTokenSource connection)
     {
         try

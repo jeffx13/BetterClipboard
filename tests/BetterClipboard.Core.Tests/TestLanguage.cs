@@ -3,10 +3,16 @@ using BetterClipboard.Core.Localization;
 
 namespace BetterClipboard.Core.Tests;
 
-/// <summary>Keeps existing English presentation assertions independent of the developer machine's display language.</summary>
 internal static class TestLanguage
 {
-    /// <summary>Sets a deterministic baseline; localization tests explicitly select and restore other languages.</summary>
+    /// <summary>The tests expect English on every PC.</summary>
     [ModuleInitializer]
-    internal static void Initialize() => UiText.Language = "en";
+    internal static void Initialize() => UiText.Language = UiText.EnglishTag;
+}
+
+/// <summary>Tests that change the interface language: all others share it, so nothing runs beside them.</summary>
+[CollectionDefinition(Name, DisableParallelization = true)]
+public sealed class InterfaceLanguage
+{
+    public const string Name = "Interface language";
 }

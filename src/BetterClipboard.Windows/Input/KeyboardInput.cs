@@ -1,217 +1,120 @@
 using System.Runtime.InteropServices;
+using BetterClipboard.Core.Input;
+using BetterClipboard.Windows.Diagnostics;
 using static BetterClipboard.Windows.Interop.NativeMethods;
 
 namespace BetterClipboard.Windows.Input;
 
-/// <summary>
-/// Synthetic keyboard helpers built on <c>SendInput</c>.
-/// </summary>
-/// <remarks>
-/// <c>SendInput</c> is subject to UIPI: a non-elevated BetterClipboard cannot inject into an elevated
-/// foreground window (e.g. an admin terminal) — the call reports 0 events injected and nothing happens.
-/// Callers treat that as "copied but not pasted".
-/// </remarks>
+/// <summary>Sends keys to the window in front.</summary>
 public static class KeyboardInput
 {
-    /// <summary>
-    /// Unassigned virtual key (<c>0xE8</c>) used as a "mask" key: tapping it while Win or Alt is held
-    /// makes the system see a chord, so releasing the modifier does not open Start or activate a menu bar.
-    /// AutoHotkey uses the same key for the same purpose.
-    /// </summary>
     public const ushort MaskKey = 0xE8;
 
-    /// <summary>
-    /// Value stamped into <c>dwExtraInfo</c> of every event BetterClipboard injects, so our own keyboard
-    /// hook can recognize (and ignore) exactly its own synthetic keys — while still reacting to keys
-    /// injected by remappers such as PowerToys Keyboard Manager or AutoHotkey (a user who maps
-    /// CapsLock+V to Win+V must still get BetterClipboard).
-    /// </summary>
+    /// <summary>Its own hooks ignore only these: a Win+V sent by PowerToys or AutoHotkey still opens the panel.</summary>
     public const nint OwnInjectionMarker = 0x0B0C_C11B;
 
-    /// <summary>
-    /// Value stamped into <c>dwExtraInfo</c> of the keys <see cref="PasteKeyGuard"/> types again after a paste: the person's
-    /// own keys, held back while the paste kept Ctrl down. Not <see cref="OwnInjectionMarker"/> on purpose — BetterClipboard's
-    /// keyboard hook must treat them as the person's keys (a Win+V typed meanwhile still opens the panel), and only the guard
-    /// itself lets them pass.
-    /// </summary>
     public const nint ReplayMarker = 0x0B0C_C11C;
 
-    private const ushort VK_SHIFT = 0x10;
     private const ushort VK_CONTROL = 0x11;
-    private const ushort VK_MENU = 0x12;
-    private const ushort VK_LWIN = 0x5B;
-    private const ushort VK_RWIN = 0x5C;
     private const ushort VK_V = 0x56;
     private const ushort VK_ESCAPE = 0x1B;
 
-    /// <summary>
-    /// Reads which modifiers are currently down (asynchronous key state).
-    /// </summary>
-    /// <returns>The held modifiers.</returns>
+    private static readonly (uint Key, HotkeyModifiers Modifier, bool IsExtended)[] ModifierKeys =
+    [
+        (VK_LSHIFT, HotkeyModifiers.Shift, false), (VK_RSHIFT, HotkeyModifiers.Shift, false),
+        (VK_LCONTROL, HotkeyModifiers.Control, false), (VK_RCONTROL, HotkeyModifiers.Control, true),
+        (VK_LMENU, HotkeyModifiers.Alt, false), (VK_RMENU, HotkeyModifiers.Alt, true),
+        (VK_LWIN, HotkeyModifiers.Win, true), (VK_RWIN, HotkeyModifiers.Win, true),
+    ];
+
     public static HotkeyModifiers GetHeldModifiers()
     {
-        var modifiers = HotkeyModifiers.None;
-        if (IsDown(VK_CONTROL)) modifiers |= HotkeyModifiers.Control;
-        if (IsDown(VK_MENU)) modifiers |= HotkeyModifiers.Alt;
-        if (IsDown(VK_SHIFT)) modifiers |= HotkeyModifiers.Shift;
-        if (IsDown(VK_LWIN) || IsDown(VK_RWIN)) modifiers |= HotkeyModifiers.Win;
-        return modifiers;
+        var held = HotkeyModifiers.None;
+        foreach (var (key, modifier, _) in ModifierKeys)
+        {
+            held |= IsDown(key) ? modifier : HotkeyModifiers.None;
+        }
+
+        return held;
     }
 
-    /// <summary>
-    /// Taps <see cref="MaskKey"/> (down + up).
-    /// </summary>
-    /// <returns><see langword="true"/> when both events were injected.</returns>
-    public static bool TapMaskKey() => Send([Key(MaskKey, up: false), Key(MaskKey, up: true)]) == 2;
+    public static void MaskWinAndAlt()
+    {
+        if (NeedsMask(GetHeldModifiers()))
+        {
+            TapMaskKey();
+        }
+    }
 
-    /// <summary>
-    /// Releases every held modifier with synthetic key-ups, tapping the mask key first when Win or Alt is
-    /// down so the release does not open Start / focus a menu bar.
-    /// </summary>
-    /// <remarks>
-    /// Needed before injecting Ctrl+V: if the user still holds Shift from Shift+Enter, the target app would
-    /// otherwise receive Ctrl+Shift+V, which many apps map to something else.
-    /// </remarks>
+    public static void TapMaskKey() => Send(MaskTap);
+
+    /// <summary>Lets go of the modifiers that are down: with Shift still held, a paste would arrive as Ctrl+Shift+V.</summary>
     public static void ReleaseModifiers()
     {
-        var inputs = new List<INPUT>();
-        bool winDown = IsDown(VK_LWIN) || IsDown(VK_RWIN);
-        bool altDown = IsDown(VK_MENU);
-        if (winDown || altDown)
+        var releases = Releases(IsDown);
+        if (releases.Length > 0)
         {
-            inputs.Add(Key(MaskKey, up: false));
-            inputs.Add(Key(MaskKey, up: true));
-        }
-
-        foreach (var vk in new[] { VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN })
-        {
-            if (IsDown(vk))
-            {
-                inputs.Add(Key(vk, up: true));
-            }
-        }
-
-        if (inputs.Count > 0)
-        {
-            Send([.. inputs]);
+            Send(releases);
         }
     }
 
-    /// <summary>
-    /// Sends Ctrl+V to whatever window has keyboard focus, Ctrl released in the same call.
-    /// </summary>
-    /// <remarks>
-    /// Not what a paste from the panel uses since 2026-11-17: a window that takes the keys late can see the V with Ctrl
-    /// already up when another program resets its key state in between (<see cref="InputThreadWatch"/>), so the paste sends
-    /// <see cref="SendCtrlVHoldingCtrl"/> and releases Ctrl once the window took the V (<see cref="ReleaseCtrl"/>).
-    /// </remarks>
-    /// <returns><see langword="true"/> when all four events were injected (UIPI can block them).</returns>
-    public static bool SendCtrlV() =>
-        Send([Key(VK_CONTROL, up: false), Key(VK_V, up: false), Key(VK_V, up: true), Key(VK_CONTROL, up: true)]) == 4;
-
-    /// <summary>
-    /// Sends Ctrl down, V down and V up to whatever window has keyboard focus, in one call, and leaves Ctrl down: the caller
-    /// releases it with <see cref="ReleaseCtrl"/> once the window took the V (<see cref="InputThreadWatch.WaitUntilTaken(nint, CancellationToken)"/>).
-    /// </summary>
-    /// <remarks>
-    /// One call, so nothing else the keyboard or another program types can come between the Ctrl and the V (Windows does not
-    /// intersperse other input with the events of one <c>SendInput</c> call). Footgun: a caller must release Ctrl on every
-    /// path, also when this reports fewer events injected — a Ctrl left down makes every key the user types Ctrl+key.
-    /// </remarks>
-    /// <returns><see langword="true"/> when all three events were injected (UIPI can block them).</returns>
-    public static bool SendCtrlVHoldingCtrl() =>
-        Send([Key(VK_CONTROL, up: false), Key(VK_V, up: false), Key(VK_V, up: true)]) == 3;
-
-    /// <summary>
-    /// Types keys again that <see cref="PasteKeyGuard"/> held back, in their order and with their scan codes and extended
-    /// flags, stamped <see cref="ReplayMarker"/>.
-    /// </summary>
-    /// <remarks>
-    /// They arrive as injected keys: a program that ignores injected input (some games, a remapper set up so) sees them so,
-    /// and Windows drops them (UIPI) when a window running as administrator came to the front meanwhile.
-    /// </remarks>
-    /// <param name="keys">The held keys, oldest first.</param>
-    /// <returns>How many of them were injected.</returns>
-    public static int TypeAgain(IReadOnlyList<HeldKey> keys) => keys.Count == 0 ? 0 : (int)Send(ReplayEvents(keys));
-
-    /// <summary>The events <see cref="TypeAgain"/> injects for held keys, in their order (a seam for tests).</summary>
-    /// <param name="keys">The held keys, oldest first.</param>
-    /// <returns>One keyboard event per key.</returns>
-    internal static INPUT[] ReplayEvents(IReadOnlyList<HeldKey> keys)
+    internal static INPUT[] Releases(Func<uint, bool> isDown)
     {
-        var inputs = new INPUT[keys.Count];
-        for (int i = 0; i < keys.Count; i++)
-        {
-            var key = keys[i];
-            uint flags = (key.IsUp ? KEYEVENTF_KEYUP : 0) | (key.IsExtended ? KEYEVENTF_EXTENDEDKEY : 0);
-
-            // A character another program typed as Unicode (VK_PACKET) carries its code unit in the scan code; it can only be
-            // typed again the same way.
-            bool unicode = key.VirtualKey == VK_PACKET;
-            inputs[i] = new INPUT
-            {
-                type = INPUT_KEYBOARD,
-                u = new InputUnion
-                {
-                    ki = new KEYBDINPUT
-                    {
-                        wVk = unicode ? (ushort)0 : (ushort)key.VirtualKey,
-                        wScan = (ushort)key.ScanCode,
-                        dwFlags = flags | (unicode ? KEYEVENTF_UNICODE : 0),
-                        dwExtraInfo = ReplayMarker,
-                    },
-                },
-            };
-        }
-
-        return inputs;
+        var held = ModifierKeys.Where(key => isDown(key.Key)).ToArray();
+        var modifiers = held.Aggregate(HotkeyModifiers.None, (all, key) => all | key.Modifier);
+        return [.. NeedsMask(modifiers) ? MaskTap : [], .. held.Select(key => Key(key.Key, up: true, key.IsExtended))];
     }
 
-    /// <summary>
-    /// Sends Esc (down and up) to whatever window has keyboard focus: how a summon closes Start, Search, Quick settings, the
-    /// notification center or Task View before the panel opens (<see cref="ShellSurfaces.CloseAsync"/>, CLAUDE.md §2.61).
-    /// </summary>
-    /// <remarks>
-    /// Stamped <see cref="OwnInjectionMarker"/>, so BetterClipboard's own keyboard hooks let it pass. Footgun: sent to an app
-    /// instead of a shell surface, Esc cancels a dialog or a rename; the caller checks the surface is still in front first.
-    /// </remarks>
-    /// <returns><see langword="true"/> when both events were injected (UIPI can block them).</returns>
-    public static bool SendEscape() => Send([Key(VK_ESCAPE, up: false), Key(VK_ESCAPE, up: true)]) == 2;
+    public static bool SendCtrlVHoldingCtrl() => Send([Key(VK_CONTROL, up: false), Key(VK_V, up: false), Key(VK_V, up: true)]) == 3;
 
-    /// <summary>Releases the Ctrl that <see cref="SendCtrlVHoldingCtrl"/> left down.</summary>
-    /// <remarks>Harmless when Ctrl is up already: the window gets a key-up for a key it does not see down.</remarks>
-    /// <returns><see langword="true"/> when the key-up was injected.</returns>
     public static bool ReleaseCtrl() => Send([Key(VK_CONTROL, up: true)]) == 1;
 
-    /// <summary>
-    /// Injects a no-op mouse event. Counts as "the calling process received the last input event" for
-    /// the foreground-lock rules, which lets a subsequent <c>SetForegroundWindow</c> succeed — the
-    /// standard workaround (also used by PowerToys) for activating our own window from a background hook.
-    /// </summary>
-    /// <returns><see langword="true"/> when injected.</returns>
-    public static bool SendNoOpMouseInput()
+    /// <summary>In an app, Esc would cancel something, so check first what is in front.</summary>
+    public static bool SendEscape() => Send([Key(VK_ESCAPE, up: false), Key(VK_ESCAPE, up: true)]) == 2;
+
+    public static int TypeAgain(IReadOnlyList<HeldKey> keys) => keys.Count == 0 ? 0 : (int)Send(ReplayEvents(keys));
+
+    internal static INPUT[] ReplayEvents(IReadOnlyList<HeldKey> keys) => [.. keys.Select(key =>
     {
-        var input = new INPUT { type = INPUT_MOUSE, u = new InputUnion { mi = new MOUSEINPUT { dwExtraInfo = OwnInjectionMarker } } };
-        return Send([input]) == 1;
+        // A character typed by a program has no key, only its code in place of the scan code.
+        bool isCharacter = key.VirtualKey == VK_PACKET;
+        return Input(new KEYBDINPUT
+        {
+            wVk = isCharacter ? (ushort)0 : (ushort)key.VirtualKey,
+            wScan = (ushort)key.ScanCode,
+            dwFlags = (key.IsUp ? KEYEVENTF_KEYUP : 0) | (key.IsExtended ? KEYEVENTF_EXTENDEDKEY : 0) | (isCharacter ? KEYEVENTF_UNICODE : 0),
+            dwExtraInfo = ReplayMarker,
+        });
+    })];
+
+    public static void SendNoOpMouseInput() =>
+        Send([new INPUT { type = INPUT_MOUSE, u = new InputUnion { mi = new MOUSEINPUT { dwExtraInfo = OwnInjectionMarker } } }]);
+
+    internal static bool IsOwn(in KBDLLHOOKSTRUCT key) => (key.flags & LLKHF_INJECTED) != 0 && (nint)key.dwExtraInfo == OwnInjectionMarker;
+
+    private static INPUT[] MaskTap => [Key(MaskKey, up: false), Key(MaskKey, up: true)];
+
+    private static bool NeedsMask(HotkeyModifiers held) => (held & (HotkeyModifiers.Win | HotkeyModifiers.Alt)) != 0;
+
+    private static bool IsDown(uint key) => !Headless.IsOn && (GetAsyncKeyState((int)key) & 0x8000) != 0;
+
+    private static INPUT Key(uint key, bool up, bool isExtended = false) => Input(new KEYBDINPUT
+    {
+        wVk = (ushort)key,
+        dwFlags = (up ? KEYEVENTF_KEYUP : 0) | (isExtended ? KEYEVENTF_EXTENDEDKEY : 0),
+        dwExtraInfo = OwnInjectionMarker,
+    });
+
+    private static INPUT Input(KEYBDINPUT key) => new() { type = INPUT_KEYBOARD, u = new InputUnion { ki = key } };
+
+    private static uint Send(INPUT[] inputs)
+    {
+        if (Headless.IsOn)
+        {
+            Headless.KeysSent += inputs.Length;
+            return (uint)inputs.Length;
+        }
+
+        return SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>());
     }
-
-    /// <summary>Whether a key is currently down.</summary>
-    /// <param name="vk">Virtual key.</param>
-    /// <returns><see langword="true"/> when down.</returns>
-    private static bool IsDown(int vk) => (GetAsyncKeyState(vk) & 0x8000) != 0;
-
-    /// <summary>Builds a keyboard event.</summary>
-    /// <param name="vk">Virtual key.</param>
-    /// <param name="up">Key-up (otherwise key-down).</param>
-    /// <returns>The event.</returns>
-    private static INPUT Key(ushort vk, bool up) => new()
-    {
-        type = INPUT_KEYBOARD,
-        u = new InputUnion { ki = new KEYBDINPUT { wVk = vk, dwFlags = up ? KEYEVENTF_KEYUP : 0, dwExtraInfo = OwnInjectionMarker } },
-    };
-
-    /// <summary>Injects events.</summary>
-    /// <param name="inputs">Events.</param>
-    /// <returns>Number of events injected.</returns>
-    private static uint Send(INPUT[] inputs) => SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>());
 }

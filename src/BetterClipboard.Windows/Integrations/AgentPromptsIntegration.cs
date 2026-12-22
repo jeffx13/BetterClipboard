@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using BetterClipboard.Core.Diagnostics;
 using BetterClipboard.Core.Prompts;
 using BetterClipboard.Core.Services;
@@ -8,75 +7,35 @@ using ZstdSharp;
 namespace BetterClipboard.Windows.Integrations;
 
 /// <summary>
-/// Keeps one agent's prompts (Claude Code or Codex) in the prompt archive: a first import of what the agent still has,
-/// then every new prompt the moment it lands in the agent's files — reading only the new bytes (CLAUDE.md §2.21).
+/// Stores every prompt sent to one agent, reading only what was added to its files. Files that stay open while they are written,
+/// like Codex's sessions, announce nothing and keep their old size in the folder, so those in use are also opened every few
+/// seconds.
 /// </summary>
-/// <remarks>
-/// <para>
-/// <b>Knowing when.</b> Three triggers, because no single one sees everything:
-/// <list type="bullet">
-/// <item>Folder watchers (<c>ReadDirectoryChangesW</c> through <see cref="FileSystemWatcher"/>) see files created, renamed
-/// (archived, compressed), deleted, and appended to by writers that close the file after each write — Claude Code's and
-/// Codex's histories.</item>
-/// <item>A poll of the files being written (<see cref="HotPollInterval"/>): a file kept open for appending raises no change
-/// notification at all and keeps its old size in the folder (measured: 8 appends, 0 events, 0 bytes listed), which is how
-/// Codex writes its session files. The poll opens each such file and compares its real length with the checkpoint;
-/// nothing is read unless it moved. "Being written" = grew within <see cref="HotFor"/>, or a thread started within it.</item>
-/// <item>A reconcile pass (at start, every <see cref="ReconcileInterval"/>, when the tab opens, after a watcher overflow):
-/// every file opened once and its fingerprints checked — catches what happened while BetterClipboard was not running, and
-/// an old Codex thread resumed without its file ever being "hot".</item>
-/// </list>
-/// </para>
-/// <para>
-/// <b>Knowing what.</b> <see cref="JsonlTail"/> proves a file was only appended to and reads the new lines, or reads it again
-/// from its start when it was trimmed, pruned, filtered or replaced (the archive then keeps only prompts newer than the old
-/// high-water mark). Codex session files of threads that are not the user's are read up to their first line, once.
-/// </para>
-/// <para>
-/// <b>Cost.</b> All reading happens on one thread in Windows' background mode (lower CPU, I/O and memory priority), one file
-/// at a time; writes go through the history worker in slices (<see cref="ClipHistoryService.PromptSliceSize"/>). Nothing
-/// is ever written to the agents' folders, and no log line names a file or quotes a prompt (counts only).
-/// </para>
-/// </remarks>
 public sealed class AgentPromptsIntegration : IAsyncDisposable
 {
-    /// <summary>How often files being written are checked (a few file opens; nothing is read unless one grew).</summary>
-    public static readonly TimeSpan HotPollInterval = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan HotPollInterval = TimeSpan.FromSeconds(5);
 
-    /// <summary>How often every file is checked.</summary>
-    public static readonly TimeSpan ReconcileInterval = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan ReconcileInterval = TimeSpan.FromMinutes(5);
 
-    /// <summary>How long a file counts as being written after it last grew (or its thread started).</summary>
-    public static readonly TimeSpan HotFor = TimeSpan.FromHours(6);
+    private static readonly TimeSpan HotFor = TimeSpan.FromHours(6);
 
-    /// <summary>The quiet time after a change before reading: an agent's write arrives as several notifications.</summary>
-    public static readonly TimeSpan Debounce = TimeSpan.FromMilliseconds(200);
+    private static readonly TimeSpan Debounce = TimeSpan.FromMilliseconds(200);
 
     private readonly ClipHistoryService history;
     private readonly AgentPromptSource source;
     private readonly TimeProvider time;
 
-    /// <summary>Guards the request state (<see cref="dirty"/>, the flags, the pass counters, <see cref="waiters"/>) and <see cref="watchers"/>.</summary>
     private readonly object gate = new();
 
-    /// <summary>Paths a watcher reported since the last pass.</summary>
     private readonly HashSet<string> dirty = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>Catch-up callers waiting for a pass (completed when <see cref="completedPass"/> reaches their pass).</summary>
     private readonly List<(long Pass, TaskCompletionSource Done)> waiters = [];
 
-    /// <summary>Tracked files by key. Worker thread only.</summary>
     private readonly Dictionary<string, FileTrack> tracks = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>Wakes the worker.</summary>
     private readonly AutoResetEvent wake = new(false);
 
-    /// <summary>
-    /// One <see cref="SetEnabledAsync"/> at a time. Two can overlap — Settings' <em>Delete stored…</em> stops the reader
-    /// for its deletion while "Also turn off" is still stopping it through the setting — and both then saw the worker
-    /// running: two stops of one worker, and "reading stopped" logged twice (the test desktop, 2026-11-09). Never
-    /// disposed: it holds no wait handle, and a call that waits on it while the integration is disposed must still wake.
-    /// </summary>
+    /// <summary>Never disposed: a call that waits on it while the app ends must still wake up.</summary>
     private readonly SemaphoreSlim toggling = new(1, 1);
 
     private readonly List<FileSystemWatcher> watchers = [];
@@ -88,71 +47,27 @@ public sealed class AgentPromptsIntegration : IAsyncDisposable
     private CancellationTokenSource? stop;
     private Timer? hotTimer;
     private Timer? reconcileTimer;
-    private volatile bool importing;
-    private volatile int trackedFiles;
-    private volatile int excludedFiles;
-    private volatile int addedThisSession;
-    private volatile int importDone;
-    private volatile int importTotal;
+    private bool importing;
     private bool disposed;
 
-    /// <summary>
-    /// Creates the integration; nothing runs until <see cref="SetEnabledAsync"/>.
-    /// </summary>
-    /// <param name="history">The history service (the archive's writer and reader).</param>
-    /// <param name="source">The agent's files.</param>
-    /// <param name="time">Clock (tests); <see langword="null"/> = system.</param>
-    /// <exception cref="ArgumentNullException">A required argument is <see langword="null"/>.</exception>
     public AgentPromptsIntegration(ClipHistoryService history, AgentPromptSource source, TimeProvider? time = null)
     {
-        this.history = history ?? throw new ArgumentNullException(nameof(history));
-        this.source = source ?? throw new ArgumentNullException(nameof(source));
+        this.history = history;
+        this.source = source;
         this.time = time ?? TimeProvider.System;
     }
 
-    /// <summary>
-    /// Raised (any thread) when the reading started or stopped, a first import made progress or finished, or prompts were
-    /// added; Settings refreshes its status line, the panel its tab.
-    /// </summary>
-    public event EventHandler? StatusChanged;
+    /// <summary>Off in tests: reading then takes five times as long on a busy PC.</summary>
+    public bool LowPriority { get; init; } = true;
 
-    /// <summary>The agent.</summary>
     public PromptAgent Agent => source.Agent;
 
-    /// <summary>The agent's folder.</summary>
     public string Root => source.Root;
 
-    /// <summary>Whether the reading runs.</summary>
     public bool IsRunning => worker is not null;
 
-    /// <summary>Whether the first import of the agent's files is in progress.</summary>
-    public bool IsImporting => importing && worker is not null;
-
-    /// <summary>Files read so far in the running first import, and how many it has (0 and 0 when none runs).</summary>
-    public (int Done, int Total) ImportProgress => (importDone, importTotal);
-
-    /// <summary>Files tracked (read at least once).</summary>
-    public int TrackedFiles => trackedFiles;
-
-    /// <summary>Codex session files left out because their thread is not the user's (agents, <c>codex exec</c>).</summary>
-    public int ExcludedFiles => excludedFiles;
-
-    /// <summary>Prompts added to the archive since the app started (the first import included).</summary>
-    public int AddedThisSession => addedThisSession;
-
-    /// <summary>Whether the agent's folder holds anything to read (cheap; for the panel's tab).</summary>
-    /// <returns><see langword="true"/> when a tracked file exists.</returns>
     public bool HasData() => source.HasData();
 
-    /// <summary>
-    /// Starts reading (watchers, polls, a first pass — the first import when the archive has none for this agent) or
-    /// stops it. Idempotent. Stopping keeps the archive and the checkpoints: on again catches up from where it stopped.
-    /// </summary>
-    /// <param name="enabled">Desired state.</param>
-    /// <returns>
-    /// A task completing when applied (a running pass is stopped first; a call made meanwhile waits for this one, then
-    /// finds the state it asks for and changes nothing); failures are logged, never thrown.
-    /// </returns>
     public async Task SetEnabledAsync(bool enabled)
     {
         if (disposed)
@@ -177,8 +92,6 @@ public sealed class AgentPromptsIntegration : IAsyncDisposable
                 await StopAsync();
                 AppLog.Info($"{PromptAgents.NameOf(Agent)} prompts: reading stopped (the stored prompts stay).");
             }
-
-            RaiseStatusChanged();
         }
         finally
         {
@@ -186,12 +99,7 @@ public sealed class AgentPromptsIntegration : IAsyncDisposable
         }
     }
 
-    /// <summary>
-    /// Brings the archive up to date now (the tab is opening): checks the histories and the files being written, and waits
-    /// for that pass — at most <paramref name="maxWait"/>, so a slow disk never holds the panel up.
-    /// </summary>
-    /// <param name="maxWait">How long to wait for the pass.</param>
-    /// <returns>A task completing when the pass ended or the wait ran out.</returns>
+    /// <summary>Waits at most <c>maxWait</c>, so that a slow disk never holds up the panel.</summary>
     public async Task CatchUpAsync(TimeSpan maxWait)
     {
         Task done;
@@ -219,8 +127,7 @@ public sealed class AgentPromptsIntegration : IAsyncDisposable
         }
     }
 
-    /// <summary>Asks for a full reconcile pass (Settings opened, a watcher lost events).</summary>
-    public void RequestReconcile()
+    private void RequestReconcile()
     {
         lock (gate)
         {
@@ -231,8 +138,6 @@ public sealed class AgentPromptsIntegration : IAsyncDisposable
         wake.Set();
     }
 
-    /// <summary>Stops reading and waits for the worker (exit keeps everything, like "off").</summary>
-    /// <returns>A task completing when stopped.</returns>
     public async ValueTask DisposeAsync()
     {
         if (disposed)
@@ -245,7 +150,6 @@ public sealed class AgentPromptsIntegration : IAsyncDisposable
         wake.Dispose();
     }
 
-    /// <summary>Creates the watchers, timers and the worker thread (the first pass is requested before it runs).</summary>
     private void Start()
     {
         stop = new CancellationTokenSource();
@@ -271,8 +175,6 @@ public sealed class AgentPromptsIntegration : IAsyncDisposable
         AppLog.Info($"{PromptAgents.NameOf(Agent)} prompts: reading started.");
     }
 
-    /// <summary>Stops the worker (it finishes the file it is reading, then exits), the timers and the watchers.</summary>
-    /// <returns>A task completing when stopped.</returns>
     private async Task StopAsync()
     {
         var thread = worker;
@@ -313,7 +215,6 @@ public sealed class AgentPromptsIntegration : IAsyncDisposable
         ReleaseWaiters(long.MaxValue);
     }
 
-    /// <summary>Marks the files being written for a check (the poll timer).</summary>
     private void RequestHot()
     {
         lock (gate)
@@ -325,14 +226,10 @@ public sealed class AgentPromptsIntegration : IAsyncDisposable
         wake.Set();
     }
 
-    /// <summary>
-    /// The worker thread: background mode, the tracked files from the store, then passes until stopped. Synchronous on
-    /// purpose — waiting for the history worker blocks this dedicated thread, never the pool or the UI.
-    /// </summary>
-    /// <param name="token">Stops the loop (and a read between chunks).</param>
+    /// <summary>Blocks: it has a thread of its own.</summary>
     private void Run(CancellationToken token)
     {
-        bool background = NativeMethods.SetThreadPriority(NativeMethods.GetCurrentThread(), NativeMethods.THREAD_MODE_BACKGROUND_BEGIN);
+        bool background = LowPriority && NativeMethods.SetThreadPriority(NativeMethods.GetCurrentThread(), NativeMethods.THREAD_MODE_BACKGROUND_BEGIN);
         try
         {
             LoadTracks();
@@ -383,56 +280,40 @@ public sealed class AgentPromptsIntegration : IAsyncDisposable
         }
     }
 
-    /// <summary>One pass: a full reconcile, or the hot files and the paths the watchers reported.</summary>
-    /// <param name="reconcile">Check every file.</param>
-    /// <param name="hot">Check the files being written.</param>
-    /// <param name="paths">Paths from watcher events.</param>
-    /// <param name="token">Stops between files.</param>
     private void RunPass(bool reconcile, bool hot, List<string> paths, CancellationToken token)
     {
-        int added = addedThisSession;
         if (reconcile)
         {
             Reconcile(token);
+            return;
         }
-        else
+
+        // Watcher paths are verified (a rename can be anything); a polled file only needs the cheap length check.
+        var files = new Dictionary<string, (AgentFile File, bool Verify)>(StringComparer.OrdinalIgnoreCase);
+        foreach (var path in paths)
         {
-            // Watcher paths are verified (a rename can be anything); a polled file only needs the cheap length check.
-            var files = new Dictionary<string, (AgentFile File, bool Verify)>(StringComparer.OrdinalIgnoreCase);
-            foreach (var path in paths)
+            if (source.Classify(path) is { } file)
             {
-                if (source.Classify(path) is { } file)
-                {
-                    files[file.Key] = (file, true);
-                }
-            }
-
-            if (hot)
-            {
-                foreach (var file in HotFiles())
-                {
-                    files.TryAdd(file.Key, (file, false));
-                }
-            }
-
-            foreach (var (file, verify) in files.Values)
-            {
-                token.ThrowIfCancellationRequested();
-                ProcessSafely(file, verify, token);
+                files[file.Key] = (file, true);
             }
         }
 
-        if (addedThisSession != added)
+        if (hot)
         {
-            RaiseStatusChanged();
+            foreach (var file in HotFiles())
+            {
+                files.TryAdd(file.Key, (file, false));
+            }
+        }
+
+        foreach (var (file, verify) in files.Values)
+        {
+            token.ThrowIfCancellationRequested();
+            ProcessSafely(file, verify, token);
         }
     }
 
-    /// <summary>
-    /// Checks every file of the agent (and re-creates watchers for folders that appeared). The pass of a first import marks
-    /// the agent imported when it completes, so later prompts follow the pause rule.
-    /// </summary>
-    /// <param name="token">Stops between files.</param>
+    /// <summary>Prompts found by the first import count as old: they are stored even while recording is paused.</summary>
     private void Reconcile(CancellationToken token)
     {
         EnsureWatchers();
@@ -447,46 +328,20 @@ public sealed class AgentPromptsIntegration : IAsyncDisposable
             return;
         }
 
-        var watch = Stopwatch.StartNew();
-        bool firstImport = importing;
-        if (firstImport)
-        {
-            importDone = 0;
-            importTotal = files.Count;
-            RaiseStatusChanged();
-        }
-
-        int added = addedThisSession;
         foreach (var file in files)
         {
             token.ThrowIfCancellationRequested();
             ProcessSafely(file, verify: true, token);
-            if (firstImport)
-            {
-                importDone++;
-
-                // A few updates for a long import (Codex: hundreds of session files), not one per file.
-                if (importDone % 50 == 0)
-                {
-                    RaiseStatusChanged();
-                }
-            }
         }
 
-        if (firstImport)
+        if (importing)
         {
             history.SetStateValueAsync(PromptArchiveState.ImportedStateName(Agent), PromptArchiveState.FormatImported(time.GetUtcNow())).GetAwaiter().GetResult();
             importing = false;
-            importDone = importTotal = 0;
-
-            // Counts only, never a prompt or a file name.
-            AppLog.Info($"{PromptAgents.NameOf(Agent)} prompts: first import done in {watch.Elapsed.TotalSeconds:0.0} s: {addedThisSession - added:N0} prompt(s) from {files.Count:N0} file(s) ({excludedFiles:N0} left out: not typed by you).");
-            RaiseStatusChanged();
+            AppLog.Info($"{PromptAgents.NameOf(Agent)} prompts: read for the first time, from {files.Count:N0} files.");
         }
     }
 
-    /// <summary>The files to check on a poll: the histories, and session files of the user's threads written recently.</summary>
-    /// <returns>The files at their last known paths.</returns>
     private IEnumerable<AgentFile> HotFiles()
     {
         var since = time.GetUtcNow() - HotFor;
@@ -504,10 +359,7 @@ public sealed class AgentPromptsIntegration : IAsyncDisposable
         }
     }
 
-    /// <summary>Processes one file, logging (content-free) instead of throwing: one unreadable file must not stop a pass.</summary>
-    /// <param name="file">The file.</param>
-    /// <param name="verify">Check fingerprints even when the length did not change (reconcile, watcher events).</param>
-    /// <param name="token">Stops the read.</param>
+    /// <summary>One file that cannot be read must not stop the others.</summary>
     private void ProcessSafely(AgentFile file, bool verify, CancellationToken token)
     {
         try
@@ -533,39 +385,32 @@ public sealed class AgentPromptsIntegration : IAsyncDisposable
         }
     }
 
-    /// <summary>
-    /// Reads what is new in one file and stores it (see the class remarks).
-    /// </summary>
-    /// <param name="file">The file.</param>
-    /// <param name="verify">Check fingerprints even when length and id did not change.</param>
-    /// <param name="token">Stops the read between chunks.</param>
-    /// <exception cref="IOException">The file could not be read.</exception>
-    /// <exception cref="UnauthorizedAccessException">Access was denied.</exception>
-    /// <exception cref="ZstdException">A compressed session file is corrupt.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="token"/> was cancelled.</exception>
     private void ProcessFile(AgentFile file, bool verify, CancellationToken token)
     {
         tracks.TryGetValue(file.Key, out var track);
+
+        // The file is closed again before anything is stored: Windows lets nobody replace a file that is open, and Claude Code
+        // replaces its history now and then.
+        if (Read(file, verify, track, token) is { } read)
+        {
+            Store(file, track, read);
+        }
+    }
+
+    private FileRead? Read(AgentFile file, bool verify, FileTrack? track, CancellationToken token)
+    {
         using var stream = PromptFileAccess.WithLockRetries(() => PromptFileAccess.OpenShared(file.Path), token);
         var state = PromptFileAccess.StateOf(stream);
         bool samePath = track is not null && string.Equals(track.Path, file.Path, StringComparison.OrdinalIgnoreCase);
-
-        // A thread that is not the user's: its first line was read once; only its size is followed, never its lines.
+        bool looksSame = samePath && track!.Checkpoint.Length == state.Length && track.Checkpoint.FileId == state.FileId;
         if (track?.Thread is { IsUserThread: false } excluded)
         {
-            if (!samePath || track.Checkpoint.Length != state.Length || track.Checkpoint.FileId != state.FileId)
-            {
-                StoreExcluded(file, state, excluded);
-            }
-
-            return;
+            return looksSame ? null : new FileRead(state, excluded, null, []);
         }
 
-        // A poll: same length, same file, same place — nothing was appended (a rewrite to the same length and the same id
-        // is something no agent does; the reconcile pass verifies the fingerprints anyway).
-        if (!verify && track is not null && samePath && track.Checkpoint.Length == state.Length && track.Checkpoint.FileId == state.FileId)
+        if (looksSame && !verify)
         {
-            return;
+            return null;
         }
 
         var content = PromptFileAccess.ContentOf(stream, file.Compressed);
@@ -577,12 +422,10 @@ public sealed class AgentPromptsIntegration : IAsyncDisposable
                 thread = CodexSessions.ReadThread(PromptFileAccess.ReadFirstLine(content), Path.GetFileName(file.Path));
                 if (!thread.IsUserThread)
                 {
-                    StoreExcluded(file, state, thread);
-                    return;
+                    return new FileRead(state, thread, null, []);
                 }
 
-                // Back to the start for the read below: a plain file is seeked by the reader itself, a decompressing
-                // stream has to start over.
+                // The reader below seeks in a plain file by itself; a compressed one has to start over.
                 if (file.Compressed)
                 {
                     content.Dispose();
@@ -591,7 +434,17 @@ public sealed class AgentPromptsIntegration : IAsyncDisposable
                 }
             }
 
-            ReadAndStore(file, state, track, thread, content, token);
+            var prompts = new List<AgentPrompt>();
+            var lines = JsonlTail.Read(content, state, track?.Checkpoint, line =>
+            {
+                if (source.ParseLine(file, line, thread) is { } prompt)
+                {
+                    prompts.Add(prompt);
+                }
+            }, token);
+            return lines.Change == TailChange.Unchanged && samePath && lines.Checkpoint.Length == track!.Checkpoint.Length
+                ? null
+                : new FileRead(state, thread, lines, prompts);
         }
         finally
         {
@@ -602,97 +455,39 @@ public sealed class AgentPromptsIntegration : IAsyncDisposable
         }
     }
 
-    /// <summary>Reads the new lines of a file (or all of it after a rewrite) and stores the prompts with the new checkpoint.</summary>
-    /// <param name="file">The file.</param>
-    /// <param name="state">Its state from the open handle.</param>
-    /// <param name="track">What was known about it, or <see langword="null"/>.</param>
-    /// <param name="thread">Its Codex thread, or <see langword="null"/>.</param>
-    /// <param name="content">The content stream.</param>
-    /// <param name="token">Stops the read between chunks.</param>
-    /// <exception cref="IOException">Reading failed.</exception>
-    private void ReadAndStore(AgentFile file, TailFileState state, FileTrack? track, CodexThread? thread, Stream content, CancellationToken token)
+    private void Store(AgentFile file, FileTrack? track, FileRead read)
     {
-        var prompts = new List<AgentPrompt>();
-        var result = JsonlTail.Read(content, state, track?.Checkpoint, line =>
-        {
-            if (source.ParseLine(file, line, thread) is { } prompt)
-            {
-                prompts.Add(prompt);
-            }
-        }, token);
-
-        bool samePath = track is not null && string.Equals(track.Path, file.Path, StringComparison.OrdinalIgnoreCase);
-        if (result.Change == TailChange.Unchanged && track is not null && samePath && result.Checkpoint.Length == track.Checkpoint.Length)
-        {
-            return;
-        }
-
-        var batch = new PromptBatch
-        {
-            Agent = Agent,
-            Kind = file.Kind,
-            FileKey = file.Key,
-            Path = file.Path,
-            Checkpoint = result.Checkpoint,
-            Prompts = prompts,
-            IsImport = importing,
-            RewrittenAfterUtc = result.IsReset ? track?.Checkpoint.HighWaterUtc : null,
-            Thread = thread,
-        };
-        var stored = history.IngestPromptsAsync(batch).GetAwaiter().GetResult();
-
-        // Mirror the store's high-water mark (the newest prompt read from the file, stored or not).
-        var high = result.Checkpoint.HighWaterUtc;
-        foreach (var prompt in prompts)
-        {
-            if (high is null || prompt.SentUtc > high)
-            {
-                high = prompt.SentUtc;
-            }
-        }
-
-        var now = time.GetUtcNow();
-        tracks[file.Key] = new FileTrack(file.Key, file.Kind, file.Path, result.Checkpoint with { HighWaterUtc = high }, thread,
-            result.BytesRead > 0 ? now : track?.LastGrowthUtc);
-        trackedFiles = tracks.Count;
-        if (stored.Added > 0)
-        {
-            addedThisSession += stored.Added;
-        }
-
-        if (result.IsReset)
-        {
-            // Content-free: what happened and how many, never the file or a prompt.
-            AppLog.Info($"{PromptAgents.NameOf(Agent)} prompts: a {file.Kind} file was {result.Change.ToString().ToLowerInvariant()} and read again from its start ({stored.Added:N0} new, {stored.Merged + stored.Skipped:N0} known).");
-        }
-    }
-
-    /// <summary>
-    /// Stores the checkpoint of a session file whose thread is not the user's: its whole length counts as read, its thread
-    /// is remembered (so its lines are never read), and no prompt is stored.
-    /// </summary>
-    /// <param name="file">The file.</param>
-    /// <param name="state">Its state.</param>
-    /// <param name="thread">Its thread (<see cref="CodexThread.IsUserThread"/> is <see langword="false"/>).</param>
-    private void StoreExcluded(AgentFile file, TailFileState state, CodexThread thread)
-    {
-        var checkpoint = new TailCheckpoint { Offset = state.Length, Length = state.Length, LastWriteUtc = state.LastWriteUtc, FileId = state.FileId };
-        history.IngestPromptsAsync(new PromptBatch
+        // Of a thread that is not the user's, only the size is followed.
+        var (state, thread, lines, prompts) = read;
+        var checkpoint = lines?.Checkpoint ?? new TailCheckpoint { Offset = state.Length, Length = state.Length, LastWriteUtc = state.LastWriteUtc, FileId = state.FileId };
+        var stored = history.IngestPromptsAsync(new PromptBatch
         {
             Agent = Agent,
             Kind = file.Kind,
             FileKey = file.Key,
             Path = file.Path,
             Checkpoint = checkpoint,
-            SkipPrompts = true,
+            Prompts = prompts,
+            IsImport = lines is not null && importing,
+            RewrittenAfterUtc = lines is { IsReset: true } ? track?.Checkpoint.HighWaterUtc : null,
+            SkipPrompts = lines is null,
             Thread = thread,
         }).GetAwaiter().GetResult();
-        tracks[file.Key] = new FileTrack(file.Key, file.Kind, file.Path, checkpoint, thread, null);
-        trackedFiles = tracks.Count;
-        excludedFiles = tracks.Values.Count(t => t.Thread is { IsUserThread: false });
+
+        var newest = prompts.Count > 0 ? prompts.Max(prompt => prompt.SentUtc) : (DateTimeOffset?)null;
+        if (newest is { } sent && (checkpoint.HighWaterUtc is not { } known || sent > known))
+        {
+            checkpoint = checkpoint with { HighWaterUtc = sent };
+        }
+
+        tracks[file.Key] = new FileTrack(
+            file.Key, file.Kind, file.Path, checkpoint, thread, lines is { BytesRead: > 0 } ? time.GetUtcNow() : lines is null ? null : track?.LastGrowthUtc);
+        if (lines is { IsReset: true })
+        {
+            AppLog.Info($"{PromptAgents.NameOf(Agent)} prompts: a {file.Kind} file was {lines.Change.ToString().ToLowerInvariant()} and read again from its start ({stored.Added:N0} new, {stored.Merged + stored.Skipped:N0} known).");
+        }
     }
 
-    /// <summary>Loads the tracked files and the first-import state from the store (worker thread, at start).</summary>
     private void LoadTracks()
     {
         tracks.Clear();
@@ -701,19 +496,9 @@ public sealed class AgentPromptsIntegration : IAsyncDisposable
             tracks[file.FileKey] = new FileTrack(file.FileKey, file.Kind, file.Path, file.Checkpoint, file.Thread, null);
         }
 
-        trackedFiles = tracks.Count;
-        excludedFiles = tracks.Values.Count(t => t.Thread is { IsUserThread: false });
         importing = history.GetStateValueAsync(PromptArchiveState.ImportedStateName(Agent)).GetAwaiter().GetResult() is null;
-        if (importing)
-        {
-            RaiseStatusChanged();
-        }
     }
 
-    /// <summary>
-    /// Watches every watched folder that exists and is not watched yet. A folder created later (Codex's archive folder) is
-    /// picked up by the next reconcile pass.
-    /// </summary>
     private void EnsureWatchers()
     {
         lock (gate)
@@ -747,6 +532,16 @@ public sealed class AgentPromptsIntegration : IAsyncDisposable
                     watcher.Error += (_, e) =>
                     {
                         AppLog.Warn($"{PromptAgents.NameOf(Agent)} prompts: a folder watcher lost events ({e.GetException().GetType().Name}); checking every file.");
+                        if (e.EndsTheWatch())
+                        {
+                            lock (gate)
+                            {
+                                watchers.Remove(watcher);
+                            }
+
+                            watcher.Dispose();
+                        }
+
                         RequestReconcile();
                     };
                     watcher.EnableRaisingEvents = true;
@@ -761,18 +556,10 @@ public sealed class AgentPromptsIntegration : IAsyncDisposable
         }
     }
 
-    /// <summary>A file was created or changed (watcher thread): queue it for the next pass.</summary>
-    /// <param name="sender">The watcher.</param>
-    /// <param name="e">The event.</param>
     private void OnFileEvent(object sender, FileSystemEventArgs e) => QueuePath(e.FullPath);
 
-    /// <summary>A file was renamed (moved into an archive folder, compressed, renamed over): queue its new name.</summary>
-    /// <param name="sender">The watcher.</param>
-    /// <param name="e">The event.</param>
     private void OnRenamed(object sender, RenamedEventArgs e) => QueuePath(e.FullPath);
 
-    /// <summary>Queues a path for the next pass and wakes the worker.</summary>
-    /// <param name="path">The path.</param>
     private void QueuePath(string path)
     {
         lock (gate)
@@ -784,8 +571,6 @@ public sealed class AgentPromptsIntegration : IAsyncDisposable
         wake.Set();
     }
 
-    /// <summary>Completes the catch-up waiters whose pass is done.</summary>
-    /// <param name="pass">The pass that just completed (<see cref="long.MaxValue"/> to release everyone, when stopping).</param>
     private void ReleaseWaiters(long pass)
     {
         List<TaskCompletionSource> done;
@@ -802,25 +587,7 @@ public sealed class AgentPromptsIntegration : IAsyncDisposable
         }
     }
 
-    /// <summary>Raises <see cref="StatusChanged"/>, shielding the worker from subscriber exceptions.</summary>
-    private void RaiseStatusChanged()
-    {
-        try
-        {
-            StatusChanged?.Invoke(this, EventArgs.Empty);
-        }
-        catch (Exception ex)
-        {
-            AppLog.Error("A prompt archive status subscriber threw.", ex);
-        }
-    }
+    private sealed record FileRead(TailFileState State, CodexThread? Thread, TailReadResult? Lines, List<AgentPrompt> Prompts);
 
-    /// <summary>What is known about one tracked file.</summary>
-    /// <param name="Key">Its tracking key.</param>
-    /// <param name="Kind">Its kind.</param>
-    /// <param name="Path">Where it was last seen.</param>
-    /// <param name="Checkpoint">How far it was read.</param>
-    /// <param name="Thread">Its Codex thread, or <see langword="null"/>.</param>
-    /// <param name="LastGrowthUtc">When new bytes were last read from it in this session, or <see langword="null"/>.</param>
     private sealed record FileTrack(string Key, PromptSourceKind Kind, string Path, TailCheckpoint Checkpoint, CodexThread? Thread, DateTimeOffset? LastGrowthUtc);
 }

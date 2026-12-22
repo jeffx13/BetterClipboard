@@ -2,13 +2,8 @@ using BetterClipboard.Core.TextView;
 
 namespace BetterClipboard.Core.Tests;
 
-/// <summary>
-/// Tests for <see cref="TextLanguageDetector"/>: each language is recognized from a typical copy of it, and prose, notes
-/// and prompts stay Markdown — the fallback the owner chose, which must also win whenever a guess is not clear.
-/// </summary>
 public sealed class TextLanguageDetectorTests
 {
-    /// <summary>An agent prompt shaped like the owner's Codex heartbeat (invented BC-TEST content).</summary>
     internal const string HeartbeatXml =
         "<heartbeat>\n  <automation_id>watch-nightly-build</automation_id>\n" +
         "  <current_time_iso>2026-11-12T16:04:57.290Z</current_time_iso>\n  <instructions>\n" +
@@ -17,7 +12,6 @@ public sealed class TextLanguageDetectorTests
         "Verified links: https://example.com/builds/4711 and https://example.com/builds/4712 .\n" +
         "Stay quiet while there is no meaningful change.\n  </instructions>\n</heartbeat>";
 
-    /// <summary>Samples of code and data, each with the language it must be recognized as.</summary>
     public static TheoryData<string, TextLanguage> CodeSamples => new()
     {
         { HeartbeatXml, TextLanguage.Xml },
@@ -74,52 +68,50 @@ public sealed class TextLanguageDetectorTests
         { "#!/usr/bin/env python3\nprint('BC-TEST')", TextLanguage.Python },
     };
 
-    /// <summary>Texts that are prose, notes or prompts: they must be Markdown, even when they mention code words.</summary>
-    public static TheoryData<string> ProseSamples => new()
+    public static TheoryData<string> MarkdownSamples => new()
     {
-        "BC-TEST hello world",
-        "Please look at the failing build and tell me what changed since yesterday. The logs are in the usual place.",
-        "Select the items from the list where the price is high, then sort them by name and send me the result.",
-        "Note: the meeting moved to Thursday.\nAgenda: budget, hiring, the release.\nOwner: BC-TEST",
         "TODO:\n- fix the bug in the parser\n- write the tests\n- update the docs",
         "# Release plan\n\nWe ship on **Friday**. See [the board](https://example.com/board).\n\n- freeze Monday\n- test Wednesday",
         "Fix the bug in `Foo.Bar()` where it throws when the list is empty.\n\n```csharp\nvar x = list.First();\n```\n\nIt should return null instead.",
-        "2026-11-13 10:00:01 INFO Started the BC-TEST service\n2026-11-13 10:00:02 WARN Slow response from the queue\n2026-11-13 10:00:05 INFO Done",
-        "<your name> wrote:\nThanks for the update, I will check it tomorrow morning and get back to you.",
-        "[1] First reference to a paper about the topic.\n[2] Second reference, from the same group of authors.",
-        "Dear team,\n\nThe build is green again. Thanks to everyone who helped over the weekend.\n\nBest,\nBC-TEST",
-        "if you can, call me back after five; I am in meetings until then.",
-        "",
-        "   \n\t ",
     };
 
-    /// <summary>Every sample of code and data is recognized as its language.</summary>
-    /// <param name="text">The sample.</param>
-    /// <param name="expected">Its language.</param>
+    public static TheoryData<string> PlainSamples => new()
+    {
+        "hello world",
+        "Please look at the failing build and tell me what changed since yesterday. The logs are in the usual place.",
+        "Select the items from the list where the price is high, then sort them by name and send me the result.",
+        "Note: the meeting moved to Thursday.\nAgenda: budget, hiring, the release.\nOwner: Dana",
+        "2026-11-13 10:00:01 INFO Started the service\n2026-11-13 10:00:02 WARN Slow response from the queue\n2026-11-13 10:00:05 INFO Done",
+        "<your name> wrote:\nThanks for the update, I will check it tomorrow morning and get back to you.",
+        "[1] First reference to a paper about the topic.\n[2] Second reference, from the same group of authors.",
+        "if you can, call me back after five; I am in meetings until then.",
+        "   \n\t ",
+        "\uFEFF",
+        new string(' ', TextLanguageDetector.SampleChars) + "x",
+    };
+
     [Theory]
     [MemberData(nameof(CodeSamples))]
     public void Detect_RecognizesCode(string text, TextLanguage expected) => Assert.Equal(expected, TextLanguageDetector.Detect(text));
 
-    /// <summary>Prose, notes, logs and prompts are Markdown, also with words that code uses.</summary>
-    /// <param name="text">The sample.</param>
     [Theory]
-    [MemberData(nameof(ProseSamples))]
-    public void Detect_ProseIsMarkdown(string text) => Assert.Equal(TextLanguage.Markdown, TextLanguageDetector.Detect(text));
+    [MemberData(nameof(MarkdownSamples))]
+    public void Detect_RecognizesMarkdown(string text) => Assert.Equal(TextLanguage.Markdown, TextLanguageDetector.Detect(text));
 
-    /// <summary>No text is Markdown, and a huge text is judged by its head without reading all of it.</summary>
+    [Theory]
+    [MemberData(nameof(PlainSamples))]
+    public void Detect_LeavesProseAlone(string text) => Assert.Equal(TextLanguage.PlainText, TextLanguageDetector.Detect(text));
+
     [Fact]
-    public void Detect_NullAndHugeTexts()
+    public void Detect_ReadsOnlyTheHeadOfAHugeText()
     {
-        Assert.Equal(TextLanguage.Markdown, TextLanguageDetector.Detect(null));
-
-        // 20 MB of C#: only the head is read, so this is quick; the answer is the head's.
-        var huge = "using System;\nnamespace BcTest;\n" + string.Concat(Enumerable.Repeat("public sealed class A { public int X { get; set; } }\n", 400_000));
-        var watch = System.Diagnostics.Stopwatch.StartNew();
+        string huge = "using System;\nnamespace Demo;\n" + string.Concat(Enumerable.Repeat("public sealed class A { public int X { get; set; } }\n", 400_000));
+        long before = GC.GetAllocatedBytesForCurrentThread();
         Assert.Equal(TextLanguage.CSharp, TextLanguageDetector.Detect(huge));
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(2), $"took {watch.Elapsed}");
+        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, huge.Length / 4);
     }
 
-    /// <summary>A minified JSON line longer than the sample is still JSON: its head reads without an error.</summary>
+    /// <summary>One minified line, longer than what the detector reads.</summary>
     [Fact]
     public void Detect_HugeJsonIsJudgedByItsHead()
     {
@@ -128,9 +120,6 @@ public sealed class TextLanguageDetectorTests
         Assert.Equal(TextLanguage.Json, TextLanguageDetector.Detect(json));
     }
 
-    /// <summary>Prose lines weigh as prose, code-shaped and comment lines do not.</summary>
-    /// <param name="line">The line.</param>
-    /// <param name="expected">Its prose weight.</param>
     [Theory]
     [InlineData("The build is green again and the release goes out on Friday.", 1)]
     [InlineData("Thanks, see you.", 0.5)]
@@ -140,9 +129,6 @@ public sealed class TextLanguageDetectorTests
     [InlineData("public void Run() {", 0)]
     public void ProseWeight_TellsSentencesFromCode(string line, double expected) => Assert.Equal(expected, TextLanguageDetector.ProseWeight(line));
 
-    /// <summary>The JSON check accepts JSON with comments and several values, and refuses bracketed prose.</summary>
-    /// <param name="text">The text.</param>
-    /// <param name="expected">Whether it is JSON.</param>
     [Theory]
     [InlineData("{}", true)]
     [InlineData("[1, 2, 3,]", true)]

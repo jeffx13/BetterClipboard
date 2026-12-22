@@ -1,32 +1,10 @@
 namespace BetterClipboard.Core.Search;
 
-/// <summary>
-/// Lawrence Philips' original Metaphone (1990): an English word's sound as a short key, so that words spelled differently
-/// but said alike share it — "smyth" and "smith" are both <c>SM0</c>, "kathryn" and "catherine" both <c>K0RN</c>. FUZZ's
-/// "sounds alike" level (<see cref="FuzzyMatcher"/>, CLAUDE.md §2.78) compares the keys of whole words.
-/// </summary>
-/// <remarks>
-/// <para>
-/// Written from the published rules (Wikipedia's "Metaphone" lists them), with two refinements most implementations make:
-/// a repeated letter is skipped while reading (so "GG" still reads as "G" before a vowel would not), and "C" is silent in
-/// "SCI", "SCE", "SCY" ("science" → <c>SNS</c>). The key uses <c>0</c> (zero) for "th" and <c>X</c> for "sh".
-/// </para>
-/// <para>
-/// Input: the lower-case ASCII letters of one word (anything else ends the encoding where it stands); the key is upper case
-/// and at most <see cref="MaxKeyLength"/> characters. English only: other languages' spellings follow other rules, which is
-/// why FUZZ uses it as its weakest level.
-/// </para>
-/// </remarks>
+/// <summary>Lawrence Philips' Metaphone: words said alike get the same key, "smyth" and "smith".</summary>
 internal static class Metaphone
 {
-    /// <summary>The longest key produced: enough to tell words apart, short enough to stay on the stack.</summary>
-    public const int MaxKeyLength = 16;
+    private const int MaxKeyLength = 16;
 
-    /// <summary>
-    /// The key of a word.
-    /// </summary>
-    /// <param name="word">The word's lower-case ASCII letters.</param>
-    /// <returns>Its key (empty for an empty word).</returns>
     public static string Encode(ReadOnlySpan<char> word)
     {
         Span<char> key = stackalloc char[MaxKeyLength];
@@ -34,29 +12,14 @@ internal static class Metaphone
         return new string(key[..Math.Max(0, length)]);
     }
 
-    /// <summary>
-    /// Whether a word's key equals <paramref name="target"/>, stopping as soon as the key being built leaves it (most words
-    /// differ at their first sound, so most comparisons end after a letter or two).
-    /// </summary>
-    /// <param name="word">The word's lower-case ASCII letters.</param>
-    /// <param name="target">The key to compare with (from <see cref="Encode(ReadOnlySpan{char})"/>).</param>
-    /// <returns><see langword="true"/> when the keys are equal.</returns>
+    /// <summary>Stops at the first sound that differs.</summary>
     public static bool Matches(ReadOnlySpan<char> word, string target)
     {
         Span<char> key = stackalloc char[MaxKeyLength];
         return Encode(word, key, target) == target.Length;
     }
 
-    /// <summary>
-    /// Builds a word's key into <paramref name="key"/>.
-    /// </summary>
-    /// <param name="word">The word's lower-case ASCII letters.</param>
-    /// <param name="key">Room for <see cref="MaxKeyLength"/> characters.</param>
-    /// <param name="target">
-    /// A key to compare with as the key grows, or empty for none: the build stops (returning -1) at the first character that
-    /// differs from it, or when the key grows longer than it.
-    /// </param>
-    /// <returns>The key's length, or -1 when it left <paramref name="target"/>.</returns>
+    /// <returns>-1 when it left <c>target</c>.</returns>
     private static int Encode(ReadOnlySpan<char> word, Span<char> key, ReadOnlySpan<char> target)
     {
         int n = word.Length;
@@ -166,8 +129,7 @@ internal static class Metaphone
                     break;
 
                 case 'h':
-                    // After C, S, P, T or G the H belongs to that letter's sound (handled there); after a vowel and not before
-                    // one it is silent ("ah"); otherwise it is heard.
+                    // After these letters the h belongs to their sound; after a vowel and not before one it is silent.
                     if (prev is 'c' or 's' or 'p' or 't' or 'g')
                     {
                         break;
@@ -303,14 +265,6 @@ internal static class Metaphone
         return target.IsEmpty || length == target.Length ? length : -1;
     }
 
-    /// <summary>
-    /// Appends one sound to the key, unless it would leave <paramref name="target"/> (or the key is full).
-    /// </summary>
-    /// <param name="key">The key being built.</param>
-    /// <param name="length">The key's length so far; advanced by one.</param>
-    /// <param name="sound">The sound's character.</param>
-    /// <param name="target">The key to stay within, or empty for none.</param>
-    /// <returns><see langword="false"/> when the key left <paramref name="target"/> (the caller stops).</returns>
     private static bool Emit(Span<char> key, ref int length, char sound, ReadOnlySpan<char> target)
     {
         if (length >= MaxKeyLength)
@@ -327,8 +281,5 @@ internal static class Metaphone
         return true;
     }
 
-    /// <summary>Whether a letter is a vowel (Metaphone's five; Y is a consonant here).</summary>
-    /// <param name="c">A lower-case letter, or <c>'\0'</c> past the word's ends.</param>
-    /// <returns><see langword="true"/> for a, e, i, o, u.</returns>
     private static bool IsVowel(char c) => c is 'a' or 'e' or 'i' or 'o' or 'u';
 }

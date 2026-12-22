@@ -1,15 +1,11 @@
 # To do
 
-- Try by hand what no test covers: `/` with the Chinese IME, recording keys in Settings > Keyboard, the pointer over the
-  search options, clicks on the card strip, selecting several cards, number badges, a deleted screenshot's file.
+Only a person at the keyboard can try these; the tests cannot:
 
-Known gaps:
-
-- es, ru and he lack the new strings and show English.
-- `/` is matched by virtual key 0xBF: on layouts where / is Shift+7 (German) it types a / instead of opening the search.
-- The floats' close button shows on hover only, so touch and pen cannot reach it; it can overlap the text float's scrollbar.
-- Delete listed settles a pending search first, so it can delete the cards of text typed under 0.4 s ago.
-- Day headings use the present UTC offset for older times: near a DST change a card may land a day off near midnight.
-- Selecting several cards assumes WinUI selects at press and raises ItemClick at release.
-- Card menus and the footer keep showing the default keys of Paste, Pin, Delete, View, Edit and Float after they are changed.
-- No tests for the hook reinstall, number badges, the Settings export and import dialogs or the card strip.
+- `/` opens the search with the Chinese input method on, and typing in it goes into the search.
+- With that input method on, a capital letter typed into the panel's search does not switch the app in front to English.
+- Win, then Win+V opens the panel beside Start, and Enter pastes into Start's search box.
+- Settings › Shortcuts records a pressed key combination, also Win+V's own.
+- Settings › History exports the pinned items and reads them back, with Windows' own file windows.
+- Deleting a screenshot moves its file to the Recycle Bin.
+- After sleep, a lock screen or a crash of another program's hook, Win+V still opens the panel.

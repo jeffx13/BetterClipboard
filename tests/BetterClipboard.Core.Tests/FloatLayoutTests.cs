@@ -9,21 +9,21 @@ public sealed class FloatLayoutTests
     [Theory]
     [InlineData(3840, 1080, 1.0, 960, 270)]
     [InlineData(400, 300, 1.0, 400, 300)]
-    [InlineData(16, 16, 1.0, 96, 64)]
-    [InlineData(16, 16, 2.0, 192, 128)]
+    [InlineData(16, 16, 1.0, 96, 44)]
+    [InlineData(16, 16, 2.0, 192, 88)]
     public void PictureSize_FitsHalfTheWorkArea_NeverEnlarged_NeverBelowTheMinimum(int imageWidth, int imageHeight, double scale, int width, int height) =>
         Assert.Equal((width, height), FloatLayout.PictureSize(imageWidth, imageHeight, Work, scale));
 
     [Theory]
     [InlineData(300, 120, 300, 120)]
     [InlineData(5000, 9000, 768, 624)]
-    [InlineData(10, 10, 96, 64)]
+    [InlineData(10, 10, 96, 44)]
     public void TextSize_FollowsContent_UpToItsMaximum(double contentWidth, double contentHeight, int width, int height) =>
         Assert.Equal((width, height), FloatLayout.TextSize(contentWidth, contentHeight, Work, 1.0));
 
     [Fact]
     public void TextSize_NeverExceedsTheWorkArea() =>
-        Assert.Equal((80, 50), FloatLayout.TextSize(500, 500, new FloatRect(0, 0, 80, 50), 1.0));
+        Assert.Equal((80, 40), FloatLayout.TextSize(500, 500, new FloatRect(0, 0, 80, 40), 1.0));
 
     [Fact]
     public void Zoom_IsClamped_AndStepsByTenPercent()
@@ -123,9 +123,9 @@ public sealed class FloatLayoutTests
     }
 
     [Theory]
-    [InlineData(1.0, 96, 64)]
-    [InlineData(1.25, 120, 80)]
-    [InlineData(2.0, 192, 128)]
+    [InlineData(1.0, 96, 44)]
+    [InlineData(1.25, 120, 55)]
+    [InlineData(2.0, 192, 88)]
     public void MinimumPixels_AreTheDipMinimumAtTheScale(double scale, int width, int height) =>
         Assert.Equal((width, height), FloatLayout.MinimumPixels(scale));
 
@@ -145,14 +145,4 @@ public sealed class FloatLayoutTests
         Assert.True(emojiCut);
         Assert.Equal(FloatLayout.MaxTextChars - 1, whole.Length);
     }
-
-    [Theory]
-    [InlineData(8000, 6000, 0, 0, 1, 0)]
-    [InlineData(8000, 6000, 1000, 800, 1, 1024)]
-    [InlineData(8000, 6000, 1000, 800, 2, 2048)]
-    [InlineData(8000, 6000, 1000, 800, 20, 8000)]
-    [InlineData(300, 200, 1000, 800, 1, 300)]
-    [InlineData(8000, 6000, 100, 100, 0.1, 128)]
-    public void DecodeWidth_FollowsTheShownSize_AndTheZoom(int imageWidth, int imageHeight, double viewportWidth, double viewportHeight, double zoom, int expected) =>
-        Assert.Equal(expected, FloatLayout.DecodeWidth(imageWidth, imageHeight, viewportWidth, viewportHeight, zoom));
 }

@@ -1,19 +1,7 @@
 namespace BetterClipboard.Core.TextView;
 
-/// <summary>The markup lexers: XML, HTML and CSS.</summary>
 public static partial class SyntaxHighlighter
 {
-    /// <summary>
-    /// Colors XML or HTML: tags (their brackets, names, attributes and values), comments, CDATA sections, processing
-    /// instructions, declarations and entity references. Text between tags keeps the default color.
-    /// </summary>
-    /// <param name="text">The text.</param>
-    /// <param name="limit">Where the colored part ends.</param>
-    /// <param name="html">
-    /// HTML rules: attribute values may be unquoted, and the bodies of <c>&lt;script&gt;</c> and <c>&lt;style&gt;</c> are left
-    /// alone (they hold <c>&lt;</c> as an operator, which would otherwise start bogus tags).
-    /// </param>
-    /// <param name="sink">Receives the tokens.</param>
     private static void LexMarkup(string text, int limit, bool html, TokenSink sink)
     {
         int i = 0;
@@ -70,16 +58,6 @@ public static partial class SyntaxHighlighter
         }
     }
 
-    /// <summary>
-    /// Colors one tag from its <c>&lt;</c>: the brackets, the element name, each attribute name and value. A <c>&lt;</c>
-    /// that does not start a tag (<c>a &lt; b</c> in HTML text) is left as text.
-    /// </summary>
-    /// <param name="text">The text.</param>
-    /// <param name="start">The <c>&lt;</c>.</param>
-    /// <param name="limit">Where the colored part ends.</param>
-    /// <param name="html">HTML rules (unquoted values, raw script and style bodies).</param>
-    /// <param name="sink">Receives the tokens.</param>
-    /// <returns>Where the lexer goes on.</returns>
     private static int LexTag(string text, int start, int limit, bool html, TokenSink sink)
     {
         int i = start + 1;
@@ -191,12 +169,6 @@ public static partial class SyntaxHighlighter
         return i;
     }
 
-    /// <summary>Colors an entity reference (<c>&amp;amp;</c>, <c>&amp;#169;</c>, <c>&amp;#x1F600;</c>); a lone <c>&amp;</c> stays text.</summary>
-    /// <param name="text">The text.</param>
-    /// <param name="start">The <c>&amp;</c>.</param>
-    /// <param name="limit">Where the colored part ends.</param>
-    /// <param name="sink">Receives the token.</param>
-    /// <returns>Where the lexer goes on.</returns>
     private static int LexEntity(string text, int start, int limit, TokenSink sink)
     {
         int i = start + 1;
@@ -220,14 +192,6 @@ public static partial class SyntaxHighlighter
         return start + 1;
     }
 
-    /// <summary>
-    /// Colors CSS, SCSS and Less: comments, selectors, at-rules, property names, and the values' numbers, colors, strings,
-    /// functions and <c>!important</c>. Inside a block, a name followed by a colon whose value has no <c>{</c> is a
-    /// property; anything else is a nested selector (SCSS nesting).
-    /// </summary>
-    /// <param name="text">The text.</param>
-    /// <param name="limit">Where the colored part ends.</param>
-    /// <param name="sink">Receives the tokens.</param>
     private static void LexCss(string text, int limit, TokenSink sink)
     {
         int depth = 0;
@@ -403,11 +367,6 @@ public static partial class SyntaxHighlighter
         }
     }
 
-    /// <summary>Whether the text between <paramref name="start"/> and the colon is a single CSS property name (<c>margin-top</c>, <c>--accent</c>).</summary>
-    /// <param name="text">The text.</param>
-    /// <param name="start">The name's first character.</param>
-    /// <param name="colon">The colon after it.</param>
-    /// <returns><see langword="true"/> when only name characters and trailing blanks lie between them.</returns>
     private static bool IsPropertyName(string text, int start, int colon)
     {
         int end = colon;

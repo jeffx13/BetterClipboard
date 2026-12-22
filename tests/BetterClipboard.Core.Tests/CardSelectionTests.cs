@@ -6,6 +6,8 @@ public sealed class CardSelectionTests
 {
     private static readonly long[] Order = [10, 20, 30, 40, 50];
 
+    private static long[] Marked(CardSelection selection) => [.. Order.Where(selection.Contains)];
+
     private static CardSelection Resting(long id)
     {
         var selection = new CardSelection();
@@ -21,7 +23,7 @@ public sealed class CardSelectionTests
         Assert.False(selection.IsMultiple);
 
         Assert.Equal(40, selection.Toggle(Order, 20, 40));
-        Assert.Equal([20L, 40L], selection.InOrder(Order));
+        Assert.Equal([20L, 40L], Marked(selection));
     }
 
     [Fact]
@@ -30,10 +32,10 @@ public sealed class CardSelectionTests
         var selection = Resting(20);
         selection.Toggle(Order, 20, 40);
         selection.Toggle(Order, 40, 50);
-        Assert.Equal([20L, 40L, 50L], selection.InOrder(Order));
+        Assert.Equal([20L, 40L, 50L], Marked(selection));
 
         Assert.Equal(50, selection.Toggle(Order, 50, 50));
-        Assert.Equal([20L, 40L], selection.InOrder(Order));
+        Assert.Equal([20L, 40L], Marked(selection));
 
         Assert.Equal(20, selection.Toggle(Order, 40, 40));
         Assert.False(selection.IsMultiple);
@@ -46,13 +48,13 @@ public sealed class CardSelectionTests
     {
         var selection = Resting(30);
         selection.ExtendTo(Order, 30, 50);
-        Assert.Equal([30L, 40L, 50L], selection.InOrder(Order));
+        Assert.Equal([30L, 40L, 50L], Marked(selection));
 
         selection.ExtendTo(Order, 50, 40);
-        Assert.Equal([30L, 40L], selection.InOrder(Order));
+        Assert.Equal([30L, 40L], Marked(selection));
 
         selection.ExtendTo(Order, 40, 10);
-        Assert.Equal([10L, 20L, 30L], selection.InOrder(Order));
+        Assert.Equal([10L, 20L, 30L], Marked(selection));
 
         selection.ExtendTo(Order, 10, 30);
         Assert.False(selection.IsMultiple);
@@ -67,7 +69,7 @@ public sealed class CardSelectionTests
         var selection = new CardSelection();
         selection.Reset(anchor);
         selection.ExtendTo(Order, resting, target);
-        Assert.Equal(expected, selection.InOrder(Order));
+        Assert.Equal(expected, Marked(selection));
         Assert.Equal(resting, selection.Anchor);
     }
 
@@ -77,7 +79,7 @@ public sealed class CardSelectionTests
         var selection = Resting(50);
         selection.Toggle(Order, 50, 10);
         selection.Toggle(Order, 10, 30);
-        Assert.Equal([10L, 30L, 50L], selection.InOrder(Order));
+        Assert.Equal([10L, 30L, 50L], Marked(selection));
 
         selection.Reset(40);
         Assert.False(selection.IsMultiple);
@@ -93,7 +95,7 @@ public sealed class CardSelectionTests
         Assert.False(selection.Prune(Order));
 
         Assert.True(selection.Prune([10, 20, 40]));
-        Assert.Equal([10L, 20L], selection.InOrder(Order));
+        Assert.Equal([10L, 20L], Marked(selection));
 
         Assert.True(selection.Prune([20, 40]));
         Assert.False(selection.IsMultiple);

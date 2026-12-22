@@ -3,19 +3,10 @@ using BetterClipboard.Windows.Interop;
 
 namespace BetterClipboard.Windows.Tests;
 
-/// <summary>
-/// The guard that holds back the keys a person types while a paste keeps Ctrl down, and types them after it (CLAUDE.md §2.54):
-/// which key events it holds, how it types them again, and — opt-in, since it hooks the session's keyboard — its hook.
-/// </summary>
 public sealed class PasteKeyGuardTests
 {
-    /// <summary>The variable that lets the tests install a real low-level keyboard hook outside CI.</summary>
     private const string HookTestsVariable = "BETTERCLIPBOARD_HOOK_TESTS";
 
-    /// <summary>
-    /// Key events and whether the guard holds them: every key but BetterClipboard's own injections and the guard's own
-    /// replays — a remapper's or a macro's keys are held like the person's.
-    /// </summary>
     public static TheoryData<uint, long, bool> Events => new()
     {
         // A key the person pressed.
@@ -38,19 +29,11 @@ public sealed class PasteKeyGuardTests
         { NativeMethods.LLKHF_INJECTED, (long)KeyboardInput.ReplayMarker, false },
     };
 
-    /// <summary>Each event of <see cref="Events"/> is held or let pass as listed.</summary>
-    /// <param name="flags">The event's <c>LLKHF_*</c> flags.</param>
-    /// <param name="extraInfo">The event's extra info.</param>
-    /// <param name="holds">Whether the guard must hold it back.</param>
     [Theory]
     [MemberData(nameof(Events))]
     public void Holds_EveryKeyButBetterClipboards(uint flags, long extraInfo, bool holds) =>
         Assert.Equal(holds, PasteKeyGuard.Holds(flags, (nint)extraInfo));
 
-    /// <summary>
-    /// Held keys are typed again in their order, and a key typed while they go in follows them in a second round — the
-    /// person's order, whatever the timing.
-    /// </summary>
     [Fact]
     public void Drain_TypesHeldKeysInOrder_ThenThoseTypedMeanwhile()
     {
@@ -75,7 +58,6 @@ public sealed class PasteKeyGuardTests
         Assert.Empty(held);
     }
 
-    /// <summary>Keys Windows refused to type again (UIPI) are counted apart, and the list is empty afterwards anyway.</summary>
     [Fact]
     public void Drain_CountsKeysWindowsRefused()
     {
@@ -89,10 +71,6 @@ public sealed class PasteKeyGuardTests
         Assert.Equal(0, calls);
     }
 
-    /// <summary>
-    /// A held key is typed again as it was: its virtual key, scan code, key-up and extended flags — and a character another
-    /// program typed as Unicode, as Unicode — each stamped as a replay, so the guard lets it pass.
-    /// </summary>
     [Fact]
     public void ReplayEvents_KeepEachKeyAsItWas_MarkedAsReplays()
     {
@@ -129,11 +107,6 @@ public sealed class PasteKeyGuardTests
         Assert.Equal(0, KeyboardInput.TypeAgain([]));
     }
 
-    /// <summary>
-    /// The hook goes in with the first engagement and out with the last release, and a release with nothing engaged does
-    /// nothing. Opt-in outside CI: it hooks the session's keyboard (keys typed meanwhile are held and typed again).
-    /// </summary>
-    /// <returns>A task completing when done.</returns>
     [Fact]
     public async Task EngageAndRelease_InstallAndRemoveTheHook()
     {
@@ -153,11 +126,6 @@ public sealed class PasteKeyGuardTests
         Assert.Equal(default, await guard.ReleaseAsync());
     }
 
-    /// <summary>
-    /// An engagement nobody releases (a paste that died) ends by itself, so the guard cannot keep the keyboard. Opt-in outside
-    /// CI: it hooks the session's keyboard for a moment.
-    /// </summary>
-    /// <returns>A task completing when done.</returns>
     [Fact]
     public async Task Watchdog_ReleasesAnEngagementNobodyReleased()
     {
@@ -170,18 +138,11 @@ public sealed class PasteKeyGuardTests
         Assert.Equal(default, await guard.ReleaseAsync());
     }
 
-    /// <summary>
-    /// Skips a test that installs a real low-level keyboard hook unless it runs in CI or <see cref="HookTestsVariable"/> is 1:
-    /// on a developer's PC it would hold the keys typed meanwhile.
-    /// </summary>
+    /// <summary>On a developer's PC the guard would hold the keys typed meanwhile.</summary>
     private static void SkipUnlessHooksAllowed() =>
         Assert.SkipUnless(
             Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true" || Environment.GetEnvironmentVariable(HookTestsVariable) == "1",
             $"Set {HookTestsVariable}=1 to install a real keyboard hook here (CI runs it).");
 
-    /// <summary>A held key event.</summary>
-    /// <param name="virtualKey">The virtual key.</param>
-    /// <param name="up">Whether it is a key-up.</param>
-    /// <returns>The event.</returns>
     private static HeldKey Key(uint virtualKey, bool up = false) => new(virtualKey, 0, up ? NativeMethods.LLKHF_UP : 0);
 }

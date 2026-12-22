@@ -7,7 +7,6 @@ redistribute the following components, each under its own license:
 |---|---|---|
 | [.NET](https://github.com/dotnet/runtime) runtime and libraries, incl. System.Security.Cryptography.ProtectedData | Runtime (self-contained builds), DPAPI key sealing | MIT |
 | [C#/WinRT](https://github.com/microsoft/CsWinRT) (`WinRT.Runtime.dll`) | WinRT interop | MIT |
-| [CommunityToolkit.Mvvm](https://github.com/CommunityToolkit/dotnet) | MVVM source generators | MIT |
 | [Microsoft.Data.Sqlite](https://github.com/dotnet/efcore) | SQLite access | MIT |
 | [pinyin-data](https://github.com/mozillazg/pinyin-data) (Copyright (c) 2016 mozillazg) | Pinyin readings of Chinese characters, as the compressed table of the panel's pinyin search (built from its `kTGHZ2013`, `kXHC1983`, `kHanyuPinyin` and `kMandarin` files) | MIT |
 | [SQLite](https://sqlite.org/copyright.html) | Database engine (inside SQLite3 Multiple Ciphers) | Public domain |
@@ -31,4 +30,3 @@ voidtools, [PowerShell](https://learn.microsoft.com/powershell/)'s command histo
 [Claude Code](https://claude.com/product/claude-code) by Anthropic and [Codex](https://openai.com/codex/) by OpenAI.
 They are separate apps by their own makers, not part of the download, and BetterClipboard never changes their
 settings or data.
-*Settings › Third party* in the app lists all of the above with their official links.

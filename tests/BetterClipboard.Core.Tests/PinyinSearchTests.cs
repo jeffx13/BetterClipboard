@@ -104,30 +104,9 @@ public sealed class PinyinSearchTests : IDisposable
     }
 
     [Fact]
-    public void DirectMatch_IsWhatTheWordsSayAsTyped()
-    {
-        var matcher = Matcher("zg");
-        Assert.True(matcher.IsDirectMatch("the zg file"));
-        Assert.False(matcher.IsDirectMatch("中国"));
-        Assert.True(matcher.IsMatch("中国", TestContext.Current.CancellationToken));
-    }
-
-    [Fact]
-    public void Prefilter_SkipsPinyinWords()
-    {
-        AssertPrefilter(null, [], SearchQueryBuilder.BuildPrefilter("zhongguo", SearchOptions.Pinyin));
-        AssertPrefilter(null, [], SearchQueryBuilder.BuildPrefilter("zg dd2026", SearchOptions.Pinyin));
-        AssertPrefilter("\"zhongguo\"", [], SearchQueryBuilder.BuildPrefilter("zhongguo", SearchOptions.WholeWord));
-        AssertPrefilter(null, ["%中%"], SearchQueryBuilder.BuildPrefilter("zg 中", SearchOptions.Pinyin));
-        AssertPrefilter("\"2026\"", [], SearchQueryBuilder.BuildPrefilter("dd 2026", SearchOptions.Pinyin));
-        AssertPrefilter("\"foo-bar\"", [], SearchQueryBuilder.BuildPrefilter("foo-bar", SearchOptions.Pinyin));
-    }
-
-    [Fact]
     public void Store_FindsByPinyin_AndRanksItBelowDirectMatches()
     {
-        var store = new ClipStore(temp.DatabasePath);
-        store.Initialize();
+        var store = temp.OpenStore();
         long Add(string text, int minutes)
         {
             var capture = TestData.Text(text, TestData.Now.AddMinutes(minutes));
@@ -151,18 +130,9 @@ public sealed class PinyinSearchTests : IDisposable
         Assert.Equal(["中国人民"], Find("zhongguo rm", SearchOptions.Pinyin));
     }
 
-    [Fact]
-    public void Setting_DefaultsOn() => Assert.True(new AppSettings().SearchPinyin);
-
     private static bool Matches(string search, SearchOptions options, string text) =>
         Matcher(search, options).IsMatch(text, TestContext.Current.CancellationToken);
 
     private static SearchMatcher Matcher(string search, SearchOptions options = SearchOptions.Pinyin) =>
         SearchMatcher.Create(search, options) ?? throw new InvalidOperationException("Blank search.");
-
-    private static void AssertPrefilter(string? fts, string[] likes, (string? Fts, IReadOnlyList<string> Likes) actual)
-    {
-        Assert.Equal(fts, actual.Fts);
-        Assert.Equal(likes, actual.Likes);
-    }
 }

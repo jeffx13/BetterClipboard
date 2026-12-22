@@ -18,8 +18,6 @@ public sealed record PictureTextResult(PictureTextOutcome Outcome, string Text =
 
     public static PictureTextResult Failed { get; } = new(PictureTextOutcome.Failed);
 
-    public bool HasText => Outcome == PictureTextOutcome.Text;
-
     public static PictureTextResult FromText(string text) =>
         text.Length == 0 ? NothingFound : new PictureTextResult(PictureTextOutcome.Text, text);
 

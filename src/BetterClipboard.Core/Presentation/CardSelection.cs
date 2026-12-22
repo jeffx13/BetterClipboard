@@ -90,10 +90,6 @@ public sealed class CardSelection
         return marked.Count != before;
     }
 
-    public IReadOnlyList<long> InOrder(IList<long> order) => order.Where(marked.Contains).ToList();
-
     public static string JoinTexts(IEnumerable<string?> texts) =>
         string.Join("\r\n", texts.Select(text => text?.TrimEnd('\r', '\n')).Where(text => !string.IsNullOrEmpty(text)));
-
-    public static string CountText(int count) => UiText.Plural(count, $"{count:N0} card selected", $"{count:N0} cards selected");
 }

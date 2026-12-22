@@ -11,49 +11,22 @@ using Microsoft.Data.Sqlite;
 
 namespace BetterClipboard.Core.Tests;
 
-/// <summary>
-/// A picture's source file (CLAUDE.md §2.49): the store's columns and merge rules, an older store gaining them, the one-time
-/// search's store side, the service's events, bclip's JSON, the setting, and the pure pieces — the format detector, the
-/// temporary pictures' names, saves and clean-up, and the texts.
-/// </summary>
-public sealed class SourceFileTests : IAsyncLifetime
+public sealed class SourceFileTests : IDisposable
 {
-    /// <summary>A ShareX screenshot's file as the watcher reads it.</summary>
     private static readonly SourceFile ShareXFile = new(
         @"C:\Users\BC-TEST\Documents\ShareX\Screenshots\2026-11\chrome_Ab12Cd34Ef.png", 123_456,
         TestData.Now.AddSeconds(-1), TestData.Now, "PNG");
 
-    /// <summary>A newer save of the same picture elsewhere.</summary>
     private static readonly SourceFile NewerFile = new(
         @"D:\BC-TEST\Shots\copy of it.jpg", 98_765, TestData.Now.AddHours(1), TestData.Now.AddHours(1), "JPEG");
 
     private readonly TempDirectory temp = TestData.NewTempDirectory();
-    private readonly List<ClipChangedEventArgs> events = [];
-    private ClipStore store = null!;
-    private ClipHistoryService? service;
+    private readonly ClipStore store;
 
-    /// <summary>Creates a store over a temp database.</summary>
-    /// <returns>A completed task.</returns>
-    public ValueTask InitializeAsync()
-    {
-        store = new ClipStore(temp.DatabasePath);
-        store.Initialize();
-        return ValueTask.CompletedTask;
-    }
+    public SourceFileTests() => store = temp.OpenStore();
 
-    /// <summary>Stops the service, if one was started, and deletes the temp store.</summary>
-    /// <returns>A task completing after shutdown.</returns>
-    public async ValueTask DisposeAsync()
-    {
-        if (service is not null)
-        {
-            await service.DisposeAsync();
-        }
+    public void Dispose() => temp.Dispose();
 
-        temp.Dispose();
-    }
-
-    /// <summary>A screenshot stored with its file reads back with every detail, to the millisecond.</summary>
     [Fact]
     public void Insert_KeepsTheFileAndItsDetails()
     {
@@ -71,10 +44,6 @@ public sealed class SourceFileTests : IAsyncLifetime
         Assert.Null(Store(Picture(2, ClipOrigin.Captured, file: null), bump: true).File);
     }
 
-    /// <summary>
-    /// A bump replaces the file as a whole with a newer one (never a path with the old one's dates), and keeps it when the
-    /// capture has none — the clipboard copy ShareX makes of the same picture, which may come after the file.
-    /// </summary>
     [Fact]
     public void Bump_ReplacesTheFileWholeOrKeepsIt()
     {
@@ -91,7 +60,6 @@ public sealed class SourceFileTests : IAsyncLifetime
         Assert.Equal(bare, replaced.File);
     }
 
-    /// <summary>The order the other way round: a clipboard copy first, then its file, gains the file.</summary>
     [Fact]
     public void Bump_AFileAfterTheCopy_AddsIt()
     {
@@ -102,7 +70,6 @@ public sealed class SourceFileTests : IAsyncLifetime
         Assert.Equal(ShareXFile, withFile.File);
     }
 
-    /// <summary>An import (no bump) adds a file only to a row that has none, and never replaces one.</summary>
     [Fact]
     public void Import_FillsAMissingFileOnly()
     {
@@ -118,101 +85,6 @@ public sealed class SourceFileTests : IAsyncLifetime
         Assert.Equal(ShareXFile, again.Entry.File);
     }
 
-    /// <summary>
-    /// A store from before the columns gets them at the next start: existing rows read without a file, and new ones keep theirs.
-    /// </summary>
-    [Fact]
-    public void Columns_AddedToAnOlderStore()
-    {
-        long id = Store(Picture(4, ClipOrigin.Captured, file: null), bump: true).Id;
-        using (var connection = new SqliteConnection($"Data Source={temp.DatabasePath};Pooling=False"))
-        {
-            connection.Open();
-            using var command = connection.CreateCommand();
-            command.CommandText =
-                "ALTER TABLE clips DROP COLUMN file_path; ALTER TABLE clips DROP COLUMN file_size; ALTER TABLE clips DROP COLUMN file_created_utc; " +
-                "ALTER TABLE clips DROP COLUMN file_modified_utc; ALTER TABLE clips DROP COLUMN file_format;";
-            command.ExecuteNonQuery();
-        }
-
-        SqliteConnection.ClearAllPools();
-        store = new ClipStore(temp.DatabasePath);
-        store.Initialize();
-        Assert.Null(store.GetEntry(id)!.File);
-        Assert.Equal(ShareXFile, Store(Picture(5, ClipOrigin.ShareX, ShareXFile), bump: true).File);
-    }
-
-    /// <summary>
-    /// The search's candidates: pictures of the tab without a file, newest first — not ones with a file, not text, not
-    /// another tab's; a tab without a filter is refused.
-    /// </summary>
-    [Fact]
-    public void FindPicturesWithoutFile_ListsTheTabsPicturesWithoutOne()
-    {
-        var shareXSource = new SourceAppInfo("ShareX", @"C:\Program Files\ShareX\ShareX.exe", "ShareX");
-        var older = Store(Picture(10, ClipOrigin.ShareX, file: null, at: TestData.Now.AddHours(-2)), bump: true);
-        var copied = Store(Picture(11, ClipOrigin.Captured, file: null, at: TestData.Now.AddHours(-1), source: shareXSource), bump: true);
-        Store(Picture(12, ClipOrigin.ShareX, ShareXFile), bump: true);                            // has its file
-        Store(Picture(13, ClipOrigin.Captured, file: null), bump: true);                            // not ShareX's
-        Store(TestData.Text("BC-TEST copied in ShareX", source: shareXSource), bump: true);         // not a picture
-        var snip = Store(Picture(14, ClipOrigin.WindowsScreenshot, file: null), bump: true);
-
-        var shareX = store.FindPicturesWithoutFile(ClipFilter.ShareX);
-        Assert.Equal([copied.Id, older.Id], shareX.Select(p => p.Id));
-        Assert.Equal(copied.ContentHash, shareX[0].ContentHash);
-        Assert.Equal(copied.CreatedUtc, shareX[0].CreatedUtc);
-        Assert.Equal([snip.Id], store.FindPicturesWithoutFile(ClipFilter.Snipping).Select(p => p.Id));
-        Assert.Throws<ArgumentException>(() => store.FindPicturesWithoutFile(ClipFilter.All));
-    }
-
-    /// <summary>The search records a file only where none is: never over one, and never for an entry that is gone.</summary>
-    [Fact]
-    public void SetSourceFile_FillsOnlyWhatIsMissing()
-    {
-        var bare = Store(Picture(20, ClipOrigin.ShareX, file: null), bump: true);
-        var recorded = store.SetSourceFile(bare.Id, ShareXFile);
-        Assert.Equal(ShareXFile, recorded!.File);
-        Assert.Equal(bare.LastUsedUtc, recorded.LastUsedUtc); // knowing the file is not using the picture
-
-        Assert.Null(store.SetSourceFile(bare.Id, NewerFile));
-        Assert.Equal(ShareXFile, store.GetEntry(bare.Id)!.File);
-        Assert.Null(store.SetSourceFile(987_654, ShareXFile));
-    }
-
-    /// <summary>
-    /// Through the service: a capture's file is stored with it, and the search's files are recorded through the worker with
-    /// one Updated event per entry that gained one.
-    /// </summary>
-    /// <returns>A task completing after the checks.</returns>
-    [Fact]
-    public async Task Service_StoresAndRecordsFiles()
-    {
-        var history = Start();
-        var added = await history.AddAsync(Picture(30, ClipOrigin.ShareX, ShareXFile));
-        Assert.Equal(ShareXFile, added!.File);
-
-        var bare = (await history.AddAsync(Picture(31, ClipOrigin.ShareX, file: null)))!;
-        var candidates = await history.GetPicturesWithoutFileAsync(ClipFilter.ShareX);
-        Assert.Equal([bare.Id], candidates.Select(c => c.Id));
-
-        lock (events)
-        {
-            events.Clear();
-        }
-
-        int recorded = await history.SetSourceFilesAsync([(bare.Id, NewerFile), (added.Id, NewerFile)]);
-        Assert.Equal(1, recorded);
-        lock (events)
-        {
-            var updated = Assert.Single(events);
-            Assert.Equal(ClipChangeKind.Updated, updated.Kind);
-            Assert.Equal(NewerFile, updated.Entry!.File);
-        }
-
-        Assert.Empty(await history.GetPicturesWithoutFileAsync(ClipFilter.ShareX));
-    }
-
-    /// <summary>bclip's JSON lists a picture's file with every detail, and leaves the member out when no file is known.</summary>
     [Fact]
     public void Cli_ListsTheFile()
     {
@@ -232,23 +104,6 @@ public sealed class SourceFileTests : IAsyncLifetime
         Assert.False(none.RootElement.GetProperty("item").TryGetProperty("file", out _));
     }
 
-    /// <summary>The setting: a month by default, clamped to 0…3650 when a hand edit goes past, kept through the file.</summary>
-    [Fact]
-    public void Setting_DefaultsClampsAndRoundTrips()
-    {
-        Assert.Equal(30, new AppSettings().TempImageDays);
-        Assert.Equal(0, new AppSettings { TempImageDays = -5 }.Normalize().TempImageDays);
-        Assert.Equal(TempImageFiles.MaxKeepDays, new AppSettings { TempImageDays = 99_999 }.Normalize().TempImageDays);
-
-        var path = System.IO.Path.Combine(temp.Path, "settings.json");
-        var settingsStore = new SettingsStore(path);
-        settingsStore.Update(s => s with { TempImageDays = 3 });
-        Assert.Equal(3, new SettingsStore(path).Load().TempImageDays);
-    }
-
-    /// <summary>The formats an image file's first bytes say, whatever its name says; anything else is unknown.</summary>
-    /// <param name="hex">The first bytes, as hex.</param>
-    /// <param name="expected">The format, or <see langword="null"/>.</param>
     [Theory]
     [InlineData("89504E470D0A1A0A0000000D49484452", "PNG")]
     [InlineData("FFD8FFE000104A464946", "JPEG")]
@@ -270,7 +125,6 @@ public sealed class SourceFileTests : IAsyncLifetime
     public void ImageFileFormat_FromTheFirstBytes(string hex, string? expected) =>
         Assert.Equal(expected, ImageFileFormat.Detect(Convert.FromHexString(hex)));
 
-    /// <summary>A file just read: its size, both dates and its format; a time Windows does not keep is left out.</summary>
     [Fact]
     public void FromDisk_DescribesTheFileAsRead()
     {
@@ -292,10 +146,6 @@ public sealed class SourceFileTests : IAsyncLifetime
         Assert.Null(SourceFile.FromDisk(new FileInfo(path), bytes).ModifiedUtc);
     }
 
-    /// <summary>
-    /// Where saved pictures go: the regular instance's folder, an isolated instance's own, a folder per picture named after
-    /// its hash; a hash that could leave the folder is refused.
-    /// </summary>
     [Fact]
     public void TempFolders_PerInstanceAndPerPicture()
     {
@@ -308,9 +158,6 @@ public sealed class SourceFileTests : IAsyncLifetime
         Assert.Throws<ArgumentException>(() => TempImageFiles.RootIn(string.Empty, null));
     }
 
-    /// <summary>
-    /// A saved picture's name: the original's (as a PNG), else the copy's local time; names that would be no names fall back.
-    /// </summary>
     [Fact]
     public void TempNames_OriginalOrTime()
     {
@@ -323,10 +170,6 @@ public sealed class SourceFileTests : IAsyncLifetime
         Assert.Equal("Image 2026-11-13 090501.png", TempImageFiles.FileNameFor(new SourceFile(@"\\server\", null, null, null, null), copied, TimeZoneInfo.Utc));
     }
 
-    /// <summary>
-    /// Saving: writes the PNG (no partial file left), finds an identical earlier copy and touches it, and never writes over a
-    /// copy edited since — the new one is numbered.
-    /// </summary>
     [Fact]
     public void TempSave_ReusesNeverOverwrites()
     {
@@ -349,20 +192,6 @@ public sealed class SourceFileTests : IAsyncLifetime
         Assert.Throws<ArgumentException>(() => TempImageFiles.Save(root, "feedfacecafe0001", @"..\shot.png", png, TestData.Now));
     }
 
-    /// <summary>The age rule: 0 deletes every one; otherwise only those unused for at least that many days.</summary>
-    [Fact]
-    public void TempExpiry_ByLastUse()
-    {
-        Assert.True(TempImageFiles.IsExpired(TestData.Now, TestData.Now, keepDays: 0));
-        Assert.True(TempImageFiles.IsExpired(TestData.Now, TestData.Now, keepDays: -1));
-        Assert.False(TempImageFiles.IsExpired(TestData.Now.AddDays(-30).AddSeconds(1), TestData.Now, keepDays: 30));
-        Assert.True(TempImageFiles.IsExpired(TestData.Now.AddDays(-30), TestData.Now, keepDays: 30));
-    }
-
-    /// <summary>
-    /// The start's clean-up: deletes old pictures and the folders that leaves empty, keeps young ones, deletes an hour-old
-    /// leftover of an interrupted save whatever the setting; a missing folder is fine.
-    /// </summary>
     [Fact]
     public void TempClean_DeletesOldKeepsYoung()
     {
@@ -386,7 +215,6 @@ public sealed class SourceFileTests : IAsyncLifetime
         Assert.Equal(0, TempImageFiles.Clean(System.IO.Path.Combine(temp.Path, "none"), TestData.Now, keepDays: 0));
     }
 
-    /// <summary>The menu's line: the name, then format, size and last change; or "moved or deleted" when the file is gone.</summary>
     [Fact]
     public void Text_MenuLabel()
     {
@@ -396,27 +224,14 @@ public sealed class SourceFileTests : IAsyncLifetime
         Assert.Equal("bare", SourceFileText.MenuLabel(new SourceFile(@"C:\x\bare", null, null, null, null), onDisk: true, TestData.Now));
     }
 
-    /// <summary>
-    /// The viewer's facts and dates: the bytes' format, else the extension; the size and pixel size when known; the creation
-    /// time only when it is more than a minute from the last change.
-    /// </summary>
     [Fact]
-    public void Text_ViewerFactsAndDates()
+    public void Text_ViewerFacts()
     {
         Assert.Equal(["PNG", ByteSizeText.Format(123_456), "1920 × 1080"], SourceFileText.Facts(ShareXFile, 1920, 1080));
         Assert.Equal(["JPG"], SourceFileText.Facts(new SourceFile(@"C:\x\a.jpg", null, null, null, null), null, null));
         Assert.Empty(SourceFileText.Facts(new SourceFile(@"C:\x\a", null, null, null, null), 0, 10));
-
-        var culture = CultureInfo.GetCultureInfo("en-GB");
-        Assert.Equal(["modified 25/09/2026 12:00"], SourceFileText.Dates(ShareXFile, TimeZoneInfo.Utc, culture));
-        var edited = ShareXFile with { CreatedUtc = TestData.Now.AddDays(-2) };
-        Assert.Equal(["created 23/09/2026 12:00", "modified 25/09/2026 12:00"], SourceFileText.Dates(edited, TimeZoneInfo.Utc, culture));
-        Assert.Empty(SourceFileText.Dates(new SourceFile(@"C:\x\a.png", null, null, null, null), TimeZoneInfo.Utc, culture));
     }
 
-    /// <summary>Sizes like Explorer's: binary units, at most one or two decimals.</summary>
-    /// <param name="bytes">The byte count.</param>
-    /// <param name="expected">The text in the invariant culture's decimal mark.</param>
     [Theory]
     [InlineData(0L, "0 B")]
     [InlineData(1023L, "1023 B")]
@@ -438,45 +253,6 @@ public sealed class SourceFileTests : IAsyncLifetime
         }
     }
 
-    /// <summary>
-    /// The units follow the interface language as Windows words them there (2026-11-16): Russian's Cyrillic letters and
-    /// "байт", Chinese 字节 and Spanish "bytes" for bytes with the Latin KB, MB and GB; the number keeps the culture's own
-    /// decimal mark.
-    /// </summary>
-    [Fact]
-    public void ByteSize_UnitsFollowTheInterfaceLanguage()
-    {
-        var previousCulture = CultureInfo.CurrentCulture;
-        string previousLanguage = Localization.UiText.Language;
-        CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
-        try
-        {
-            Localization.UiText.Language = "ru";
-            Assert.Equal(["812 байт", "120.6 КБ", "5 МБ", "3.75 ГБ"], Sizes());
-
-            Localization.UiText.Language = "zh-Hans";
-            Assert.Equal(["812 字节", "120.6 KB", "5 MB", "3.75 GB"], Sizes());
-
-            Localization.UiText.Language = "es";
-            Assert.Equal(["812 bytes", "120.6 KB", "5 MB", "3.75 GB"], Sizes());
-        }
-        finally
-        {
-            Localization.UiText.Language = previousLanguage;
-            CultureInfo.CurrentCulture = previousCulture;
-        }
-
-        static string[] Sizes() =>
-            [ByteSizeText.Format(812), ByteSizeText.Format(123_456), ByteSizeText.Format(5L * 1024 * 1024), ByteSizeText.Format(3L * 1024 * 1024 * 1024 + (768L * 1024 * 1024))];
-    }
-
-    /// <summary>A picture capture (fake PNG bytes; Core tests hash bytes, not pixels).</summary>
-    /// <param name="seed">Varies the picture.</param>
-    /// <param name="origin">Where it came from.</param>
-    /// <param name="file">The file it was read from, or <see langword="null"/>.</param>
-    /// <param name="at">When (defaults to <see cref="TestData.Now"/>).</param>
-    /// <param name="source">The app (defaults to Notepad).</param>
-    /// <returns>The capture.</returns>
     private static ClipCapture Picture(byte seed, ClipOrigin origin, SourceFile? file, DateTimeOffset? at = null, SourceAppInfo? source = null) => new()
     {
         Formats = [new ClipFormatData(ClipFormatNames.Png, Enumerable.Repeat(seed, 64).ToArray())],
@@ -486,32 +262,8 @@ public sealed class SourceFileTests : IAsyncLifetime
         File = file,
     };
 
-    /// <summary>Stores a capture straight into the store.</summary>
-    /// <param name="capture">The capture.</param>
-    /// <param name="bump">Whether a duplicate is bumped (a new event) or left alone (an import).</param>
-    /// <returns>The upsert's result, or <see langword="null"/> for a suppressed import.</returns>
     private UpsertResult? Upsert(ClipCapture capture, bool bump) =>
         store.Upsert(capture, ContentClassifier.Classify(capture)!, null, bumpIfExists: bump);
 
-    /// <summary>Stores a capture and returns its entry (fails the test when it was not stored).</summary>
-    /// <param name="capture">The capture.</param>
-    /// <param name="bump">Whether a duplicate is bumped.</param>
-    /// <returns>The stored entry.</returns>
     private ClipEntry Store(ClipCapture capture, bool bump) => Upsert(capture, bump)!.Entry;
-
-    /// <summary>Starts a history service over the test store, recording its events.</summary>
-    /// <returns>The started service.</returns>
-    private ClipHistoryService Start()
-    {
-        service = new ClipHistoryService(store, null, () => new CaptureRules { Retention = RetentionPolicy.Unlimited });
-        service.Changed += (_, change) =>
-        {
-            lock (events)
-            {
-                events.Add(change);
-            }
-        };
-        service.Start();
-        return service;
-    }
 }

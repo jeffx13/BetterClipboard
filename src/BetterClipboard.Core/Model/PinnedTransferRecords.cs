@@ -19,10 +19,10 @@ public sealed record PinnedClipRecord(
     byte[]? Thumbnail,
     int PathCount,
     string? SourceTitle,
-    CardTitle? Title,
+    string? Title,
     IReadOnlyList<ClipFormatData> Formats,
     IReadOnlyList<string> GroupNames);
 
 public sealed record PinnedExport(IReadOnlyList<PinnedGroupRecord> Groups, IReadOnlyList<PinnedClipRecord> Clips);
 
-public sealed record PinnedImportResult(int Added, int Skipped, int GroupsCreated, int Updated = 0);
+public sealed record PinnedImportResult(int Added, int Skipped, int Updated = 0);

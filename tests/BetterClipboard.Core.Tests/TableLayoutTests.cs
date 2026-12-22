@@ -4,27 +4,15 @@ using BetterClipboard.Core.TextView;
 
 namespace BetterClipboard.Core.Tests;
 
-/// <summary>
-/// Tests for how the text viewer lays out a Markdown table (<see cref="RtfWriter"/>): columns fitted into the text width,
-/// cells wrapped inside their own column, wide characters counted as two, and columns standing at tab stops. The owner's
-/// report (2026-11-20): "this table seems overflowing to other columns rather than more height per row or more with per
-/// column".
-/// </summary>
 public sealed class TableLayoutTests
 {
-    /// <summary>The style at 100 %, without a text width: tables keep their natural widths.</summary>
-    private static readonly TextViewStyle Unbounded = TextViewStyle.Default("Cascadia Mono");
+    private static readonly TextViewStyle Unbounded = new("Cascadia Mono", "Cascadia Mono", 13, 13);
 
-    /// <summary>
-    /// The owner's table, in BC-TEST words: short phases, long goals, and a column whose header is far wider than its
-    /// values ("Computes option profit" over "No" and "Yes").
-    /// </summary>
     private const string Roadmap =
         "| Phase | Goal | Computes option profit |\n|---|---|---|\n" +
         "| P0 | BC-TEST foundations: pick rule, offline trade replay, score, full cost table | No |\n" +
         "| P1 | BC-TEST live paper trading with the same rules | Yes |";
 
-    /// <summary>The cases of <see cref="FitColumns_CutsTheWidestColumnsToOneLevel"/>: natural widths, the budget, the widths.</summary>
     public static TheoryData<int[], int, int[]> LevelCases => new()
     {
         { [5, 70, 22], 200, [5, 70, 22] },          // fits: natural widths
@@ -39,21 +27,14 @@ public sealed class TableLayoutTests
     };
 
     /// <summary>
-    /// The water level: a table that fits keeps its natural widths; otherwise the columns narrower than one common width keep
-    /// theirs, the wider ones are cut to it, what is left goes to the cut ones left to right, and nothing goes below 6.
+    /// Columns narrower than one common width keep theirs, the wider ones are cut to it, what is left goes to the cut ones from the
+    /// left, and none goes below 6.
     /// </summary>
-    /// <param name="natural">The columns' natural widths.</param>
-    /// <param name="budget">The characters a line may take.</param>
-    /// <param name="expected">The widths.</param>
     [Theory]
     [MemberData(nameof(LevelCases))]
     public void FitColumns_CutsTheWidestColumnsToOneLevel(int[] natural, int budget, int[] expected) =>
         Assert.Equal(expected, RtfWriter.FitColumns(natural, budget));
 
-    /// <summary>
-    /// The data first: a column keeps at least its data's width (its header wraps instead), what is left raises the columns
-    /// toward their natural widths; when even the data does not fit, the data's widths are cut by one level.
-    /// </summary>
     [Fact]
     public void FitColumnsToData_WrapsHeadersBeforeData()
     {
@@ -69,12 +50,6 @@ public sealed class TableLayoutTests
         Assert.Throws<ArgumentException>(() => RtfWriter.FitColumnsToData([5, 6], [5], 10));
     }
 
-    /// <summary>
-    /// 2,000 random tables and budgets: no width above its natural width or below its floor; when the floors fit, the
-    /// line takes at most the budget, and exactly the budget when the table was cut; the cut columns differ by at most one
-    /// character, and no column kept whole is wider than a cut one (the water level). The data-first layout keeps every
-    /// column at least as wide as its data whenever the data fits.
-    /// </summary>
     [Fact]
     public void FitColumns_RandomTablesFitTheirBudget()
     {
@@ -104,8 +79,8 @@ public sealed class TableLayoutTests
             else if (floorsFit)
             {
                 Assert.True(widths.Sum() + gaps == budget, label);
-                // A column one character above the level is made whole by the characters left over, so it may stand one
-                // above a cut column that got none of them.
+                // A column one character above the level is made whole by the characters left over, so it may stand one above a
+                // cut column that got none of them.
                 var cut = Enumerable.Range(0, count).Where(c => widths[c] < natural[c]).Select(c => widths[c]).ToArray();
                 Assert.True(cut.Max() - cut.Min() <= 1, label);
                 Assert.All(Enumerable.Range(0, count).Where(c => widths[c] == natural[c]), c => Assert.True(widths[c] <= cut.Max() + 1, label));
@@ -128,7 +103,6 @@ public sealed class TableLayoutTests
         }
     }
 
-    /// <summary>The cases of <see cref="WrapCell_BreaksBetweenWords"/>: a cell's text, the column's width, its lines.</summary>
     public static TheoryData<string, int, string[]> WrapCases => new()
     {
         { "Foundations: pick rule, offline trade replay, score, full cost table", 20, ["Foundations: pick", "rule, offline trade", "replay, score, full", "cost table"] },
@@ -146,19 +120,11 @@ public sealed class TableLayoutTests
         { "e\u0301e\u0301e\u0301", 2, ["e\u0301e\u0301", "e\u0301"] }, // a letter and its accent stay together
     };
 
-    /// <summary>
-    /// A cell wraps at the last blank that fits, keeps its own line breaks, cuts a word wider than its column, counts a wide
-    /// character as two, and never splits a letter from its accent.
-    /// </summary>
-    /// <param name="text">The cell's text.</param>
-    /// <param name="width">The column's width.</param>
-    /// <param name="expected">The lines.</param>
     [Theory]
     [MemberData(nameof(WrapCases))]
     public void WrapCell_BreaksBetweenWords(string text, int width, string[] expected) =>
         Assert.Equal(expected, RtfWriter.WrapCell(text, width));
 
-    /// <summary>The cases of <see cref="CellWidth_CountsWideAndZeroWidthCharacters"/>: a text and its width in characters.</summary>
     public static TheoryData<string, int> WidthCases => new()
     {
         { string.Empty, 0 },
@@ -177,18 +143,12 @@ public sealed class TableLayoutTests
         { "─│", 2 },                // box drawing is in the code font
     };
 
-    /// <summary>A text's width counts wide characters as two, format characters and accents as none, everything else as one.</summary>
-    /// <param name="text">The text.</param>
-    /// <param name="expected">Its width.</param>
     [Theory]
     [MemberData(nameof(WidthCases))]
     public void CellWidth_CountsWideAndZeroWidthCharacters(string text, int expected) =>
         Assert.Equal(expected, RtfWriter.CellWidth(text));
 
-    /// <summary>
-    /// A lone surrogate (half of a pair, as a cut-off copy can hold) counts as one character, drawn as a box, and wraps
-    /// like one. A case of its own: theory data must round-trip through text, which a lone surrogate does not.
-    /// </summary>
+    /// <summary>A case of its own: theory data must round-trip through text, which a lone surrogate does not.</summary>
     [Fact]
     public void CellWidth_LoneSurrogateIsOneCharacter()
     {
@@ -197,12 +157,7 @@ public sealed class TableLayoutTests
         Assert.Equal(["ab", "\uD800c"], RtfWriter.WrapCell("ab\uD800c", 2));
     }
 
-    /// <summary>
-    /// The owner's table in a box of 50 characters (405 DIPs: 8 DIPs a character, and 1 % left free): wrapping the header leaves the goals
-    /// 33 characters, so the table takes 8 lines where cutting the widest columns evenly took 9. Every column stands at a
-    /// stop: 7 characters (56 DIPs, 840 twips) and 42 characters (336 DIPs, 5,040 twips) from the margin. A row that wraps
-    /// gets a gap of 4 DIPs after it (60 twips), the last row the table's 8 (120 twips).
-    /// </summary>
+    /// <summary>Wrapping the header leaves the goals 33 characters: 8 lines, where cutting the widest columns evenly takes 9.</summary>
     [Fact]
     public void Roadmap_InA50CharacterBox_WrapsTheHeaderAndTheGoals()
     {
@@ -218,10 +173,7 @@ public sealed class TableLayoutTests
         Assert.Contains(@"\pard\tx840\tx5040\sa120\f1\fs20", rtf, StringComparison.Ordinal);
     }
 
-    /// <summary>
-    /// The same table in a box of 90 characters (728 DIPs): cutting the goals to 59 characters keeps the header on one line and takes 4
-    /// lines, where wrapping the header first would take 6, so the goals are cut.
-    /// </summary>
+    /// <summary>Cutting the goals keeps the header on one line and takes 4 lines; wrapping the header first would take 6.</summary>
     [Fact]
     public void Roadmap_InA90CharacterBox_CutsTheGoals()
     {
@@ -234,10 +186,6 @@ public sealed class TableLayoutTests
             text);
     }
 
-    /// <summary>
-    /// Without a text width (the viewer's Wrap off) every column keeps its natural width and every row is one line; the
-    /// rows of a table that does not wrap get no gap between them.
-    /// </summary>
     [Fact]
     public void Roadmap_WithoutAWidth_KeepsNaturalWidths()
     {
@@ -251,25 +199,17 @@ public sealed class TableLayoutTests
         Assert.DoesNotContain(@"\sa60", rtf, StringComparison.Ordinal);
     }
 
-    /// <summary>
-    /// A width is in DIPs, so a larger text size fits fewer characters into the same box: at 200 % the 400 DIPs hold 25
-    /// characters of 15.6 DIPs (26-DIP text, which RTF rounds to 19.5 points), with 1 % left free.
-    /// </summary>
+    /// <summary>At 200 % the 400 DIPs hold 25 characters of 15.6 DIPs, because RTF rounds 26 DIPs to 19.5 points; 1 % stays free.</summary>
     [Fact]
     public void TextWidth_IsKeptBySizeAndFitsFewerCharactersAtALargerSize()
     {
-        var style = (Unbounded with { TextWidth = 400 }).Scaled(2);
+        var style = Unbounded with { TextWidth = 400, ProseSize = 26, CodeSize = 26 };
         Assert.Equal(400, style.TextWidth);
         var text = TextViewRenderingTests.RtfText(Draw(Roadmap, style));
         Assert.StartsWith("Phase\tGoal\tComputes\n\t\toption\n\t\tprofit\n─────\t────────\t────────\nP0\tBC-TEST\tNo\n", text, StringComparison.Ordinal);
     }
 
-    /// <summary>
-    /// A measured advance sets the tab stops and the fit: Consolas, 1,126 of 2,048 units an em, draws a 13⅓-DIP character
-    /// 7.33 DIPs wide, so the owner's table in 400 DIPs gets 54 characters (with 1 % left free) where 0.6 em gave 49, and
-    /// its columns stand 7 and 32 characters from the margin: 770 and 3,519 twips. The goals take 23 characters and wrap;
-    /// wrapping the header first would take as many lines, so the header stays whole.
-    /// </summary>
+    /// <summary>Consolas draws a 13⅓-DIP character 7.33 DIPs wide, so 400 DIPs hold 54 characters, with 1 % left free.</summary>
     [Fact]
     public void CodeAdvance_SetsTheStopsAndTheFit()
     {
@@ -288,12 +228,6 @@ public sealed class TableLayoutTests
         Assert.Contains(@"\pard\tx360\sa0", Draw("| A | Bee |\n|---|---|\n| 1 | 2 |", Unbounded with { CodeAdvanceEm = double.NaN }), StringComparison.Ordinal);
     }
 
-    /// <summary>
-    /// A table in a quote is fitted into what its indentation leaves: of 372 DIPs the quote takes 18, and the 354 left hold
-    /// 43 whole characters (8 DIPs each, 1 % left free), 41 of them for the cells after the gap, so the values get 38 and
-    /// "seven" goes to the next line; at the margin the same box holds 46 (44 for the cells), and the values' 41 take
-    /// "seven" too.
-    /// </summary>
     [Fact]
     public void QuotedTable_IsFittedRightOfItsIndentation()
     {
@@ -309,10 +243,7 @@ public sealed class TableLayoutTests
             atTheMargin);
     }
 
-    /// <summary>
-    /// A cell's own line break (a <c>&lt;br&gt;</c>) starts a new line in its column, and a tab in a cell is a blank (it
-    /// would jump to the next column's stop).
-    /// </summary>
+    /// <summary>A tab would jump to the next column's stop.</summary>
     [Fact]
     public void Cells_KeepTheirLineBreaks_AndLoseTabs()
     {
@@ -320,10 +251,6 @@ public sealed class TableLayoutTests
         Assert.Equal("A\tB\n───\t───\none\tx y\ntwo", text);
     }
 
-    /// <summary>
-    /// RichEdit keeps 32 tab stops a paragraph: a table of 34 columns is laid out with blanks instead, each column padded to
-    /// its width and the gap.
-    /// </summary>
     [Fact]
     public void TableOfMoreColumnsThanStops_UsesBlanks()
     {
@@ -341,12 +268,6 @@ public sealed class TableLayoutTests
         Assert.StartsWith("x   yyy  x   yyy  ", lines[2], StringComparison.Ordinal);
     }
 
-    /// <summary>
-    /// 1,000 random tables (words of Latin, Chinese, Japanese and emoji, accents, empty cells, line breaks, words too long
-    /// for any column) in random boxes: no piece of a line is wider than its column (the widths read off the rule), unless it
-    /// is one grapheme; the line fits the box whenever the narrowest columns do; and every character of every cell is drawn,
-    /// none lost and none added.
-    /// </summary>
     [Fact]
     public void RandomTables_NeverOverflowAColumnOrLoseACharacter()
     {
@@ -379,8 +300,7 @@ public sealed class TableLayoutTests
             // At most this many characters: the writer leaves 1 % of the width free besides.
             double width = random.Next(40, 1400);
             int budget = (int)Math.Floor(width / 8.0);
-            var view = TextViewRendering.Create(TextViewSource.Create(markdown.ToString(), cancellationToken: token), TextLanguage.Markdown, formatted: true, token);
-            Assert.True(view.HasTables);
+            var view = new TextViewRendering(markdown.ToString(), token);
             var lines = TextViewRenderingTests.RtfText(view.ToRtf(SyntaxPalette.Dark, Unbounded with { TextWidth = width }, token)).Split('\n');
             string label = $"round {round}, {width} DIPs: {markdown}";
 
@@ -412,27 +332,9 @@ public sealed class TableLayoutTests
         }
     }
 
-    /// <summary>A Markdown view knows whether it holds a table, also inside a quote; a code view never does.</summary>
-    [Fact]
-    public void HasTables_FindsTablesAtAnyDepth()
-    {
-        static TextViewRendering View(string text, bool formatted = true) =>
-            TextViewRendering.Create(TextViewSource.Create(text), TextLanguage.Markdown, formatted);
-
-        Assert.True(View("| a |\n|---|\n| 1 |").HasTables);
-        Assert.True(View("> > | a |\n> > |---|\n> > | 1 |").HasTables);
-        Assert.False(View("# BC-TEST\n\n- one\n> quoted").HasTables);
-        Assert.False(View("| a |\n|---|\n| 1 |", formatted: false).HasTables);
-    }
-
-    /// <summary>Draws Markdown as the viewer does: parsed with its layout kept, written with the given style.</summary>
-    /// <param name="markdown">The Markdown.</param>
-    /// <param name="style">The style (its text width included).</param>
-    /// <returns>The RTF.</returns>
     private static string Draw(string markdown, TextViewStyle style)
     {
         var token = TestContext.Current.CancellationToken;
-        var view = TextViewRendering.Create(TextViewSource.Create(markdown, cancellationToken: token), TextLanguage.Markdown, formatted: true, token);
-        return view.ToRtf(SyntaxPalette.Dark, style, token);
+        return new TextViewRendering(markdown, token).ToRtf(SyntaxPalette.Dark, style, token);
     }
 }

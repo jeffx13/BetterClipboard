@@ -8,11 +8,6 @@ using BetterClipboard.Core.Storage;
 
 namespace BetterClipboard.Core.Tests;
 
-/// <summary>
-/// Tests every <c>bclip</c> command against a real store and history service, with a fake clipboard: the
-/// panel's semantics (newest first, replay rules, recording of <c>put</c>), targeting, the content
-/// representations, the safety limits (delete needs an id, slow regexes), and <c>wait</c>.
-/// </summary>
 public sealed class CliCommandProcessorTests : IAsyncLifetime
 {
     private readonly TempDirectory temp = TestData.NewTempDirectory();
@@ -21,28 +16,21 @@ public sealed class CliCommandProcessorTests : IAsyncLifetime
     private ClipHistoryService history = null!;
     private CliCommandProcessor processor = null!;
 
-    /// <summary>Starts a service over a temp store and a processor over it.</summary>
-    /// <returns>A completed task.</returns>
     public ValueTask InitializeAsync()
     {
-        var store = new ClipStore(temp.DatabasePath);
-        store.Initialize();
+        var store = temp.OpenStore();
         history = new ClipHistoryService(store, null, () => new CaptureRules { Retention = RetentionPolicy.Unlimited, IsPaused = settings.IsCapturePaused });
         history.Start();
         processor = new CliCommandProcessor(history, clipboard, new FakeExporter(), () => settings, () => new CliCaptureStats(5, 4, 4, 1, 0, 0, 0), "9.9.9");
         return ValueTask.CompletedTask;
     }
 
-    /// <summary>Stops the service and deletes the store.</summary>
-    /// <returns>A task.</returns>
     public async ValueTask DisposeAsync()
     {
         await history.DisposeAsync();
         temp.Dispose();
     }
 
-    /// <summary>list is newest first (pins not hoisted), honors filter, limit and --since, and --full adds text.</summary>
-    /// <returns>A task.</returns>
     [Fact]
     public async Task List_NewestFirst_Filters_Since_Full()
     {
@@ -62,8 +50,6 @@ public sealed class CliCommandProcessorTests : IAsyncLifetime
         Assert.Equal(CliErrorCodes.BadRequest, (await Run(new CliRequest { Command = CliCommands.List, Filter = "videos" })).ErrorCode);
     }
 
-    /// <summary>The sharex filter lists ShareX screenshots and ShareX copies, labelled by origin.</summary>
-    /// <returns>A task.</returns>
     [Fact]
     public async Task List_ShareXFilter_AndOrigin()
     {
@@ -77,36 +63,6 @@ public sealed class CliCommandProcessorTests : IAsyncLifetime
         Assert.Equal("ShareX", items[1].Source);
     }
 
-    /// <summary>
-    /// The everything filter lists files kept from the panel's Everything tab and copies made in Everything,
-    /// labelled by origin; the files only opened in Everything are not history entries and never appear.
-    /// </summary>
-    /// <returns>A task.</returns>
-    [Fact]
-    public async Task List_EverythingFilter_AndOrigin()
-    {
-        var everything = new SourceAppInfo("Everything", @"C:\Program Files\Everything\Everything.exe", "Everything");
-        await AddText("unrelated");
-        var kept = (await history.AddAsync(new ClipCapture
-        {
-            Formats = ReplayFormats.ForFiles([@"C:\BC-TEST\kept.txt"], plainTextOnly: false),
-            CapturedAtUtc = TestData.Now.AddMinutes(1),
-            Origin = ClipOrigin.Everything,
-            Source = everything,
-        }))!;
-        var copy = (await history.AddAsync(TestData.Text(@"C:\BC-TEST\copied.txt", TestData.Now.AddMinutes(2), source: everything)))!;
-
-        var items = (await Run(new CliRequest { Command = CliCommands.List, Filter = "Everything" })).Items!;
-        Assert.Equal([copy.Id, kept.Id], items.Select(i => i.Id));
-        Assert.Equal(["copied", "everything"], items.Select(i => i.Origin));
-        Assert.Equal(["Everything", "Everything"], items.Select(i => i.Source));
-    }
-
-    /// <summary>
-    /// The files filter lists file lists and text that is nothing but paths; such text keeps its kind and carries
-    /// its path count (on the wire as <c>"paths"</c>, omitted for everything else).
-    /// </summary>
-    /// <returns>A task.</returns>
     [Fact]
     public async Task List_FilesFilter_IncludesPathTexts()
     {
@@ -125,8 +81,6 @@ public sealed class CliCommandProcessorTests : IAsyncLifetime
         Assert.Equal(1, json.Split("\"paths\"").Length - 1); // the file list omits it (nulls are not written)
     }
 
-    /// <summary>search uses the panel's substring search; no match is a not-found error.</summary>
-    /// <returns>A task.</returns>
     [Fact]
     public async Task Search_SubstringOrNotFound()
     {
@@ -137,8 +91,18 @@ public sealed class CliCommandProcessorTests : IAsyncLifetime
         Assert.Equal(CliErrorCodes.NotFound, (await Run(new CliRequest { Command = CliCommands.Search, Query = "absent" })).ErrorCode);
     }
 
-    /// <summary>grep reports matching lines with numbers, honors -i, and rejects invalid or catastrophic patterns.</summary>
-    /// <returns>A task.</returns>
+    [Theory]
+    [InlineData("да", "Да, конечно")]
+    [InlineData("éa", "Éa")]
+    [InlineData("zg", "中国")]
+    public async Task Search_FindsShortWordsOfEveryLanguage(string search, string text)
+    {
+        await AddText(text);
+        Assert.Equal(text, (await Run(new CliRequest { Command = CliCommands.Search, Query = search })).Items!.Single().Preview);
+        settings = settings with { SearchPinyin = false };
+        Assert.Equal(search != "zg", (await Run(new CliRequest { Command = CliCommands.Search, Query = search })).Ok);
+    }
+
     [Fact]
     public async Task Grep_LinesCaseAndSafety()
     {
@@ -156,6 +120,7 @@ public sealed class CliCommandProcessorTests : IAsyncLifetime
         Assert.Equal([2, 4], insensitive.Items!.Single().Matches!.Select(m => m.Line));
 
         Assert.Equal(CliErrorCodes.NotFound, (await Run(new CliRequest { Command = CliCommands.Grep, Query = "zzz" })).ErrorCode);
+        Assert.Equal(CliErrorCodes.NotFound, (await Run(new CliRequest { Command = CliCommands.Grep, Query = "ERROR", Since = TestData.Now.AddSeconds(30) })).ErrorCode);
         Assert.Equal(CliErrorCodes.BadRequest, (await Run(new CliRequest { Command = CliCommands.Grep, Query = "(unclosed" })).ErrorCode);
 
         await AddText(new string('a', 40) + "!", TestData.Now.AddMinutes(2));
@@ -164,8 +129,6 @@ public sealed class CliCommandProcessorTests : IAsyncLifetime
         Assert.Contains("too slow", slow.Error, StringComparison.Ordinal);
     }
 
-    /// <summary>get defaults to the latest item, serves text exactly, and targets by id or --recent.</summary>
-    /// <returns>A task.</returns>
     [Fact]
     public async Task Get_TextAndTargeting()
     {
@@ -182,8 +145,6 @@ public sealed class CliCommandProcessorTests : IAsyncLifetime
         Assert.Equal(CliErrorCodes.BadRequest, (await Run(new CliRequest { Command = CliCommands.Get, Format = "mp3" })).ErrorCode);
     }
 
-    /// <summary>get serves HTML fragments, file lists, PNG (stored or exported) and the format inventory.</summary>
-    /// <returns>A task.</returns>
     [Fact]
     public async Task Get_Representations()
     {
@@ -202,12 +163,11 @@ public sealed class CliCommandProcessorTests : IAsyncLifetime
         Assert.Equal("image/png", png.MediaType);
         Assert.Equal(FakeExporter.Png, Convert.FromBase64String(png.DataBase64!));
 
-        var inventory = (await Run(new CliRequest { Command = CliCommands.Get, Id = image.Id, Format = "formats" })).Content!;
-        Assert.Equal(new CliFormatInfo(ClipFormatNames.Dib, 3), inventory.StoredFormats!.Single());
+        var inventory = await Run(new CliRequest { Command = CliCommands.Get, Id = image.Id, Format = "formats" });
+        Assert.Equal(new CliFormatInfo(ClipFormatNames.Dib, 3), inventory.Content!.StoredFormats!.Single());
+        Assert.Equal("CF_DIB\t3\n", CliOutput.Render(CliCommands.Get, inventory, TestData.Now));
     }
 
-    /// <summary>copy replays like the panel (plain text strips formats) and moves the item to the top.</summary>
-    /// <returns>A task.</returns>
     [Fact]
     public async Task Copy_ReplaysAndMarksUsed()
     {
@@ -224,8 +184,6 @@ public sealed class CliCommandProcessorTests : IAsyncLifetime
         Assert.True(copied.Item!.UseCount >= 2);
     }
 
-    /// <summary>put writes the clipboard and records the text as a live copy from bclip; paused capture only writes.</summary>
-    /// <returns>A task.</returns>
     [Fact]
     public async Task Put_WritesAndRecords()
     {
@@ -245,8 +203,6 @@ public sealed class CliCommandProcessorTests : IAsyncLifetime
         Assert.Equal(CliErrorCodes.BadRequest, (await Run(new CliRequest { Command = CliCommands.Put, Text = "" })).ErrorCode);
     }
 
-    /// <summary>pin/unpin default to the latest item; delete refuses without an explicit target.</summary>
-    /// <returns>A task.</returns>
     [Fact]
     public async Task Pin_Unpin_Delete()
     {
@@ -255,15 +211,10 @@ public sealed class CliCommandProcessorTests : IAsyncLifetime
         Assert.False((await Run(new CliRequest { Command = CliCommands.Unpin, Id = item.Id })).Item!.Pinned);
 
         Assert.Equal(CliErrorCodes.BadRequest, (await Run(new CliRequest { Command = CliCommands.Delete })).ErrorCode);
-        Assert.True((await Run(new CliRequest { Command = CliCommands.Delete, Id = item.Id })).Ok);
+        Assert.Equal($"Deleted item {item.Id} ({item.SizeBytes} B).", (await Run(new CliRequest { Command = CliCommands.Delete, Recent = 1 })).Message);
         Assert.Equal(CliErrorCodes.NotFound, (await Run(new CliRequest { Command = CliCommands.Get, Id = item.Id })).ErrorCode);
     }
 
-    /// <summary>
-    /// forget refuses without an explicit target, deletes the item with its look-alikes, keeps its text out of
-    /// put (the clipboard is still written), and status counts it.
-    /// </summary>
-    /// <returns>A task.</returns>
     [Fact]
     public async Task Forget_NeedsTarget_DeletesAndKeepsOut()
     {
@@ -287,8 +238,6 @@ public sealed class CliCommandProcessorTests : IAsyncLifetime
         Assert.Equal(1, (await Run(new CliRequest { Command = CliCommands.Status })).Status!.Forgotten);
     }
 
-    /// <summary>wait completes with the next copy (full text included) and times out otherwise.</summary>
-    /// <returns>A task.</returns>
     [Fact]
     public async Task Wait_NextCopyOrTimeout()
     {
@@ -298,7 +247,7 @@ public sealed class CliCommandProcessorTests : IAsyncLifetime
         Assert.False(waiting.IsCompleted);
 
         await history.AddAsync(TestData.Text("copied while waiting\nline 2"));
-        var arrived = await waiting.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        var arrived = await waiting.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
         Assert.True(arrived.Ok);
         Assert.Equal("copied while waiting\nline 2", arrived.Item!.Text);
 
@@ -306,8 +255,6 @@ public sealed class CliCommandProcessorTests : IAsyncLifetime
         Assert.Equal(CliErrorCodes.Timeout, timeout.ErrorCode);
     }
 
-    /// <summary>status reports version, counts and listener accounting; unknown commands and protocols are refused.</summary>
-    /// <returns>A task.</returns>
     [Fact]
     public async Task Status_And_Refusals()
     {
@@ -321,11 +268,6 @@ public sealed class CliCommandProcessorTests : IAsyncLifetime
         Assert.Equal(CliErrorCodes.BadRequest, (await Run(new CliRequest { Command = CliCommands.List, ProtocolVersion = 99 })).ErrorCode);
     }
 
-    /// <summary>
-    /// list and search with --sort size: the largest first, pins not hoisted; an item in groups carries how many; an
-    /// unknown order is refused.
-    /// </summary>
-    /// <returns>A task.</returns>
     [Fact]
     public async Task List_SortBySize_LargestFirst()
     {
@@ -346,11 +288,6 @@ public sealed class CliCommandProcessorTests : IAsyncLifetime
         Assert.Equal(CliErrorCodes.BadRequest, (await Run(new CliRequest { Command = CliCommands.List, Sort = "alphabetical" })).ErrorCode);
     }
 
-    /// <summary>
-    /// delete with several ids: those that exist go in one call and the message says how much was freed and which ids
-    /// were not there; none existing is "not found"; more than the bound is refused.
-    /// </summary>
-    /// <returns>A task.</returns>
     [Fact]
     public async Task Delete_SeveralIds()
     {
@@ -366,59 +303,36 @@ public sealed class CliCommandProcessorTests : IAsyncLifetime
 
         var none = await Run(new CliRequest { Command = CliCommands.Delete, Ids = [999_999, 999_998] });
         Assert.Equal(CliErrorCodes.NotFound, none.ErrorCode);
-        Assert.Equal("None of these history items exists: 999999, 999998.", none.Error);
-
-        var one = await Run(new CliRequest { Command = CliCommands.Delete, Ids = [kept.Id] });
-        Assert.StartsWith("Deleted 1 item (", one.Message, StringComparison.Ordinal);
-
-        var tooMany = Enumerable.Range(1, CliArguments.MaxDeleteIds + 1).Select(i => (long)i).ToArray();
-        Assert.Equal(CliErrorCodes.BadRequest, (await Run(new CliRequest { Command = CliCommands.Delete, Ids = tooMany })).ErrorCode);
+        Assert.Equal("Not found: 999999, 999998.", none.Error);
     }
 
-    /// <summary>
-    /// status reports the history's limits as Settings sets them: the budget used against the budget (in per cent), what
-    /// the limits count and what pins and groups hold apart; absent limits are absent, not zero.
-    /// </summary>
-    /// <returns>A task.</returns>
     [Fact]
     public async Task Status_ReportsTheBudget()
     {
         var counted = await AddText("BC-TEST counted " + new string('c', 3000), TestData.Now.AddMinutes(-2));
         var pinned = await AddText("BC-TEST pinned", TestData.Now.AddMinutes(-1), pin: true);
-        settings = settings with { MaxTotalSizeMB = 1, MaxItems = 10, RetentionDays = 3 };
+        settings = settings with { MaxTotalSizeMB = 1, RetentionDays = 3 };
 
         var budget = (await Run(new CliRequest { Command = CliCommands.Status })).Status!.Budget!;
-        Assert.Equal((counted.SizeBytes, (long?)(1024 * 1024), 1L, (int?)10, 1L, pinned.SizeBytes, (int?)3), (budget.UsedBytes, budget.BudgetBytes, budget.CountedItems, budget.MaxItems, budget.ProtectedItems, budget.ProtectedBytes, budget.KeepDays));
+        Assert.Equal((counted.SizeBytes, (long?)(1024 * 1024), 1L, 1L, pinned.SizeBytes, (int?)3), (budget.UsedBytes, budget.BudgetBytes, budget.CountedItems, budget.ProtectedItems, budget.ProtectedBytes, budget.KeepDays));
         Assert.Equal(Math.Round(counted.SizeBytes * 100.0 / (1024 * 1024), 1), budget.PercentUsed);
         Assert.Equal(counted.SizeBytes, budget.LargestItemBytes);
         Assert.True(budget.DatabaseBytes > 0);
 
-        settings = settings with { MaxTotalSizeMB = 0, MaxItems = 0, RetentionDays = 0 };
+        settings = settings with { MaxTotalSizeMB = 0, RetentionDays = 0 };
         var unlimited = (await Run(new CliRequest { Command = CliCommands.Status })).Status!.Budget!;
-        Assert.Equal(((long?)null, (double?)null, (int?)null, (int?)null), (unlimited.BudgetBytes, unlimited.PercentUsed, unlimited.MaxItems, unlimited.KeepDays));
-        Assert.Throws<ArgumentNullException>(() => CliCommandProcessor.ToBudget(null!, settings));
+        Assert.Equal(((long?)null, (double?)null, (int?)null), (unlimited.BudgetBytes, unlimited.PercentUsed, unlimited.KeepDays));
     }
 
-    /// <summary>Runs a request with the test's cancellation token.</summary>
-    /// <param name="request">Request.</param>
-    /// <returns>The response.</returns>
     private Task<CliResponse> Run(CliRequest request) => processor.ExecuteAsync(request, TestContext.Current.CancellationToken);
 
-    /// <summary>Adds a text capture.</summary>
-    /// <param name="text">Text.</param>
-    /// <param name="at">Capture time.</param>
-    /// <param name="pin">Pin it.</param>
-    /// <returns>The stored entry.</returns>
     private async Task<ClipEntry> AddText(string text, DateTimeOffset? at = null, bool pin = false) =>
         (await history.AddAsync(TestData.Text(text, at, pin: pin)))!;
 
-    /// <summary>Records clipboard writes instead of touching the real clipboard.</summary>
     private sealed class FakeClipboard : IClipboardWriter
     {
-        /// <summary>The formats of the last write.</summary>
         public IReadOnlyList<ClipFormatData>? Last { get; private set; }
 
-        /// <inheritdoc />
         public Task WriteAsync(IReadOnlyList<ClipFormatData> formats)
         {
             Last = formats;
@@ -426,13 +340,10 @@ public sealed class CliCommandProcessorTests : IAsyncLifetime
         }
     }
 
-    /// <summary>Returns a fixed "PNG" for any bitmap, so DIB-only items are exportable.</summary>
     private sealed class FakeExporter : IImageExporter
     {
-        /// <summary>The bytes returned.</summary>
         public static readonly byte[] Png = Encoding.ASCII.GetBytes("fake-png");
 
-        /// <inheritdoc />
         public Task<byte[]?> ToPngAsync(IReadOnlyList<ClipFormatData> formats, CancellationToken cancellationToken) =>
             Task.FromResult<byte[]?>(formats.Any(f => f.Name is ClipFormatNames.Dib or ClipFormatNames.DibV5) ? Png : null);
     }

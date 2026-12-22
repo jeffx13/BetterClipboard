@@ -1,114 +1,39 @@
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using BetterClipboard.Core.Cli;
 using BetterClipboard.Core.Diagnostics;
 using BetterClipboard.Core.Model;
+using BetterClipboard.Windows.Diagnostics;
 using BetterClipboard.Windows.Interop;
 using static BetterClipboard.Windows.Interop.NativeMethods;
 
 namespace BetterClipboard.Windows.Clipboard;
 
-/// <summary>
-/// Capture accounting since <see cref="ClipboardMonitor.Start()"/> — the evidence behind "did we miss a copy?".
-/// </summary>
-/// <remarks>
-/// Once no notification is pending, every notification is accounted exactly once:
-/// <c>Notifications == Read + SelfWrites + LockedOut − Recovered + Superseded</c>.
-/// </remarks>
-/// <param name="Notifications">Change notifications received (one per producer clipboard session).</param>
-/// <param name="Read">Clipboard states read (captured, or skipped as private/empty), watchdog recoveries included.</param>
-/// <param name="Captured">States raised as <see cref="ClipboardMonitor.Captured"/>.</param>
-/// <param name="Superseded">
-/// Changes replaced by a newer change before they could be read — the only way a copy can be lost. A
-/// producer that updates one copy in stages (formats added in a second session) also lands here without
-/// losing anything, so this is an upper bound on losses, not a count of them.
-/// </param>
-/// <param name="SelfWrites">
-/// Notifications caused by our own <see cref="ClipboardMonitor.WriteAsync"/>, or by another program changing what it wrote
-/// without emptying the clipboard (ignored on purpose: the content is still ours).
-/// </param>
-/// <param name="LockedOut">
-/// Changes given up because another application kept the clipboard open for <see cref="ClipboardMonitor.MaxLockWait"/>
-/// (10 s; half a second until 2026-11-14).
-/// </param>
-/// <param name="Recovered">Changes found by the watchdog without any notification (the listener had silently stopped); each one re-registers the listener.</param>
+/// <summary>Shows whether a copy was missed.</summary>
+/// <param name="LockedOut">Given up because another program kept the clipboard open.</param>
 public readonly record struct ClipboardMonitorStatistics(
     long Notifications, long Read, long Captured, long Superseded, long SelfWrites, long LockedOut, long Recovered);
 
 /// <summary>
-/// Watches the system clipboard (<c>AddClipboardFormatListener</c>) and turns every change into a
-/// <see cref="ClipCapture"/>; also writes history items back to the clipboard for pasting.
+/// Turns every change of the clipboard into a capture and writes items back for pasting. When another program holds the clipboard,
+/// it waits: until the next change it still holds that copy.
 /// </summary>
-/// <remarks>
-/// <para>
-/// <b>Mechanism — the same one Win+V uses.</b> Windows' clipboard-history service (cbdhsvc), WinRT's
-/// <c>Clipboard.ContentChanged</c> and Chromium's web <c>clipboardchange</c> event all sit on this
-/// listener: an event per change, no polling. There is no user-mode API that hands out a snapshot of
-/// <i>every</i> clipboard state — every consumer reads the clipboard <i>after</i> being told it changed.
-/// The legacy viewer chain (<c>SetClipboardViewer</c>/<c>WM_DRAWCLIPBOARD</c>) is often believed to be
-/// synchronous with the producer; measured on Windows 11 build 26200 it is not (the producer's
-/// <c>CloseClipboard</c> returned in 0.01 ms while the viewer slept 150 ms), and in a 40-copy zero-delay
-/// burst both mechanisms received 40 notifications yet read only 2 distinct states. The chain is also
-/// fragile (a crashed member cuts off everyone after it), so it is not used. Details: CLAUDE.md.
-/// </para>
-/// <para>
-/// <b>Minimizing the miss window.</b> What can be done is shrinking the time between a change and the read:
-/// the change is read <b>immediately</b> in the notification handler (no debounce — the earlier 60 ms
-/// debounce silently merged any two copies made within 60 ms), on a thread running at
-/// <see cref="ThreadPriority.AboveNormal"/> so it wakes promptly under load, and every notification is
-/// accounted for in <see cref="Statistics"/> so a miss is visible instead of silent. Producers that update
-/// one copy in stages are harmless: each stage carries the same text, hashes to the same entry, and the
-/// history's "latest copy wins" merge keeps the final, complete set of formats.
-/// </para>
-/// <para>
-/// <b>Retry.</b> If another consumer holds the clipboard open when we try to read, capture is retried on a
-/// 10 ms timer 50 times (~0.5 s), then every 100 ms until <see cref="MaxLockWait"/> (10 s) has passed since the
-/// first failed attempt. Timers, not sleeps, keep the message loop responsive, and a newer notification cancels the
-/// retry and reads the newest state at once. The slow phase exists because Windows' own clipboard history service
-/// (<c>cbdhsvc</c>, an OLE <c>CLIPBRDWNDCLASS</c> window in <c>svchost</c>) sometimes holds the clipboard longer than
-/// half a second: until 2026-11-14 the retry gave up there, and the owner's PC lost 7 copies in 16 days ("Clipboard
-/// stayed locked … not captured"). Nothing is lost by waiting longer: while a change is pending the clipboard still
-/// holds exactly it, and a newer copy ends the wait anyway.
-/// </para>
-/// <para>
-/// <b>Watchdog.</b> Every 2 s the monitor compares <c>GetClipboardSequenceNumber</c> (no clipboard access,
-/// essentially free) with the last state it handled. A change that stays unhandled for a whole period with
-/// no notification means the listener stopped delivering; the watchdog captures it, re-registers the
-/// listener and logs a warning. <c>WM_TIMER</c> is only generated when no posted message is waiting, so a
-/// queued notification always wins the race.
-/// </para>
-/// <para>
-/// <b>Echo suppression.</b> After <see cref="WriteAsync"/> the clipboard sequence number is remembered; the
-/// update notification caused by our own write carries that number and is ignored, so pasting from
-/// history does not re-capture the item with BetterClipboard as its source app. A later change that leaves
-/// this monitor's window the clipboard's owner is ignored too: only our own write makes it the owner, so such
-/// a change did not empty the clipboard and the content is still ours. File Explorer's rename box changes the
-/// clipboard that way at every paste into it.
-/// </para>
-/// <para>
-/// <b>Threading.</b> Runs on its own STA message-window thread. <see cref="Captured"/> is raised on that
-/// thread — subscribers must only enqueue (see <c>ClipHistoryService.TryEnqueueCapture</c>) and return,
-/// because a slow handler widens the miss window for the next copy.
-/// </para>
-/// </remarks>
 public sealed class ClipboardMonitor : IDisposable, IClipboardWriter
 {
     private const nuint RetryTimerId = 1;
     private const nuint WatchdogTimerId = 2;
 
-    /// <summary>The fast retries' pace: a consumer that reads quickly is waited for in 10 ms steps.</summary>
     private const uint RetryMilliseconds = 10;
 
-    /// <summary>How many fast retries come first (~0.5 s); every later one waits <see cref="SlowRetryMilliseconds"/>.</summary>
     private const int FastOpenAttempts = 50;
 
-    /// <summary>
-    /// The slow retries' pace, once the clipboard has been held for half a second: a consumer that slow is busy for a
-    /// while (a large or delay-rendered copy), and asking 10 times a second costs nothing.
-    /// </summary>
     private const uint SlowRetryMilliseconds = 100;
 
     private const uint DefaultWatchdogMilliseconds = 2000;
+
+    /// <summary>Remote desktops and other clipboard tools hold the clipboard for a second at times, and a paste must not be lost then.</summary>
+    private static readonly TimeSpan WriteDeadline = TimeSpan.FromSeconds(2);
 
     private readonly Func<CaptureOptions> optionsProvider;
     private readonly SourceAppResolver resolver;
@@ -118,19 +43,14 @@ public sealed class ClipboardMonitor : IDisposable, IClipboardWriter
     private uint selfWriteSequence;
     private int openAttempts;
 
-    /// <summary><see cref="TimeProvider.GetTimestamp"/> of the first failed open for the change being read.</summary>
     private long lockWaitStarted;
 
-    /// <summary>The window that held the clipboard at the latest failed open (for the log; 0 = unknown).</summary>
     private nint lastHolder;
 
-    /// <summary>Reads that succeeded only after the fast retries (the clipboard was held for over ~0.5 s).</summary>
     private long lateReadCount;
 
-    /// <summary>Notifications received whose state has not been settled yet (read, skipped or given up).</summary>
     private int pendingNotifications;
 
-    /// <summary>An unhandled sequence number the watchdog saw on its previous tick (0 = none).</summary>
     private uint watchdogSuspect;
 
     // Statistics: written on the monitor thread only, read from any thread through Interlocked.
@@ -142,31 +62,20 @@ public sealed class ClipboardMonitor : IDisposable, IClipboardWriter
     private long lockedOutCount;
     private long recoveredCount;
 
-    /// <summary>
-    /// Producer attribution snapshotted when the update notification arrived. Resolving later (after a
-    /// retry) is wrong for short-lived producers: a script that copies and exits takes its owner window
-    /// with it, and the foreground fallback would then name whatever is in front by then (often us).
-    /// </summary>
-    private SourceAppInfo? pendingSource;
+    /// <summary>Asked when the change is announced: a script that copies and ends is gone at a later try.</summary>
+    private SourceProcess? pendingSource;
 
-    /// <summary>
-    /// Creates a monitor. Nothing happens until <see cref="Start()"/>.
-    /// </summary>
-    /// <param name="optionsProvider">Returns the current capture options; called on the monitor thread per capture.</param>
-    /// <param name="resolver">Resolves the producing application.</param>
-    /// <param name="time">Clock for capture timestamps; defaults to the system clock.</param>
-    /// <exception cref="ArgumentNullException">A required argument is <see langword="null"/>.</exception>
     public ClipboardMonitor(Func<CaptureOptions> optionsProvider, SourceAppResolver resolver, TimeProvider? time = null)
     {
-        this.optionsProvider = optionsProvider ?? throw new ArgumentNullException(nameof(optionsProvider));
-        this.resolver = resolver ?? throw new ArgumentNullException(nameof(resolver));
+        this.optionsProvider = optionsProvider;
+        this.resolver = resolver;
         this.time = time ?? TimeProvider.System;
     }
 
-    /// <summary>Raised on the monitor thread for every recordable clipboard change.</summary>
     public event EventHandler<ClipCapture>? Captured;
 
-    /// <summary>A consistent-enough snapshot of the capture accounting (each counter is read atomically).</summary>
+    public event EventHandler<DateTimeOffset>? Seen;
+
     public ClipboardMonitorStatistics Statistics => new(
         Interlocked.Read(ref notificationCount),
         Interlocked.Read(ref readCount),
@@ -176,56 +85,17 @@ public sealed class ClipboardMonitor : IDisposable, IClipboardWriter
         Interlocked.Read(ref lockedOutCount),
         Interlocked.Read(ref recoveredCount));
 
-    /// <summary>
-    /// Tests only: a desktop in a private window station for the monitor thread, so tests exercise the real
-    /// Win32 clipboard without touching the user's clipboard or Win+V history. Forces an MTA thread (see
-    /// <see cref="MessageWindowThread"/>); production leaves it 0.
-    /// </summary>
+    /// <summary>For tests: a clipboard of its own, away from the user's.</summary>
     internal nint IsolatedDesktop { get; init; }
 
-    /// <summary>Tests only: watchdog period (production: 2 s).</summary>
     internal uint WatchdogMilliseconds { get; init; } = DefaultWatchdogMilliseconds;
 
-    /// <summary>
-    /// How long a change is waited for while another application keeps the clipboard open, counted from the first failed
-    /// attempt, before it is given up (<see cref="ClipboardMonitorStatistics.LockedOut"/>). Tests shorten it.
-    /// </summary>
     internal TimeSpan MaxLockWait { get; init; } = TimeSpan.FromSeconds(10);
 
-    /// <summary>
-    /// Tests only: reads that succeeded only after the fast retries, i.e. the clipboard was held for over ~0.5 s. Each
-    /// one was a lost copy before the slow retries existed.
-    /// </summary>
+    /// <summary>Copies that would have been lost without the slow tries.</summary>
     internal long LateReads => Interlocked.Read(ref lateReadCount);
 
-    /// <summary>
-    /// The clipboard sequence number of the last state this monitor handled (read, skipped, or its own write): what a
-    /// silent restart hands to the next process (CLAUDE.md §2.46), so it can tell whether the clipboard changed in between.
-    /// </summary>
-    /// <remarks>Written on the monitor thread, read from any thread; a 32-bit read never tears.</remarks>
-    public uint LastHandledSequence => Volatile.Read(ref lastHandledSequence);
-
-    /// <summary>
-    /// Creates the listener window and subscribes to clipboard updates. The content present at start is
-    /// <b>not</b> captured (it was copied before we were watching; the Windows-history import covers it).
-    /// </summary>
-    /// <exception cref="Win32Exception">The listener window or subscription could not be created.</exception>
-    /// <exception cref="InvalidOperationException">Already started.</exception>
-    public void Start() => Start(previousSequence: null);
-
-    /// <summary>
-    /// Creates the listener window and subscribes to clipboard updates, taking over from a process that was watching until
-    /// a moment ago (the silent restart, CLAUDE.md §2.46): when the clipboard changed since <paramref name="previousSequence"/>,
-    /// that newest state is read at once, as if a notification had come. A copy made while neither process listened is
-    /// then still recorded; the states before it are gone, as they are for every reader of a fast series of copies (§1.9).
-    /// </summary>
-    /// <param name="previousSequence">
-    /// The old process's <see cref="LastHandledSequence"/>, or <see langword="null"/> for a plain start (the content present
-    /// at start is then not captured, as <see cref="Start()"/> says).
-    /// </param>
-    /// <exception cref="Win32Exception">The listener window or subscription could not be created.</exception>
-    /// <exception cref="InvalidOperationException">Already started.</exception>
-    public void Start(uint? previousSequence)
+    public void Start()
     {
         if (window is not null)
         {
@@ -239,41 +109,23 @@ public sealed class ClipboardMonitor : IDisposable, IClipboardWriter
         host.MessageHandler = OnMessage;
         host.InvokeAsync(() =>
         {
+            if (Headless.IsOn)
+            {
+                return;
+            }
+
             if (!AddClipboardFormatListener(host.Handle))
             {
                 throw new Win32Exception(Marshal.GetLastPInvokeError(), "AddClipboardFormatListener failed.");
             }
 
-            uint current = GetClipboardSequenceNumber();
-            lastHandledSequence = current;
+            lastHandledSequence = GetClipboardSequenceNumber();
             SetTimer(host.Handle, WatchdogTimerId, WatchdogMilliseconds, 0);
-
-            // Taking over from a process that stopped listening a moment ago: a change in between gets the same path as a
-            // live notification (posted, so it is read once this call has returned and the thread pumps again).
-            if (previousSequence is { } previous && previous != current)
-            {
-                lastHandledSequence = previous;
-                PostMessage(host.Handle, WM_CLIPBOARDUPDATE, 0, 0);
-            }
         }).GetAwaiter().GetResult();
     }
 
-    /// <summary>
-    /// Replaces the clipboard content with <paramref name="formats"/> (used to paste a history item).
-    /// </summary>
-    /// <remarks>
-    /// Runs on the monitor thread and may block it for up to ~0.3 s while another app holds the clipboard.
-    /// Formats are placed in list order (consumers treat earlier formats as more descriptive).
-    /// </remarks>
-    /// <param name="formats">Formats to place; privacy markers and GDI handle formats are skipped.</param>
-    /// <returns>A task completing once the clipboard is closed again.</returns>
-    /// <exception cref="InvalidOperationException">The monitor is not running.</exception>
-    /// <exception cref="IOException">The clipboard stayed locked by another application.</exception>
-    /// <exception cref="Win32Exception">Emptying the clipboard failed.</exception>
-    /// <exception cref="OutOfMemoryException">A global memory block could not be allocated.</exception>
     public Task WriteAsync(IReadOnlyList<ClipFormatData> formats)
     {
-        ArgumentNullException.ThrowIfNull(formats);
         var host = window ?? throw new InvalidOperationException("The clipboard monitor is not running.");
         return host.InvokeAsync(() => { WriteCore(host.Handle, formats, expectedSequence: null); });
     }
@@ -284,7 +136,6 @@ public sealed class ClipboardMonitor : IDisposable, IClipboardWriter
         return host.InvokeAsync(() => WriteCore(host.Handle, formats, expectedSequence));
     }
 
-    /// <summary>Unsubscribes and destroys the listener window.</summary>
     public void Dispose()
     {
         var host = Interlocked.Exchange(ref window, null);
@@ -302,23 +153,14 @@ public sealed class ClipboardMonitor : IDisposable, IClipboardWriter
         host.Dispose();
     }
 
-    /// <summary>
-    /// Tests only: silently unsubscribes the listener (as if Windows had stopped delivering), so the
-    /// watchdog's recovery can be verified.
-    /// </summary>
-    /// <returns>A task completing once unsubscribed.</returns>
-    /// <exception cref="InvalidOperationException">The monitor is not running.</exception>
+    /// <summary>For tests, as if Windows had stopped announcing changes.</summary>
     internal Task SimulateListenerLossAsync()
     {
         var host = window ?? throw new InvalidOperationException("The clipboard monitor is not running.");
         return host.InvokeAsync(() => RemoveClipboardFormatListener(host.Handle));
     }
 
-    /// <summary>Monitor-thread message handler.</summary>
-    /// <param name="msg">Message.</param>
-    /// <param name="wParam">Parameter.</param>
-    /// <param name="lParam">Parameter.</param>
-    /// <returns>0 when handled, otherwise <see langword="null"/>.</returns>
+    /// <returns>Null for a message that is not its own.</returns>
     private nint? OnMessage(uint msg, nint wParam, nint lParam)
     {
         var host = window;
@@ -332,9 +174,7 @@ public sealed class ClipboardMonitor : IDisposable, IClipboardWriter
             Interlocked.Increment(ref notificationCount);
             pendingNotifications++;
 
-            // Attribute now, while the producer's owner window (and process) still exist; the latest
-            // notification wins. GetClipboardOwner does not need the clipboard open.
-            pendingSource = ResolveSource();
+            pendingSource = FindSource();
 
             // A newer change makes a pending retry moot: read the newest state right now.
             KillTimer(host.Handle, RetryTimerId);
@@ -359,44 +199,35 @@ public sealed class ClipboardMonitor : IDisposable, IClipboardWriter
         return null;
     }
 
-    /// <summary>Reads the clipboard if it changed since the last capture and raises <see cref="Captured"/>.</summary>
-    /// <param name="hwnd">Listener window (clipboard opener).</param>
     private void CaptureNow(nint hwnd)
     {
         // Cheap pre-check without opening the clipboard.
         uint sequence = GetClipboardSequenceNumber();
         if (sequence == lastHandledSequence)
         {
-            // Every pending notification announced a state an earlier read had already overtaken (that
-            // read saw the newer content): nothing new to read, but those intermediate states are gone.
+            // These announced copies that a later one had already replaced.
             Interlocked.Add(ref supersededCount, pendingNotifications);
             pendingNotifications = 0;
             pendingSource = null;
             return;
         }
 
-        // Our own write, or a change to it that left this window the clipboard's owner. Only our own write makes this window
-        // the owner (EmptyClipboard gives the clipboard to the window that opened it), so a change that keeps it the owner
-        // did not empty the clipboard: another program touched or added to what BetterClipboard put there, and the content
-        // is still ours. File Explorer's rename box does that at every paste into it (one more sequence number, the same
-        // owner and formats; measured 2026-11-20, CLAUDE.md §2.59): read as a copy, the item just pasted came back as a
-        // copy "by BetterClipboard", counted twice. GetClipboardOwner needs no clipboard access.
+        // Only writing makes this window the owner of the clipboard, so while it is, the content is its own, even when another
+        // program has touched it since: Explorer does that when something is pasted into its box for renaming.
         if (sequence == selfWriteSequence || GetClipboardOwner() == hwnd)
         {
             lastHandledSequence = sequence;
             pendingSource = null;
             Settle(ref selfWriteCount);
+            Seen?.Invoke(this, time.GetUtcNow());
             return;
         }
 
-        // Prefer the attribution taken at notification time; resolving here (before opening, so the
-        // clipboard is never held while we query processes) is only the fallback.
-        var source = pendingSource ?? ResolveSource();
+        // Before opening, so that the clipboard is not held meanwhile.
+        var source = pendingSource ?? FindSource();
 
         if (!OpenClipboard(hwnd))
         {
-            // The first failure starts the clock. The holder is noted at every failure for the log; asking needs no
-            // clipboard access.
             if (openAttempts++ == 0)
             {
                 lockWaitStarted = time.GetTimestamp();
@@ -406,8 +237,7 @@ public sealed class ClipboardMonitor : IDisposable, IClipboardWriter
             var waited = time.GetElapsedTime(lockWaitStarted);
             if (waited < MaxLockWait)
             {
-                // Fast at first (most holders read for milliseconds), then slower: Windows' own clipboard history service
-                // sometimes holds the clipboard for seconds, and giving up after half a second lost those copies.
+                // Most hold it for milliseconds. Windows' own history sometimes takes seconds.
                 SetTimer(hwnd, RetryTimerId, openAttempts < FastOpenAttempts ? RetryMilliseconds : SlowRetryMilliseconds, 0);
             }
             else
@@ -429,10 +259,9 @@ public sealed class ClipboardMonitor : IDisposable, IClipboardWriter
         ClipboardReadResult result;
         try
         {
-            // Authoritative number: nobody can change the clipboard while we hold it open (delayed renders
-            // do not bump it), so this is exactly the state being read even if another change slipped in
-            // after the pre-check.
+            // Asked again now that nobody can change the clipboard, so they belong to exactly this content.
             sequence = GetClipboardSequenceNumber();
+            source = resolver.ProcessOf(GetClipboardOwner()) ?? source;
             result = ClipboardReader.Read(optionsProvider());
         }
         finally
@@ -444,16 +273,17 @@ public sealed class ClipboardMonitor : IDisposable, IClipboardWriter
         openAttempts = 0;
         pendingSource = null;
         Settle(ref readCount);
+        Seen?.Invoke(this, time.GetUtcNow());
         if (late)
         {
-            // Each of these was a lost copy before the slow retries: the log keeps how long the holder took (content-free).
+            // The log tells who keeps the clipboard so long that a copy is nearly lost.
             Interlocked.Increment(ref lateReadCount);
             AppLog.Info($"Clipboard change #{sequence} read after {lateMilliseconds} ms: {DescribeHolder(lastHolder)} kept the clipboard open until then.");
         }
 
         if (result.ExcludedByProducer)
         {
-            AppLog.Info($"Skipped a copy marked private by '{source?.ProcessName ?? "unknown"}'.");
+            AppLog.Info($"Skipped a copy marked private by '{source?.Name ?? "unknown"}'.");
             return;
         }
 
@@ -467,18 +297,14 @@ public sealed class ClipboardMonitor : IDisposable, IClipboardWriter
         {
             Formats = result.Formats,
             CapturedAtUtc = time.GetUtcNow(),
-            Source = source,
+            // Not before the content is read: the next copy may already be on its way.
+            Source = source is { } process ? resolver.Describe(process) : null,
             Origin = ClipOrigin.Captured,
             PlainTextOnly = result.PlainTextOnly,
             ClipboardSequence = sequence,
         });
     }
 
-    /// <summary>
-    /// Closes the books on the notifications received so far: the newest is accounted under
-    /// <paramref name="outcome"/>, every older one was overwritten before it could be read.
-    /// </summary>
-    /// <param name="outcome">Counter for what happened to the state just handled.</param>
     private void Settle(ref long outcome)
     {
         Interlocked.Increment(ref outcome);
@@ -490,8 +316,6 @@ public sealed class ClipboardMonitor : IDisposable, IClipboardWriter
         pendingNotifications = 0;
     }
 
-    /// <summary>Watchdog tick: recovers a change the listener never announced (monitor thread).</summary>
-    /// <param name="hwnd">Listener window.</param>
     private void CheckWatchdog(nint hwnd)
     {
         // A retry is in flight, so the listener demonstrably works; the retry settles that change.
@@ -510,8 +334,7 @@ public sealed class ClipboardMonitor : IDisposable, IClipboardWriter
 
         if (sequence != watchdogSuspect)
         {
-            // First sighting: a producer may still hold the clipboard open (EmptyClipboard bumps the
-            // number before CloseClipboard notifies), so give the listener one full period.
+            // The copying program may still hold the clipboard, so the announcement gets one more round.
             watchdogSuspect = sequence;
             return;
         }
@@ -525,30 +348,19 @@ public sealed class ClipboardMonitor : IDisposable, IClipboardWriter
             AppLog.Warn($"Re-registering the clipboard listener failed (error {Marshal.GetLastPInvokeError()}).");
         }
 
-        pendingSource = ResolveSource();
+        pendingSource = FindSource();
         openAttempts = 0;
         CaptureNow(hwnd);
     }
 
-    /// <summary>
-    /// Who made the current clipboard content: the process of the clipboard's owner window, or — for a copy without an
-    /// owner window — the foreground window's, unless that is BetterClipboard's own (see
-    /// <see cref="SourceAppResolver.ResolveForegroundGuess"/>).
-    /// </summary>
-    /// <returns>The source app, or <see langword="null"/> when it cannot be told (recorded as "Unknown app").</returns>
-    private SourceAppInfo? ResolveSource()
+    /// <returns>Null when nobody can tell.</returns>
+    private SourceProcess? FindSource()
     {
         nint owner = GetClipboardOwner();
-        return owner != 0 ? resolver.Resolve(owner) : resolver.ResolveForegroundGuess(GetForegroundWindow());
+        return owner != 0 ? resolver.ProcessOf(owner) : resolver.ForegroundGuess(GetForegroundWindow());
     }
 
-    /// <summary>
-    /// Names the window that kept the clipboard open, for the log: its handle, window class and process, never content.
-    /// Windows' clipboard history service is named as such: its OLE window (<c>CLIPBRDWNDCLASS</c>) lives in a
-    /// <c>svchost</c> and says nothing to someone reading the log.
-    /// </summary>
-    /// <param name="holder">The window <c>GetOpenClipboardWindow</c> reported, or 0.</param>
-    /// <returns>For example "window 0x40D96 (CLIPBRDWNDCLASS of svchost: Windows' clipboard history service)".</returns>
+    /// <summary>For the log; never the content.</summary>
     private unsafe string DescribeHolder(nint holder)
     {
         if (holder == 0)
@@ -560,7 +372,7 @@ public sealed class ClipboardMonitor : IDisposable, IClipboardWriter
         char* buffer = stackalloc char[128];
         int length = GetClassName(holder, buffer, 128);
         string windowClass = length > 0 ? new string(buffer, 0, length) : "a closed window";
-        string? process = resolver.Resolve(holder)?.ProcessName;
+        string? process = resolver.ProcessOf(holder)?.Name;
         string service = string.Equals(windowClass, "CLIPBRDWNDCLASS", StringComparison.Ordinal)
                          && string.Equals(process, "svchost", StringComparison.OrdinalIgnoreCase)
             ? ": Windows' clipboard history service"
@@ -568,20 +380,23 @@ public sealed class ClipboardMonitor : IDisposable, IClipboardWriter
         return $"window 0x{holder:X} ({windowClass}{(process is null ? string.Empty : " of " + process)}{service})";
     }
 
-    /// <summary>Places formats on the clipboard (monitor thread).</summary>
-    /// <param name="hwnd">Owner window for <c>EmptyClipboard</c>.</param>
-    /// <param name="formats">Formats in placement order.</param>
     private bool WriteCore(nint hwnd, IReadOnlyList<ClipFormatData> formats, uint? expectedSequence)
     {
-        bool opened = false;
-        for (int attempt = 0; attempt < 20 && !(opened = OpenClipboard(hwnd)); attempt++)
+        if (Headless.IsOn)
         {
-            Thread.Sleep(15);
+            Headless.Written = Headless.ClipboardIsHeld ? throw new IOException("Another program holds the clipboard.") : formats;
+            return true;
         }
 
-        if (!opened)
+        var waited = Stopwatch.StartNew();
+        while (!OpenClipboard(hwnd))
         {
-            throw new IOException($"The clipboard is locked by another application (window 0x{GetOpenClipboardWindow():X}).");
+            if (waited.Elapsed > WriteDeadline)
+            {
+                throw new IOException($"The clipboard is locked by {DescribeHolder(GetOpenClipboardWindow())}.");
+            }
+
+            Thread.Sleep(15);
         }
 
         try
@@ -625,9 +440,8 @@ public sealed class ClipboardMonitor : IDisposable, IClipboardWriter
             CloseClipboard();
         }
 
-        // After CloseClipboard, not before: closing bumps the number again (Windows adds its synthesized
-        // formats), and the notification for this write carries the final value. Our own notification is
-        // posted to this thread, so it cannot be handled before this assignment.
+        // After closing, because closing counts the number up once more. The announcement comes to this thread, so it cannot be
+        // handled before this line.
         selfWriteSequence = GetClipboardSequenceNumber();
         return true;
     }

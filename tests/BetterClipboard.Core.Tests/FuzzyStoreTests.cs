@@ -6,30 +6,18 @@ using BetterClipboard.Core.Storage;
 
 namespace BetterClipboard.Core.Tests;
 
-/// <summary>
-/// FUZZ through the store (CLAUDE.md §2.78): the history's and the prompt archive's queries find what the trigram index
-/// cannot, order the page by how well each row matched (both of the owner's orders), carry each row's quality, keep the
-/// query's slice, and agree across pages.
-/// </summary>
 public sealed class FuzzyStoreTests : IDisposable
 {
     private readonly TempDirectory temp = TestData.NewTempDirectory();
     private readonly ClipStore store;
 
-    /// <summary>Creates a fresh store per test.</summary>
     public FuzzyStoreTests()
     {
-        store = new ClipStore(temp.DatabasePath);
-        store.Initialize();
+        store = temp.OpenStore();
     }
 
-    /// <summary>Deletes the temp database.</summary>
     public void Dispose() => temp.Dispose();
 
-    /// <summary>
-    /// Accents, a British spelling, a camel-hump abbreviation and a joined word are found with their qualities, where the
-    /// classic search (the trigram index) finds nothing.
-    /// </summary>
     [Fact]
     public void Query_FindsWhatTheIndexCannot()
     {
@@ -50,11 +38,6 @@ public sealed class FuzzyStoreTests : IDisposable
         AssertSingle(foo, FuzzyExpect.Of(FuzzyMatcher.JoinedQuality, "foobar", "BC-TEST foo_bar baz", "foo_bar"), Fuzzy("foobar"));
     }
 
-    /// <summary>
-    /// Best matches first: found as typed, then close spellings; within each part the pinned first (when asked), then the
-    /// better step of quality (the card closest in length to the search: here the shortest, although the oldest), then the
-    /// newest.
-    /// </summary>
     [Fact]
     public void Query_BestMatchesFirst_ThenPins_ThenNewest()
     {
@@ -76,25 +59,6 @@ public sealed class FuzzyStoreTests : IDisposable
         Assert.Equal(FuzzyExpect.Of(FuzzyMatcher.OneTypoQuality, "invoice", "BC-TEST invoce sent", "invoce"), qualities[typoNew]);
     }
 
-    /// <summary>
-    /// One score from both (FUZZ's ↑): a close spelling from today comes before an exact hit from last month, never before an
-    /// exact hit from today; the parts' order keeps every exact hit first.
-    /// </summary>
-    [Fact]
-    public void Query_OneScoreFromBoth()
-    {
-        long exactLastMonth = Add("BC-TEST invoice old", TimeSpan.FromDays(-30));
-        long typoNow = Add("BC-TEST invoce new", TimeSpan.FromHours(-1));
-        long exactToday = Add("BC-TEST invoice today", TimeSpan.FromHours(-2));
-
-        Assert.Equal([exactToday, typoNow, exactLastMonth], Ids(Fuzzy("invoice", blend: true)));
-        Assert.Equal([exactToday, exactLastMonth, typoNow], Ids(Fuzzy("invoice")));
-    }
-
-    /// <summary>
-    /// A card is found by its title too, and a card retitled between two queries of the same search is matched again (the
-    /// remembered quality belongs to its old title).
-    /// </summary>
     [Fact]
     public void Query_FindsByTitle_AndSeesARetitledCard()
     {
@@ -102,7 +66,7 @@ public sealed class FuzzyStoreTests : IDisposable
         long invoice = Add("BC-TEST invoice", TimeSpan.FromMinutes(-2));
         Assert.Equal([invoice], Ids(Fuzzy("invoce")));
 
-        store.SetTitle(zebra, new CardTitle("Invoice for ACME", TitlePlace.Start, HidesSource: false));
+        store.SetTitle(zebra, "Invoice for ACME");
         var found = Fuzzy("invoce");
         Assert.Equal([zebra, invoice], Ids(found));
         Assert.Equal(
@@ -116,62 +80,6 @@ public sealed class FuzzyStoreTests : IDisposable
         Assert.Equal([invoice], Ids(Fuzzy("invoce")));
     }
 
-    /// <summary>
-    /// The panel's rule under FUZZ (<see cref="ClipQuery.TitleMatchesOnly"/>, CLAUDE.md §2.73): while a title matches, only
-    /// the cards whose titles match are listed, weighed and ranked by their titles alone and marked as found by their title;
-    /// once no title matches, the cards found by their text come back, unmarked. The two kinds of query keep their qualities
-    /// apart in either order: the history's memo of a search never holds a title's quality for a card whose text matched
-    /// better, nor the other way round.
-    /// </summary>
-    [Fact]
-    public void Query_TitlesOnly_RanksByTheTitleAlone()
-    {
-        // Its text matches as typed, its long title only by a close spelling.
-        long both = Add("BC-TEST invoce", TimeSpan.FromMinutes(-1));
-        long untitled = Add("BC-TEST invoice", TimeSpan.FromMinutes(-2));
-        // Its text matches nothing, its short title by a close spelling closer in length.
-        long titled = Add("BC-TEST zebra", TimeSpan.FromMinutes(-3));
-        store.SetTitle(both, new CardTitle("Invoices due and overdue soon", TitlePlace.Start, HidesSource: false));
-        store.SetTitle(titled, new CardTitle("Invoice", TitlePlace.Start, HidesSource: false));
-
-        var matcher = SearchMatcher.Create("invoce", SearchOptions.Fuzzy)!;
-        double bothText = matcher.Quality("BC-TEST invoce");
-        double bothTitle = matcher.Quality("Invoices due and overdue soon");
-        double titledTitle = matcher.Quality("Invoice");
-        Assert.True(bothText > titledTitle && titledTitle > bothTitle && bothTitle > 0);
-
-        // Titles first, then the whole history, then titles first again: each sees its own qualities.
-        for (int round = 0; round < 2; round++)
-        {
-            var byTitle = store.Query(FuzzyQuery("invoce") with { TitleMatchesOnly = true }, TestContext.Current.CancellationToken);
-            Assert.Equal([titled, both], Ids(byTitle));
-            Assert.Equal([titledTitle, bothTitle], byTitle.Select(e => e.SearchQuality));
-            Assert.All(byTitle, e => Assert.True(e.FoundByTitle));
-
-            if (round == 0)
-            {
-                var everything = Fuzzy("invoce");
-                Assert.Equal(both, everything[0].Id);
-                Assert.Equal(new[] { both, titled, untitled }.Order(), Ids(everything).Order());
-                Assert.Equal(bothText, everything[0].SearchQuality);
-                Assert.All(everything, e => Assert.False(e.FoundByTitle));
-            }
-        }
-
-        // No title holds the word: the card found by its text, unmarked, weighed as always.
-        var byText = Assert.Single(store.Query(FuzzyQuery("zebra") with { TitleMatchesOnly = true }, TestContext.Current.CancellationToken));
-        Assert.Equal(titled, byText.Id);
-        Assert.False(byText.FoundByTitle);
-        Assert.Equal(SearchMatcher.Create("zebra", SearchOptions.Fuzzy)!.Quality("BC-TEST zebra"), byText.SearchQuality);
-
-        // A cancelled search stops in the look at the titles, as a cancellation (SQLite carries only a message back).
-        using var cancelled = new CancellationTokenSource();
-        cancelled.Cancel();
-        Assert.Throws<OperationCanceledException>(() =>
-            store.Query(FuzzyQuery("invoce") with { TitleMatchesOnly = true }, cancelled.Token));
-    }
-
-    /// <summary>The pages of one search, read with the same ranking moment, add up to the whole list in the same order.</summary>
     [Fact]
     public void Query_PagesAgree()
     {
@@ -191,10 +99,6 @@ public sealed class FuzzyStoreTests : IDisposable
         Assert.Equal(whole, paged);
     }
 
-    /// <summary>
-    /// The query's slice still applies (tab, groups), whole word ("W") still applies at every level, and the largest-first
-    /// order of the command line is kept.
-    /// </summary>
     [Fact]
     public void Query_KeepsTheSlice_WholeWord_AndLargestFirst()
     {
@@ -208,7 +112,7 @@ public sealed class FuzzyStoreTests : IDisposable
 
         var group = store.CreateGroup("Work", Presentation.GroupIconCatalog.All[0].Glyph, TestData.Now);
         store.AddToGroup(login, group.Id, TestData.Now);
-        Assert.Equal([login], Ids(store.Query(FuzzyQuery("log") with { GroupIds = [group.Id] }, TestContext.Current.CancellationToken)));
+        Assert.Equal([login], Ids(store.Query(FuzzyQuery("log") with { GroupId = group.Id }, TestContext.Current.CancellationToken)));
 
         Assert.Equal(login, store.Query(FuzzyQuery("log") with { LargestFirst = true }, TestContext.Current.CancellationToken)[0].Id);
 
@@ -216,7 +120,6 @@ public sealed class FuzzyStoreTests : IDisposable
         Assert.Equal(3, store.Query(new ClipQuery(), TestContext.Current.CancellationToken).Count);
     }
 
-    /// <summary>A cancelled FUZZ scan comes back as a cancellation, not as SQLite's generic error.</summary>
     [Fact]
     public void Query_Cancelled_KeepsItsType()
     {
@@ -226,10 +129,6 @@ public sealed class FuzzyStoreTests : IDisposable
         Assert.Throws<OperationCanceledException>(() => store.Query(FuzzyQuery("invoice"), cancelled.Token));
     }
 
-    /// <summary>
-    /// The prompt archive: each text once, ordered best match first (by its newest send), with its quality; every send
-    /// (the command line's <c>--all</c>) in the same order.
-    /// </summary>
     [Fact]
     public void QueryPrompts_RanksAndCarriesTheQuality()
     {
@@ -239,7 +138,7 @@ public sealed class FuzzyStoreTests : IDisposable
             Claude("BC-TEST fix the invoice export", TestData.Now.AddMinutes(-30), "k3"),
             Claude("BC-TEST unrelated", TestData.Now, "k4")), long.MaxValue, writeCheckpoint: true, TestData.Now);
 
-        var query = new PromptQuery { SearchText = "invoice", SearchOptions = SearchOptions.Fuzzy, RankedAt = TestData.Now };
+        var query = new PromptQuery { SearchText = "invoice", SearchOptions = SearchOptions.Fuzzy };
         var distinct = store.QueryPrompts(query, includeText: false, CancellationToken.None);
         Assert.Equal(["BC-TEST fix the invoice export", "BC-TEST fix the invoce typo"], distinct.Select(p => p.Preview));
         Assert.Equal(
@@ -261,100 +160,29 @@ public sealed class FuzzyStoreTests : IDisposable
         Assert.Null(plain[0].SearchQuality);
     }
 
-    /// <summary>
-    /// The memo: a remembered quality is used while the stamp holds and computed again when it changes; keys from hashes are
-    /// their first 16 hex digits; stamps tell a missing text from an empty one.
-    /// </summary>
     [Fact]
-    public void Memo_RemembersByStamp()
+    public void Memo_ForgetsARowThatChanged()
     {
-        var memo = new FuzzyMemo("search");
-        int computed = 0;
-        Assert.Equal(0.5, memo.Get(1, 7, () => { computed++; return 0.5; }));
-        Assert.Equal(0.5, memo.Get(1, 7, () => { computed++; return 0.9; }));
-        Assert.Equal(1, computed);
-        Assert.Equal(0.9, memo.Get(1, 8, () => { computed++; return 0.9; }));
-        Assert.Equal(2, computed);
-        Assert.Equal(0.9, memo.QualityOf(1));
-        Assert.Null(memo.QualityOf(2));
-
-        var hash = ContentHasher.ForText("BC-TEST");
-        Assert.Equal(Convert.ToInt64(hash[..16], 16), FuzzyMemo.KeyOf(hash));
-        Assert.Equal(FuzzyMemo.KeyOf("not a hex hash!"), FuzzyMemo.KeyOf("not a hex hash!"));
-        Assert.NotEqual(FuzzyMemo.StampOf("a", null), FuzzyMemo.StampOf("a", string.Empty));
-        Assert.NotEqual(FuzzyMemo.StampOf("a", "x"), FuzzyMemo.StampOf("a", "y"));
-        Assert.Equal(FuzzyMemo.StampOf("a", "x"), FuzzyMemo.StampOf("a", "x"));
+        var memo = new SearchMemo("search");
+        long stamp = SearchMemo.StampOf("text", "title");
+        Assert.Equal(0.5, memo.Keep(1, stamp, 0.5));
+        Assert.Equal(0.5, memo.Known(1, SearchMemo.StampOf("text", "title")));
+        Assert.Null(memo.Known(1, SearchMemo.StampOf("text", "renamed")));
+        Assert.Null(memo.Known(1, SearchMemo.StampOf("edited", "title")));
+        Assert.Null(memo.Known(2, stamp));
     }
 
-    /// <summary>
-    /// The toggle's two members: off by default, also for a settings file from before FUZZ; each of its states written by
-    /// name and read back; normalizing keeps them (the panel, not the settings, turns ".*" off when both are on).
-    /// </summary>
-    [Fact]
-    public void Settings_OffByDefault_AndPersist()
-    {
-        var defaults = new Settings.AppSettings();
-        Assert.False(defaults.SearchFuzzy);
-        Assert.False(defaults.SearchFuzzyBlend);
-
-        var path = Path.Combine(temp.Path, "settings.json");
-        File.WriteAllText(path, "{ \"SearchUseRegex\": true, \"MaxItems\": 50 }");
-        var settings = new Settings.SettingsStore(path);
-        var loaded = settings.Load();
-        Assert.False(loaded.SearchFuzzy);
-        Assert.False(loaded.SearchFuzzyBlend);
-        Assert.True(loaded.SearchUseRegex);
-
-        settings.Update(s => s with { SearchFuzzy = true, SearchFuzzyBlend = true, SearchUseRegex = false });
-        var text = File.ReadAllText(path);
-        Assert.Contains("\"SearchFuzzy\": true", text);
-        Assert.Contains("\"SearchFuzzyBlend\": true", text);
-
-        var reloaded = new Settings.SettingsStore(path).Load().Normalize();
-        Assert.True(reloaded.SearchFuzzy);
-        Assert.True(reloaded.SearchFuzzyBlend);
-        Assert.False(reloaded.SearchUseRegex);
-
-        var both = new Settings.AppSettings { SearchFuzzy = true, SearchUseRegex = true }.Normalize();
-        Assert.True(both.SearchFuzzy);
-        Assert.True(both.SearchUseRegex);
-    }
-
-    /// <summary>Stores a live text copy at <see cref="TestData.Now"/> plus <paramref name="offset"/>.</summary>
-    /// <param name="text">The text.</param>
-    /// <param name="offset">Offset from <see cref="TestData.Now"/> (negative = older).</param>
-    /// <returns>The entry id.</returns>
     private long Add(string text, TimeSpan offset)
     {
         var capture = TestData.Text(text, TestData.Now + offset);
         return store.Upsert(capture, ContentClassifier.Classify(capture)!, null, bumpIfExists: true)!.Entry.Id;
     }
 
-    /// <summary>A FUZZ query ranked at <see cref="TestData.Now"/>.</summary>
-    /// <param name="search">The search.</param>
-    /// <param name="blend">FUZZ's ↑ (one score from both).</param>
-    /// <param name="pinnedFirst">Pinned entries first within each part.</param>
-    /// <returns>The query.</returns>
-    private static ClipQuery FuzzyQuery(string search, bool blend = false, bool pinnedFirst = true) => new()
-    {
-        SearchText = search,
-        SearchOptions = SearchOptions.Fuzzy | (blend ? SearchOptions.FuzzyBlend : SearchOptions.None),
-        PinnedFirst = pinnedFirst,
-        RankedAt = TestData.Now,
-    };
+    private static ClipQuery FuzzyQuery(string search, bool pinnedFirst = true) =>
+        new() { SearchText = search, SearchOptions = SearchOptions.Fuzzy, PinnedFirst = pinnedFirst };
 
-    /// <summary>Runs a FUZZ query over the whole history.</summary>
-    /// <param name="search">The search.</param>
-    /// <param name="blend">FUZZ's ↑.</param>
-    /// <param name="pinnedFirst">Pinned entries first within each part.</param>
-    /// <returns>The entries in the query's order.</returns>
-    private IReadOnlyList<ClipEntry> Fuzzy(string search, bool blend = false, bool pinnedFirst = true) =>
-        store.Query(FuzzyQuery(search, blend, pinnedFirst));
+    private IReadOnlyList<ClipEntry> Fuzzy(string search, bool pinnedFirst = true) => store.Query(FuzzyQuery(search, pinnedFirst));
 
-    /// <summary>Asserts that a search found exactly one entry, with a quality.</summary>
-    /// <param name="id">The entry expected.</param>
-    /// <param name="quality">Its quality.</param>
-    /// <param name="found">What the search found.</param>
     private static void AssertSingle(long id, double quality, IReadOnlyList<ClipEntry> found)
     {
         var entry = Assert.Single(found);
@@ -362,14 +190,8 @@ public sealed class FuzzyStoreTests : IDisposable
         Assert.Equal(quality, entry.SearchQuality);
     }
 
-    /// <summary>The entries' ids, in order.</summary>
-    /// <param name="entries">Entries.</param>
-    /// <returns>Their ids.</returns>
     private static long[] Ids(IReadOnlyList<ClipEntry> entries) => entries.Select(e => e.Id).ToArray();
 
-    /// <summary>A batch of Claude Code prompts from one file.</summary>
-    /// <param name="prompts">The prompts.</param>
-    /// <returns>The batch.</returns>
     private static PromptBatch Batch(params AgentPrompt[] prompts) => new()
     {
         Agent = PromptAgent.ClaudeCode,
@@ -380,11 +202,6 @@ public sealed class FuzzyStoreTests : IDisposable
         Prompts = prompts,
     };
 
-    /// <summary>A Claude Code prompt.</summary>
-    /// <param name="text">Text.</param>
-    /// <param name="at">Send time.</param>
-    /// <param name="key">Key.</param>
-    /// <returns>The prompt.</returns>
     private static AgentPrompt Claude(string text, DateTimeOffset at, string key) =>
         new(PromptSourceKind.ClaudeHistory, key, "s-1", null, at, text);
 }

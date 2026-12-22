@@ -3,22 +3,9 @@ using System.Text;
 
 namespace BetterClipboard.Core.Content;
 
-/// <summary>
-/// Reads Windows' <c>HTML Format</c> (CF_HTML) payload: a UTF-8 document preceded by an ASCII header
-/// (<c>Version:</c>, <c>StartHTML:</c>, <c>EndHTML:</c>, <c>StartFragment:</c>, <c>EndFragment:</c>) whose
-/// offsets are <b>byte</b> positions into the whole payload.
-/// </summary>
-/// <remarks>
-/// Producers are sloppy — offsets of <c>-1</c>, missing keys, offsets past the end, a trailing NUL — so every
-/// step degrades gracefully: fragment → whole HTML → everything after the header, never an exception.
-/// </remarks>
+/// <summary>CF_HTML: a header with byte offsets, then the page. Programs get the offsets wrong in every way, so each step has a fallback.</summary>
 public static class HtmlClipboardFormat
 {
-    /// <summary>
-    /// Extracts what the user actually copied (the fragment), falling back to the full HTML.
-    /// </summary>
-    /// <param name="data">The raw CF_HTML bytes.</param>
-    /// <returns>The HTML text (possibly empty).</returns>
     public static string ExtractFragment(ReadOnlySpan<byte> data)
     {
         // Some producers include the terminating NUL in the payload.
@@ -38,10 +25,6 @@ public static class HtmlClipboardFormat
         return Encoding.UTF8.GetString(data[headerEnd..]);
     }
 
-    /// <summary>Parses the leading <c>Key:Value</c> lines.</summary>
-    /// <param name="data">Payload.</param>
-    /// <param name="headerEnd">Byte offset just past the header lines.</param>
-    /// <returns>Numeric header values by key (case-insensitive).</returns>
     private static Dictionary<string, long> ReadHeader(ReadOnlySpan<byte> data, out int headerEnd)
     {
         var values = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
@@ -73,13 +56,6 @@ public static class HtmlClipboardFormat
         return values;
     }
 
-    /// <summary>Slices <c>[start, end)</c> when both header offsets are present and sane.</summary>
-    /// <param name="data">Payload.</param>
-    /// <param name="header">Parsed header.</param>
-    /// <param name="startKey">Start offset key.</param>
-    /// <param name="endKey">End offset key.</param>
-    /// <param name="slice">The slice when valid.</param>
-    /// <returns>Whether a non-empty, in-bounds slice was found.</returns>
     private static bool TrySlice(ReadOnlySpan<byte> data, Dictionary<string, long> header, string startKey, string endKey, out ReadOnlySpan<byte> slice)
     {
         slice = default;

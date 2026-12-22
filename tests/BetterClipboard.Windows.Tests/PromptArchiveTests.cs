@@ -7,62 +7,35 @@ using ZstdSharp;
 
 namespace BetterClipboard.Windows.Tests;
 
-/// <summary>
-/// Tests for the prompt archive's readers on temp folders shaped like Claude Code's and Codex's (never the user's real
-/// ones; BC-TEST prompts only, CLAUDE.md §2.21): the first import, appends found by the watchers and by the poll (a writer
-/// that keeps its file open), rewrites and replacements, moves and compression, locks, pause, off and on, restarts.
-/// </summary>
-[Collection(SqlitePoolsCollection.Name)]
 public sealed class PromptArchiveTests : IAsyncLifetime
 {
-    /// <summary>How long a test waits for the reader to store something.</summary>
     private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(15);
 
-    private readonly string root = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "BetterClipboard.Tests", Guid.NewGuid().ToString("N"))).FullName;
+    private readonly TempDirectory temp = new();
     private CaptureRules rules = new() { Retention = RetentionPolicy.Unlimited };
     private ClipStore store = null!;
     private ClipHistoryService history = null!;
 
-    /// <summary>Folder of the fake Claude Code config.</summary>
-    private string ClaudeRoot => Path.Combine(root, ".claude");
+    private string ClaudeRoot => Path.Combine(temp.Path, ".claude");
 
-    /// <summary>Folder of the fake Codex home.</summary>
-    private string CodexRoot => Path.Combine(root, ".codex");
+    private string CodexRoot => Path.Combine(temp.Path, ".codex");
 
-    /// <summary>Starts a history service over a temp store.</summary>
-    /// <returns>A completed task.</returns>
     public ValueTask InitializeAsync()
     {
         Directory.CreateDirectory(ClaudeRoot);
         Directory.CreateDirectory(CodexRoot);
-        store = new ClipStore(Path.Combine(root, "history.db"));
-        store.Initialize();
+        store = temp.OpenStore();
         history = new ClipHistoryService(store, null, () => rules);
         history.Start();
         return ValueTask.CompletedTask;
     }
 
-    /// <summary>Stops the service and deletes the temp folders.</summary>
-    /// <returns>A task.</returns>
     public async ValueTask DisposeAsync()
     {
         await history.DisposeAsync();
-        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
-        try
-        {
-            Directory.Delete(root, recursive: true);
-        }
-        catch (IOException)
-        {
-            // A scanner briefly holding a file: the temp folder is cleaned up eventually anyway.
-        }
+        temp.Dispose();
     }
 
-    /// <summary>
-    /// Claude Code: the first import reads the whole history (pastes put back from the paste cache), marks the agent imported,
-    /// then a prompt appended later is found by the folder watcher alone.
-    /// </summary>
-    /// <returns>A task.</returns>
     [Fact]
     public async Task Claude_ImportsThenFollowsAppends()
     {
@@ -72,53 +45,35 @@ public sealed class PromptArchiveTests : IAsyncLifetime
             ClaudeLine("BC-TEST first", 1_000, "s-1"),
             ClaudeLine("BC-TEST with [Pasted text #1 +2 lines]", 2_000, "s-1", """{"1":{"id":1,"type":"text","contentHash":"0123456789abcdef"}}"""));
 
-        await using var reader = new AgentPromptsIntegration(history, new ClaudeCodePromptSource(ClaudeRoot));
+        await using var reader = new AgentPromptsIntegration(history, new ClaudeCodePromptSource(ClaudeRoot)) { LowPriority = false };
         await reader.SetEnabledAsync(true);
-        await WaitFor(() => store.GetPromptStats(PromptAgent.ClaudeCode).Sends == 2);
-        await WaitFor(() => store.GetStateValue(PromptArchiveState.ImportedStateName(PromptAgent.ClaudeCode)) is not null);
-        Assert.False(reader.IsImporting);
+        await Wait.UntilAsync(() => store.GetPromptStats(PromptAgent.ClaudeCode).Sends == 2);
+        await Wait.UntilAsync(() => store.GetStateValue(PromptArchiveState.ImportedStateName(PromptAgent.ClaudeCode)) is not null);
         Assert.Contains(Texts(PromptAgent.ClaudeCode), t => t == "BC-TEST with BC-TEST pasted\nlines");
 
         // Claude Code opens, appends and closes: the watcher sees it without any poll or catch-up.
         AppendLines(Path.Combine(ClaudeRoot, "history.jsonl"), ClaudeLine("BC-TEST live", 3_000, "s-2"));
-        await WaitFor(() => store.GetPromptStats(PromptAgent.ClaudeCode).Sends == 3);
-
-        // The store shows the prompt before the reader's thread has counted it: the reader counts once IngestPromptsAsync
-        // has returned (CLAUDE.md section 4, "Read a counter only after waiting for it"). So wait for the count instead of
-        // reading it at once; the v0.2.14 release run's first attempt read 2 here on a busy runner. TrackedFiles is written
-        // before the count on the same thread, so it is current once the count is.
-        await WaitFor(() => reader.AddedThisSession == 3);
-        Assert.Equal(1, reader.TrackedFiles);
+        await Wait.UntilAsync(() => store.GetPromptStats(PromptAgent.ClaudeCode).Sends == 3);
     }
 
-    /// <summary>
-    /// Claude Code's retention prune writes a shorter history aside and renames it over the old one: nothing is stored twice,
-    /// and prompts appended after the prune are stored.
-    /// </summary>
-    /// <returns>A task.</returns>
     [Fact]
     public async Task Claude_PruneByRenameOver_StoresNothingTwice()
     {
         var path = Path.Combine(ClaudeRoot, "history.jsonl");
         AppendLines(path, ClaudeLine("BC-TEST old 1", 1_000, "s"), ClaudeLine("BC-TEST old 2", 2_000, "s"), ClaudeLine("BC-TEST kept 3", 3_000, "s"));
-        await using var reader = new AgentPromptsIntegration(history, new ClaudeCodePromptSource(ClaudeRoot));
+        await using var reader = new AgentPromptsIntegration(history, new ClaudeCodePromptSource(ClaudeRoot)) { LowPriority = false };
         await reader.SetEnabledAsync(true);
-        await WaitFor(() => store.GetPromptStats(PromptAgent.ClaudeCode).Sends == 3);
+        await Wait.UntilAsync(() => store.GetPromptStats(PromptAgent.ClaudeCode).Sends == 3);
 
         var staging = path + ".staging";
         AppendLines(staging, ClaudeLine("BC-TEST kept 3", 3_000, "s"), ClaudeLine("BC-TEST new 4", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), "s"));
         File.Move(staging, path, overwrite: true);
-        await WaitFor(() => store.GetPromptStats(PromptAgent.ClaudeCode).Sends == 4);
+        await Wait.UntilAsync(() => store.GetPromptStats(PromptAgent.ClaudeCode).Sends == 4);
         await reader.CatchUpAsync(Deadline);
         Assert.Equal(4, store.GetPromptStats(PromptAgent.ClaudeCode).Sends);
         Assert.Equal(1, Assert.Single(store.GetPromptFiles(PromptAgent.ClaudeCode)).Checkpoint.Rewrites);
     }
 
-    /// <summary>
-    /// Codex: a user thread's prompts are archived, a subagent's and an exec run's are not (their files are tracked, never
-    /// read past the first line), and the CLI history merges with the session records instead of doubling them.
-    /// </summary>
-    /// <returns>A task.</returns>
     [Fact]
     public async Task Codex_ArchivesTheUsersThreadsOnly()
     {
@@ -139,22 +94,16 @@ public sealed class PromptArchiveTests : IAsyncLifetime
             $$"""{"session_id":"01a0f082-0630-7d50-a1b2-c3d4e5f6a7b8","ts":{{at.AddSeconds(4).ToUnixTimeSeconds()}},"text":"BC-TEST mine"}""",
             $$"""{"session_id":"01a0f082-0630-7d50-a1b2-c3d4e5f6a7b8","ts":{{at.AddSeconds(30).ToUnixTimeSeconds()}},"text":"/status"}""");
 
-        await using var reader = new AgentPromptsIntegration(history, new CodexPromptSource(CodexRoot));
+        await using var reader = new AgentPromptsIntegration(history, new CodexPromptSource(CodexRoot)) { LowPriority = false };
         await reader.SetEnabledAsync(true);
-        await WaitFor(() => store.GetStateValue(PromptArchiveState.ImportedStateName(PromptAgent.Codex)) is not null);
+        await Wait.UntilAsync(() => store.GetStateValue(PromptArchiveState.ImportedStateName(PromptAgent.Codex)) is not null);
         Assert.Equal(["/status", "BC-TEST mine"], Texts(PromptAgent.Codex));
-        Assert.Equal(2, reader.ExcludedFiles);
-        Assert.Equal(4, reader.TrackedFiles);
         var mine = store.QueryPrompts(new PromptQuery { Agent = PromptAgent.Codex, SearchText = "mine" }, includeText: false, CancellationToken.None).Single();
         Assert.Equal(1, mine.Sends);
         Assert.Equal(at.AddSeconds(4), mine.LastSentUtc);
     }
 
-    /// <summary>
-    /// Codex keeps a session file open while it appends: no change notification arrives and the folder shows the old size,
-    /// so the poll of files being written (here forced by a catch-up) is what finds the new prompt.
-    /// </summary>
-    /// <returns>A task.</returns>
+    /// <summary>Codex keeps a session file open while it appends: no notification comes, and the folder shows the old size.</summary>
     [Fact]
     public async Task Codex_AFileKeptOpenForAppending_IsFoundByThePoll()
     {
@@ -165,21 +114,16 @@ public sealed class PromptArchiveTests : IAsyncLifetime
         await using var writer = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
         Write(writer, Meta(id, "\"vscode\"", "user", now), UserMessage("item-1", "BC-TEST before", now));
 
-        await using var reader = new AgentPromptsIntegration(history, new CodexPromptSource(CodexRoot));
+        await using var reader = new AgentPromptsIntegration(history, new CodexPromptSource(CodexRoot)) { LowPriority = false };
         await reader.SetEnabledAsync(true);
-        await WaitFor(() => Texts(PromptAgent.Codex).Contains("BC-TEST before"));
+        await Wait.UntilAsync(() => Texts(PromptAgent.Codex).Contains("BC-TEST before"));
 
         Write(writer, UserMessage("item-2", "BC-TEST while open", now.AddSeconds(1)));
         await reader.CatchUpAsync(Deadline);
-        await WaitFor(() => Texts(PromptAgent.Codex).Contains("BC-TEST while open"));
+        await Wait.UntilAsync(() => Texts(PromptAgent.Codex).Contains("BC-TEST while open"));
         Assert.Equal(2, store.GetPromptStats(PromptAgent.Codex).Sends);
     }
 
-    /// <summary>
-    /// Archiving moves a session file, and Codex compresses a cold one to .jsonl.zst: both are tracked under the plain name, so
-    /// nothing is stored twice; a compressed file holding a new prompt is read (zstd) and adds just that prompt.
-    /// </summary>
-    /// <returns>A task.</returns>
     [Fact]
     public async Task Codex_MovesAndCompression_StoreNothingTwice()
     {
@@ -191,14 +135,14 @@ public sealed class PromptArchiveTests : IAsyncLifetime
         var plain = Path.Combine(day, RolloutName(id));
         AppendLines(plain, lines);
 
-        await using var reader = new AgentPromptsIntegration(history, new CodexPromptSource(CodexRoot));
+        await using var reader = new AgentPromptsIntegration(history, new CodexPromptSource(CodexRoot)) { LowPriority = false };
         await reader.SetEnabledAsync(true);
-        await WaitFor(() => store.GetPromptStats(PromptAgent.Codex).Sends == 2);
+        await Wait.UntilAsync(() => store.GetPromptStats(PromptAgent.Codex).Sends == 2);
 
         // Archived: moved to the flat archive folder.
         var moved = Path.Combine(archived, RolloutName(id));
         File.Move(plain, moved);
-        await WaitFor(() => store.GetPromptFiles(PromptAgent.Codex).Single().Path == moved);
+        await Wait.UntilAsync(() => store.GetPromptFiles(PromptAgent.Codex).Single().Path == moved);
 
         // Compressed (cold), with a prompt the plain file never had: only that one is new.
         var compressed = moved + ".zst";
@@ -209,25 +153,12 @@ public sealed class PromptArchiveTests : IAsyncLifetime
         }
 
         File.Delete(moved);
-        await WaitFor(() => store.GetPromptStats(PromptAgent.Codex).Sends == 3);
+        await Wait.UntilAsync(() => store.GetPromptStats(PromptAgent.Codex).Sends == 3);
         await reader.CatchUpAsync(Deadline);
         Assert.Equal(["BC-TEST one", "BC-TEST three", "BC-TEST two"], Texts(PromptAgent.Codex).Order());
         Assert.Single(store.GetPromptFiles(PromptAgent.Codex));
     }
 
-    /// <summary>
-    /// Codex's history is written under a mandatory Windows file lock: a read that runs into it is retried until the lock is
-    /// gone, then reads the file.
-    /// </summary>
-    /// <remarks>
-    /// The lock is held until the reader has come back for a second attempt, which proves the first one ran into the lock
-    /// and was retried, and that is waited for on this thread. The test used to unlock after <c>await Task.Delay(150)</c>
-    /// instead: on GitHub's runners that continuation came back after the reader's whole retry budget
-    /// (<see cref="PromptFileAccess.LockRetries"/> × <see cref="PromptFileAccess.LockRetryDelay"/>, about half a second
-    /// with the timer's rounding; the failing runs took 0.73 and 0.85 s), so the read had already given up and the test
-    /// failed (2026-10-10, and twice on 2026-10-26) while the code under test was fine.
-    /// </remarks>
-    /// <returns>A task.</returns>
     [Fact]
     public async Task Codex_HistoryLockedByAWriter_IsReadOnceUnlocked()
     {
@@ -247,9 +178,8 @@ public sealed class PromptArchiveTests : IAsyncLifetime
                 return bytes.Length;
             }, CancellationToken.None));
 
-            // Waiting here, not with an await, keeps the unlock a few instructions after the second attempt however late a
-            // busy thread pool runs continuations; the reader only has to start within the 10 s.
-            Assert.True(SpinWait.SpinUntil(() => Volatile.Read(ref attempts) >= 2 || read.IsCompleted, TimeSpan.FromSeconds(10)));
+            // Waited for here, without an await: the unlock must follow the second attempt at once.
+            Assert.True(SpinWait.SpinUntil(() => Volatile.Read(ref attempts) >= 2 || read.IsCompleted, TimeSpan.FromSeconds(30)));
             Assert.False(read.IsCompleted);
             locker.Unlock(0, locker.Length);
             Assert.True(await read > 0);
@@ -257,24 +187,19 @@ public sealed class PromptArchiveTests : IAsyncLifetime
         }
     }
 
-    /// <summary>
-    /// While capture is paused, prompts appended after the first import are skipped for good (the checkpoint moves past them);
-    /// the first import itself was not skipped. Off stops reading; on again catches up on what was appended meanwhile.
-    /// </summary>
-    /// <returns>A task.</returns>
     [Fact]
     public async Task PauseAndOffOn()
     {
         var path = Path.Combine(ClaudeRoot, "history.jsonl");
         rules = rules with { IsPaused = true };
         AppendLines(path, ClaudeLine("BC-TEST imported while paused", 1_000, "s"));
-        await using var reader = new AgentPromptsIntegration(history, new ClaudeCodePromptSource(ClaudeRoot));
+        await using var reader = new AgentPromptsIntegration(history, new ClaudeCodePromptSource(ClaudeRoot)) { LowPriority = false };
         await reader.SetEnabledAsync(true);
-        await WaitFor(() => store.GetStateValue(PromptArchiveState.ImportedStateName(PromptAgent.ClaudeCode)) is not null);
+        await Wait.UntilAsync(() => store.GetStateValue(PromptArchiveState.ImportedStateName(PromptAgent.ClaudeCode)) is not null);
         Assert.Equal(["BC-TEST imported while paused"], Texts(PromptAgent.ClaudeCode));
 
         AppendLines(path, ClaudeLine("BC-TEST sent while paused", 2_000, "s"));
-        await WaitFor(() => store.GetPromptFiles(PromptAgent.ClaudeCode).Single().Checkpoint.Offset == new FileInfo(path).Length);
+        await Wait.UntilAsync(() => store.GetPromptFiles(PromptAgent.ClaudeCode).Single().Checkpoint.Offset == new FileInfo(path).Length);
         Assert.Equal(["BC-TEST imported while paused"], Texts(PromptAgent.ClaudeCode));
 
         rules = rules with { IsPaused = false };
@@ -284,38 +209,33 @@ public sealed class PromptArchiveTests : IAsyncLifetime
         Assert.Equal(1, store.GetPromptStats(PromptAgent.ClaudeCode).Sends);
 
         await reader.SetEnabledAsync(true);
-        await WaitFor(() => store.GetPromptStats(PromptAgent.ClaudeCode).Sends == 2);
+        await Wait.UntilAsync(() => store.GetPromptStats(PromptAgent.ClaudeCode).Sends == 2);
         Assert.Contains("BC-TEST sent while off", Texts(PromptAgent.ClaudeCode));
         Assert.DoesNotContain("BC-TEST sent while paused", Texts(PromptAgent.ClaudeCode));
     }
 
-    /// <summary>A new reader over the same store (an app restart) reads only what was appended since: nothing twice.</summary>
-    /// <returns>A task.</returns>
     [Fact]
     public async Task Restart_ReadsOnlyWhatWasAppended()
     {
         var path = Path.Combine(ClaudeRoot, "history.jsonl");
         AppendLines(path, ClaudeLine("BC-TEST a", 1_000, "s"), ClaudeLine("BC-TEST b", 2_000, "s"));
-        await using (var first = new AgentPromptsIntegration(history, new ClaudeCodePromptSource(ClaudeRoot)))
+        await using (var first = new AgentPromptsIntegration(history, new ClaudeCodePromptSource(ClaudeRoot)) { LowPriority = false })
         {
             await first.SetEnabledAsync(true);
-            await WaitFor(() => store.GetStateValue(PromptArchiveState.ImportedStateName(PromptAgent.ClaudeCode)) is not null);
+            await Wait.UntilAsync(() => store.GetStateValue(PromptArchiveState.ImportedStateName(PromptAgent.ClaudeCode)) is not null);
         }
 
         AppendLines(path, ClaudeLine("BC-TEST c", 3_000, "s"));
-        await using var second = new AgentPromptsIntegration(history, new ClaudeCodePromptSource(ClaudeRoot));
+        await using var second = new AgentPromptsIntegration(history, new ClaudeCodePromptSource(ClaudeRoot)) { LowPriority = false };
         await second.SetEnabledAsync(true);
-        await WaitFor(() => store.GetPromptStats(PromptAgent.ClaudeCode).Sends == 3);
+        await Wait.UntilAsync(() => store.GetPromptStats(PromptAgent.ClaudeCode).Sends == 3);
         await second.CatchUpAsync(Deadline);
-        Assert.Equal(1, second.AddedThisSession);
-        Assert.False(second.IsImporting);
     }
 
-    /// <summary>The file state comes from the open handle, and a file keeps its id when it is moved (that is how a move is told from a replacement).</summary>
     [Fact]
     public void FileState_IdSurvivesAMove()
     {
-        var path = Path.Combine(root, "a.jsonl");
+        var path = Path.Combine(temp.Path, "a.jsonl");
         File.WriteAllText(path, "BC-TEST\n");
         string? before;
         using (var stream = PromptFileAccess.OpenShared(path))
@@ -326,7 +246,7 @@ public sealed class PromptArchiveTests : IAsyncLifetime
             Assert.NotNull(before);
         }
 
-        var moved = Path.Combine(root, "b.jsonl");
+        var moved = Path.Combine(temp.Path, "b.jsonl");
         File.Move(path, moved);
         using (var stream = PromptFileAccess.OpenShared(moved))
         {
@@ -340,7 +260,6 @@ public sealed class PromptArchiveTests : IAsyncLifetime
         }
     }
 
-    /// <summary>The paste cache is read back by hash, and only hex hashes are looked up.</summary>
     [Fact]
     public void ReadPaste_ByHashOnly()
     {
@@ -351,7 +270,6 @@ public sealed class PromptArchiveTests : IAsyncLifetime
         Assert.Null(PromptFileAccess.ReadPaste(ClaudeRoot, @"..\history"));
     }
 
-    /// <summary>Which files each source tracks, and which watcher paths are theirs.</summary>
     [Fact]
     public void Sources_FilesAndPaths()
     {
@@ -381,84 +299,34 @@ public sealed class PromptArchiveTests : IAsyncLifetime
         Assert.Null(claude.Classify(Path.Combine(ClaudeRoot, "projects", "history.jsonl")));
     }
 
-    /// <summary>The prompt texts of an agent's archive, newest first.</summary>
-    /// <param name="agent">The agent.</param>
-    /// <returns>The texts.</returns>
     private List<string> Texts(PromptAgent agent) =>
         [.. store.QueryPrompts(new PromptQuery { Agent = agent, Limit = 1000 }, includeText: true, CancellationToken.None).Select(p => p.Text!)];
 
-    /// <summary>Waits until a condition holds (the reader works on its own thread).</summary>
-    /// <param name="condition">The condition.</param>
-    /// <returns>A task completing when it holds.</returns>
-    /// <exception cref="TimeoutException">It did not hold within <see cref="Deadline"/>.</exception>
-    private static async Task WaitFor(Func<bool> condition)
-    {
-        var until = DateTime.UtcNow + Deadline;
-        while (!condition())
-        {
-            if (DateTime.UtcNow > until)
-            {
-                throw new TimeoutException("The prompt reader did not get there in time.");
-            }
-
-            await Task.Delay(50);
-        }
-    }
-
-    /// <summary>Appends lines like an agent that opens, writes and closes the file.</summary>
-    /// <param name="path">The file.</param>
-    /// <param name="lines">The lines.</param>
     private static void AppendLines(string path, params string[] lines)
     {
         using var stream = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
         Write(stream, lines);
     }
 
-    /// <summary>Writes lines to an open stream and flushes them to the OS (no close).</summary>
-    /// <param name="stream">The stream.</param>
-    /// <param name="lines">The lines.</param>
     private static void Write(FileStream stream, params string[] lines)
     {
         stream.Write(Encoding.UTF8.GetBytes(string.Concat(lines.Select(l => l + "\n"))));
         stream.Flush();
     }
 
-    /// <summary>A Claude Code history line.</summary>
-    /// <param name="display">The display text.</param>
-    /// <param name="timestamp">Unix ms.</param>
-    /// <param name="session">The session.</param>
-    /// <param name="pastes">The pastedContents JSON.</param>
-    /// <returns>The line.</returns>
     private static string ClaudeLine(string display, long timestamp, string session, string pastes = "{}") =>
         $$"""{"display":"{{display}}","pastedContents":{{pastes}},"timestamp":{{timestamp}},"project":"K:\\BC-TEST","sessionId":"{{session}}"}""";
 
-    /// <summary>A session file's name for a thread.</summary>
-    /// <param name="id">The thread id.</param>
-    /// <returns>The file name.</returns>
     private static string RolloutName(string id) => $"rollout-2026-09-30T07-00-00-{id}.jsonl";
 
-    /// <summary>A session file's first line.</summary>
-    /// <param name="id">The thread id.</param>
-    /// <param name="source">The source JSON.</param>
-    /// <param name="threadSource">The thread source, or null.</param>
-    /// <param name="at">The start time.</param>
-    /// <returns>The line.</returns>
     private static string Meta(string id, string source, string? threadSource, DateTimeOffset at)
     {
         var threadSourceJson = threadSource is null ? string.Empty : $",\"thread_source\":\"{threadSource}\"";
         return $$$"""{"timestamp":"{{{Iso(at)}}}","type":"session_meta","payload":{"id":"{{{id}}}","timestamp":"{{{Iso(at)}}}","cwd":"K:\\BC-TEST","originator":"Codex Desktop","source":{{{source}}}{{{threadSourceJson}}}}}""";
     }
 
-    /// <summary>A completed UserMessage item line.</summary>
-    /// <param name="itemId">The item id.</param>
-    /// <param name="text">The text.</param>
-    /// <param name="at">The time.</param>
-    /// <returns>The line.</returns>
     private static string UserMessage(string itemId, string text, DateTimeOffset at) =>
         $$$$"""{"timestamp":"{{{{Iso(at)}}}}","type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","id":"{{{{itemId}}}}","content":[{"type":"text","text":"{{{{text}}}}","text_elements":[]}]}}}""";
 
-    /// <summary>An ISO 8601 UTC time like Codex writes.</summary>
-    /// <param name="at">The time.</param>
-    /// <returns>The text.</returns>
     private static string Iso(DateTimeOffset at) => at.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", System.Globalization.CultureInfo.InvariantCulture);
 }

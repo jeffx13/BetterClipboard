@@ -5,40 +5,15 @@ using BetterClipboard.Core.Model;
 using BetterClipboard.Core.Security;
 using BetterClipboard.Core.Storage;
 using BetterClipboard.Windows.Security;
-using Microsoft.Data.Sqlite;
 
 namespace BetterClipboard.Windows.Tests;
 
-[CollectionDefinition(Name, DisableParallelization = true)]
-public sealed class SqlitePoolsCollection
-{
-    public const string Name = "SQLite pools";
-}
-
-/// <summary>
-/// Tests the real OS half of the key hierarchy on this machine: MachineGuid/SID discovery, DPAPI sealing
-/// with the binding as entropy, and an end-to-end machine-bound store sealed by real DPAPI.
-/// </summary>
-[Collection(SqlitePoolsCollection.Name)]
 public sealed class SecurityTests : IDisposable
 {
-    private readonly string root = Path.Combine(Path.GetTempPath(), "BetterClipboard.Tests", Guid.NewGuid().ToString("N"));
+    private readonly TempDirectory temp = new();
 
-    /// <summary>Deletes the temp data directory.</summary>
-    public void Dispose()
-    {
-        SqliteConnection.ClearAllPools();
-        try
-        {
-            Directory.Delete(root, recursive: true);
-        }
-        catch (IOException)
-        {
-            // Best effort.
-        }
-    }
+    public void Dispose() => temp.Dispose();
 
-    /// <summary>The identity is readable, well-formed, stable, and never printed.</summary>
     [Fact]
     public void MachineIdentity_IsReadableStableAndRedacted()
     {
@@ -50,7 +25,6 @@ public sealed class SecurityTests : IDisposable
         Assert.DoesNotContain(identity.UserSid, identity.ToString(), StringComparison.OrdinalIgnoreCase);
     }
 
-    /// <summary>DPAPI round-trips only with the same entropy (i.e. the same machine binding).</summary>
     [Fact]
     public void Dpapi_RequiresTheSameBinding()
     {
@@ -64,11 +38,10 @@ public sealed class SecurityTests : IDisposable
         Assert.ThrowsAny<CryptographicException>(() => protector.Unprotect(blob, otherMachine));
     }
 
-    /// <summary>A real DPAPI-sealed store persists across reopen and its key file holds no raw key.</summary>
     [Fact]
     public void MachineBoundStore_WithRealDpapi_Persists()
     {
-        var paths = new AppPaths(root);
+        var paths = new AppPaths(temp.Path);
         var binding = CurrentBinding();
         var first = MachineBoundHistory.Open(paths, new DpapiKeyProtector(), binding, DateTimeOffset.Now);
         var capture = new ClipCapture
@@ -77,17 +50,16 @@ public sealed class SecurityTests : IDisposable
             CapturedAtUtc = DateTimeOffset.Now,
         };
         first.Store.Upsert(capture, ContentClassifier.Classify(capture)!, null, bumpIfExists: true);
-        SqliteConnection.ClearAllPools();
+        first.Store.Dispose();
 
         var second = MachineBoundHistory.Open(paths, new DpapiKeyProtector(), binding, DateTimeOffset.Now);
         Assert.False(second.CreatedKey);
-        Assert.Null(second.QuarantinedDirectory);
+        Assert.Null(second.SetAside);
         Assert.Equal("sealed by dpapi", second.Store.Query(new ClipQuery()).Single().Preview);
         Assert.Contains("\"protection\": \"dpapi-user\"", File.ReadAllText(Path.Combine(second.StoreDirectory, MachineBoundHistory.KeyFileName)), StringComparison.Ordinal);
+        second.Store.Dispose();
     }
 
-    /// <summary>The binding for the machine and user running the tests.</summary>
-    /// <returns>The binding.</returns>
     private static byte[] CurrentBinding()
     {
         var identity = MachineIdentity.Current();

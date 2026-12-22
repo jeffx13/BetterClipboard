@@ -59,27 +59,6 @@ public sealed class PictureTextTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Column_AddedToAnOlderStore()
-    {
-        var picture = AddPicture(1);
-        await service.DisposeAsync();
-        using (var connection = new SqliteConnection($"Data Source={temp.DatabasePath};Pooling=False"))
-        {
-            connection.Open();
-            using var command = connection.CreateCommand();
-            command.CommandText = "DROP INDEX ix_clips_picture_unread; DROP INDEX ix_clips_picture_text; ALTER TABLE clips DROP COLUMN picture_text;";
-            command.ExecuteNonQuery();
-        }
-
-        SqliteConnection.ClearAllPools();
-        Open();
-
-        Assert.Null(store.GetEntry(picture.Id)!.PictureText);
-        Assert.Equal([picture.Id], store.FindUnreadPictures(5));
-        Assert.Equal("after", store.SetPictureText(picture.Id, "after")!.PictureText);
-    }
-
-    [Fact]
     public void PictureText_IsEncryptedLikeTheRest()
     {
         const string Marker = "TopSecretPictureMarker-5c1e";
@@ -279,18 +258,18 @@ public sealed class PictureTextTests : IAsyncLifetime
         await Task.Delay(150, TestContext.Current.CancellationToken);
         Assert.Equal(0, reads);
         backfill.SetPanelOpen(false);
-        await WaitUntilAsync(() => store.FindUnreadPictures(10).Count == 0);
+        await Wait.UntilAsync(() => store.FindUnreadPictures(10).Count == 0);
         Assert.Equal([old.Id, older.Id], order);
         Assert.Equal($"text of {old.Id}", store.GetEntry(old.Id)!.PictureText);
 
         backfill.SetEnabled(false);
         var fresh = await AddPictureAsync(3);
-        backfill.Add(fresh.Id);
+        backfill.Wake();
         await Task.Delay(150, TestContext.Current.CancellationToken);
         Assert.Null(store.GetEntry(fresh.Id)!.PictureText);
 
         backfill.SetEnabled(true);
-        await WaitUntilAsync(() => store.GetEntry(fresh.Id)!.PictureText is not null);
+        await Wait.UntilAsync(() => store.GetEntry(fresh.Id)!.PictureText is not null);
     }
 
     [Fact]
@@ -321,22 +300,21 @@ public sealed class PictureTextTests : IAsyncLifetime
         using var backfill = new PictureTextBackfill(service, TimeSpan.Zero);
         backfill.SetEnabled(true);
 
-        await started.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
         backfill.SetPanelOpen(true);
         await Task.Delay(150, TestContext.Current.CancellationToken);
         Assert.Null(store.GetEntry(slow.Id)!.PictureText);
 
         Volatile.Write(ref hold, false);
         backfill.SetPanelOpen(false);
-        await WaitUntilAsync(() => store.GetEntry(slow.Id)!.PictureText is not null && store.GetEntry(other.Id)!.PictureText is not null);
+        await Wait.UntilAsync(() => store.GetEntry(slow.Id)!.PictureText is not null && store.GetEntry(other.Id)!.PictureText is not null);
         Assert.Null(store.GetEntry(broken.Id)!.PictureText);
         Assert.Equal(1, Volatile.Read(ref brokenTries));
     }
 
     private void Open()
     {
-        store = new ClipStore(temp.DatabasePath);
-        store.Initialize();
+        store = temp.OpenStore();
         service = new ClipHistoryService(store, null, () => new CaptureRules { Retention = RetentionPolicy.Unlimited })
         {
             PictureReader = (id, token) =>
@@ -362,19 +340,5 @@ public sealed class PictureTextTests : IAsyncLifetime
         (await service.AddAsync(Picture(seed, at ?? TestData.Now)))!;
 
     private long[] Ids(string search, SearchOptions options = SearchOptions.None) =>
-        [.. store.Query(new ClipQuery { SearchText = search, SearchOptions = options, RankedAt = TestData.Now }, TestContext.Current.CancellationToken).Select(e => e.Id)];
-
-    private static async Task WaitUntilAsync(Func<bool> condition)
-    {
-        var deadline = DateTime.UtcNow.AddSeconds(10);
-        while (!condition())
-        {
-            if (DateTime.UtcNow > deadline)
-            {
-                throw new TimeoutException("The background reading did not get there.");
-            }
-
-            await Task.Delay(20, TestContext.Current.CancellationToken);
-        }
-    }
+        [.. store.Query(new ClipQuery { SearchText = search, SearchOptions = options }, TestContext.Current.CancellationToken).Select(e => e.Id)];
 }

@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="BetterClipboard.App.Viewer.ViewerView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:l="using:BetterClipboard.App.Localization">
+    <Grid RowSpacing="4" Padding="0,0,0,12" PreviewKeyDown="OnPreviewKeyDown">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <Grid x:Name="Header" Height="32">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <Grid x:Name="DragArea" Padding="14,0,8,0" Background="Transparent" ColumnSpacing="10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition />
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="Heading" VerticalAlignment="Center" FontSize="14" FontWeight="SemiBold" />
+                <TextBlock x:Name="Caption" Grid.Column="1" VerticalAlignment="Center" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+            </Grid>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                <ToggleButton x:Name="FormattedButton" Style="{StaticResource StripToggleStyle}" Click="FormattedButton_Click" Content="{l:Tr Text='Formatted'}" Visibility="Collapsed" />
+                <Button x:Name="EditButton" Style="{StaticResource StripButtonStyle}" Padding="8,0" Click="EditButton_Click" Content="{l:Tr Text='Edit'}" Visibility="Collapsed" />
+                <Button x:Name="MoreButton" Style="{StaticResource StripButtonStyle}" Click="MoreButton_Click" AutomationProperties.Name="{l:Tr Text='More'}" ToolTipService.ToolTip="{l:Tr Text='More'}">
+                    <FontIcon FontSize="13" Glyph="&#xE712;" />
+                </Button>
+            </StackPanel>
+        </Grid>
+
+        <InfoBar x:Name="Notice" Grid.Row="1" Margin="14,0" IsOpen="False" />
+
+        <TextBox x:Name="Box" Grid.Row="2" AcceptsReturn="True" BorderThickness="0" IsSpellCheckEnabled="False" MinHeight="0" Padding="14,2,14,4" TextChanged="Box_TextChanged" ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollBarVisibility="Auto" SelectionHighlightColorWhenNotFocused="{ThemeResource AccentFillColorDefaultBrush}" AutomationProperties.Name="{l:Tr Text='Text'}">
+            <TextBox.Resources>
+                <StaticResource x:Key="TextControlBackground" ResourceKey="SubtleFillColorTransparentBrush" />
+                <StaticResource x:Key="TextControlBackgroundPointerOver" ResourceKey="SubtleFillColorTransparentBrush" />
+                <StaticResource x:Key="TextControlBackgroundFocused" ResourceKey="SubtleFillColorTransparentBrush" />
+                <Thickness x:Key="TextControlBorderThemeThicknessFocused">0</Thickness>
+            </TextBox.Resources>
+        </TextBox>
+        <Grid x:Name="RichHost" Grid.Row="2" />
+        <ScrollViewer x:Name="PictureScroller" Grid.Row="2" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" IsTabStop="True" MaxZoomFactor="16" MinZoomFactor="0.1" UseSystemFocusVisuals="False" Visibility="Collapsed" ZoomMode="Enabled">
+            <Image x:Name="Picture" Stretch="Fill" />
+        </ScrollViewer>
+        <TextBlock x:Name="Problem" Grid.Row="2" Margin="14" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextAlignment="Center" TextWrapping="Wrap" Visibility="Collapsed" />
+
+        <Grid Grid.Row="3" Margin="14,0" MinHeight="30" ColumnSpacing="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBlock x:Name="Footer" VerticalAlignment="Center" FontSize="12" Foreground="{ThemeResource CaptionBrush}" TextTrimming="CharacterEllipsis" />
+            <Button x:Name="SaveCopyButton" Grid.Column="1" Click="SaveCopyButton_Click" Content="{l:Tr Text='Save as copy'}" Visibility="Collapsed" />
+            <Button x:Name="SaveButton" Grid.Column="2" MinWidth="76" Click="SaveButton_Click" Style="{ThemeResource AccentButtonStyle}" Visibility="Collapsed" />
+        </Grid>
+    </Grid>
+</UserControl>

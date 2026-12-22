@@ -1,9 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!--
-    The BetterClipboard desktop app: WinUI 3 (Windows App SDK 2.x), unpackaged and self-contained
-    (the WinAppSDK runtime ships next to the exe, so no runtime installer is needed). The .NET 10 runtime
-    itself is framework-dependent.
-  -->
+  <!-- The app: WinUI 3, unpackaged. The Windows App SDK's runtime ships beside the exe; .NET itself must be installed. -->
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
@@ -14,7 +10,7 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\BetterClipboard.ico</ApplicationIcon>
 
-    <!-- WinUI needs a concrete architecture; default to the build machine's x64. -->
+    <!-- WinUI needs a concrete architecture. -->
     <Platforms>x64;ARM64</Platforms>
     <RuntimeIdentifiers>win-x64;win-arm64</RuntimeIdentifiers>
     <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">win-x64</RuntimeIdentifier>
@@ -27,31 +23,24 @@
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
     <EnableMsixTooling>true</EnableMsixTooling>
 
-    <!-- Custom Main (single instance, sync context) lives in Program.cs. -->
+    <!-- Main is in Program.cs. -->
     <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
 
     <!--
-      Published builds are precompiled (ReadyToRun): .NET runs native code from the start instead of compiling each method
-      the first time it runs. Every Settings window opens in a fresh process (the silent restart after Settings closes,
-      CLAUDE.md §2.46), so all of its code used to be compiled again at each open: 1.2 s to its first frame in a test
-      desktop, 0.58 s precompiled; the panel's warm-up 0.71 → 0.43 s, the first Win+V after a start 214 → 88 ms (§2.53).
-      The price is about 15 MB more per download. Only `dotnet publish` precompiles: builds and tests are unchanged. bclip
-      sets it too: it is published into the same folder and would otherwise overwrite the shared libraries (Core, SQLite)
-      with their plain versions.
+      Precompiled when published: the panel's first opening takes less than half the time, for about 15 MB more to
+      download. bclip sets it too, or it would overwrite the shared libraries in the same folder with plain ones.
     -->
     <PublishReadyToRun>true</PublishReadyToRun>
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- Only the Windows App SDK components the app uses (see Directory.Packages.props). -->
     <PackageReference Include="Microsoft.WindowsAppSDK.Base" />
     <PackageReference Include="Microsoft.WindowsAppSDK.Foundation" />
     <PackageReference Include="Microsoft.WindowsAppSDK.InteractiveExperiences" />
     <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" />
     <PackageReference Include="Microsoft.WindowsAppSDK.DWrite" />
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" />
-    <PackageReference Include="CommunityToolkit.Mvvm" />
   </ItemGroup>
 
   <ItemGroup>
@@ -61,80 +50,11 @@
 
   <ItemGroup>
     <Content Include="Assets\**\*" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\LICENSE;..\..\THIRD-PARTY-NOTICES.md" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
-  <!--
-    The Microsoft Store edition (CLAUDE.md §2.47, docs/microsoft-store.md): the same app, built as an MSIX package.
-    Nothing below applies to the unpackaged build. tools/release/package-msix.ps1 publishes with
-    WindowsPackageType=MSIX and passes:
-      StoreAppxManifest    the manifest it filled in from packaging/msix/Package.appxmanifest (identity, version,
-                           architecture);
-      StoreExtraFilesDir   a folder of files that ride along in the package root: bclip (the app's console alias, an
-                           execution alias with an executable of its own), its portable symbols (bclip.pdb), and
-                           install.ps1, which that edition runs in its uninstall mode to remove a copy of
-                           BetterClipboard it replaces.
-    The package's logos are the files in packaging/msix/Assets (tools/make_store_assets.py draws them); they are
-    linked to Assets\Store, where the manifest names them, and Windows picks by the qualifiers in their names.
-  -->
-  <PropertyGroup Condition="'$(WindowsPackageType)' == 'MSIX'">
-    <!-- The Store signs what it publishes; a test package is signed by the script after the build. -->
-    <AppxPackageSigningEnabled Condition="'$(AppxPackageSigningEnabled)' == ''">false</AppxPackageSigningEnabled>
-
-    <!--
-      One flat package per architecture: no bundle (a bundle could never go back to flat packages), no installer file,
-      and no symbols package from the build itself: the script makes the Store's symbol upload (below).
-    -->
-    <AppxBundle>Never</AppxBundle>
-    <GenerateAppInstallerFile>false</GenerateAppInstallerFile>
-    <AppxSymbolPackageEnabled>false</AppxSymbolPackageEnabled>
-
-    <!--
-      Symbols (CLAUDE.md §3.5). The script publishes with portable PDBs and crossgen2's native ones
-      (PublishReadyToRunEmitSymbols). The small portable PDBs of the app's own assemblies go into the package, so an
-      exception's stack trace in the app's log names its source file and line; without this property the packaging
-      leaves every .pdb out. The native PDBs (about 58 MB for one architecture) stay out of the package
-      (LeaveNativeSymbolsOutOfThePackage): the script puts them, with the portable ones, into the .appxsym the Store's
-      crash analysis reads.
-    -->
-    <AppxPackageIncludePrivateSymbols>true</AppxPackageIncludePrivateSymbols>
-    <StoreAssetsDir Condition="'$(StoreAssetsDir)' == ''">$(MSBuildThisFileDirectory)..\..\packaging\msix\Assets\</StoreAssetsDir>
-
-    <!--
-      The package build's obj and bin are under artifacts (Directory.Build.props), so the SDK no longer leaves this
-      folder's own obj and bin out by itself: without this line the unpackaged build's generated sources there would
-      be compiled into the package build a second time.
-    -->
-    <DefaultItemExcludes>$(DefaultItemExcludes);bin\**;obj\**</DefaultItemExcludes>
-  </PropertyGroup>
-  <ItemGroup Condition="'$(WindowsPackageType)' == 'MSIX'">
-    <AppxManifest Include="$(StoreAppxManifest)" />
-    <Content Include="$(StoreAssetsDir)*.png" Link="Assets\Store\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  <!-- The driver of runs nobody sees (dev/ui.ps1). -->
+  <ItemGroup Condition="'$(Configuration)' == 'Debug'">
+    <Compile Include="..\..\dev\ui\*.cs" LinkBase="Dev" />
   </ItemGroup>
-  <ItemGroup Condition="'$(WindowsPackageType)' == 'MSIX' And '$(StoreExtraFilesDir)' != ''">
-    <Content Include="$(StoreExtraFilesDir)**\*" Link="%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
-  </ItemGroup>
-
-  <!--
-    crossgen2's native PDBs (<name>.ni.pdb) are published next to the binaries, and the packaging takes every published
-    file. They are removed from its inputs here, before it computes the package's files: they belong in the Store's
-    symbol upload, which tools/release/package-msix.ps1 makes from the publish folder, not in every user's download.
-    Hooked like the Windows App SDK's own payload filter for Native AOT (WinAppSdkRemoveLinkedFilesFromPayload).
-  -->
-  <Target Name="LeaveNativeSymbolsOutOfThePackage" AfterTargets="GetPackagingOutputs" BeforeTargets="_ComputeAppxPackagePayload" Condition="'$(WindowsPackageType)' == 'MSIX'">
-    <ItemGroup>
-      <PackagingOutputs Remove="@(PackagingOutputs)" Condition="'%(Extension)' == '.pdb' And $([System.String]::Copy('%(Filename)').ToLowerInvariant().EndsWith('.ni'))" />
-    </ItemGroup>
-  </Target>
-
-  <!--
-    The packaging also runs Visual Studio's own symbol-package step whenever the package holds a .pdb, whatever
-    AppxSymbolPackageEnabled says: it needs mspdbcmf.exe from Visual Studio's C++ tools, warns where that is missing
-    (a plain `dotnet publish` never finds it), and would leave crossgen2's native PDBs out of what it makes. The script
-    makes the symbol upload instead, so that step gets nothing to do.
-  -->
-  <Target Name="LeaveTheSymbolPackageToTheScript" AfterTargets="_CalculateInputsForGenerateAppxPackageRecipe" Condition="'$(WindowsPackageType)' == 'MSIX'">
-    <ItemGroup>
-      <PDBPayload Remove="@(PDBPayload)" />
-    </ItemGroup>
-  </Target>
 </Project>

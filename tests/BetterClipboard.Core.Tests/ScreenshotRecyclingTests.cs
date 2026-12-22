@@ -19,8 +19,7 @@ public sealed class ScreenshotRecyclingTests : IAsyncLifetime
 
     public ValueTask InitializeAsync()
     {
-        store = new ClipStore(temp.DatabasePath);
-        store.Initialize();
+        store = temp.OpenStore();
         service = new ClipHistoryService(store, null, () => new CaptureRules { Retention = RetentionPolicy.Unlimited }) { FileRecycler = recycler };
         service.Start();
         return ValueTask.CompletedTask;
@@ -39,13 +38,11 @@ public sealed class ScreenshotRecyclingTests : IAsyncLifetime
     {
         recycler.Has(@"C:\Shots\a.png", modified: Written.AddTicks(extraTicks));
         var entry = await AddAsync(1, origin, "a", onDisk: false);
-        var reports = new List<RecycleResult>();
-        service.ScreenshotsRecycled += (_, result) => reports.Add(result);
+        service.RecyclingFailed += (_, _) => Assert.Fail("nothing failed");
 
-        await service.DeleteAsync(entry.Id);
+        await service.DeleteAsync([entry.Id]);
 
         Assert.Equal([@"C:\Shots\a.png"], recycler.Recycled);
-        Assert.Equal(new RecycleResult(1, 0), Assert.Single(reports));
         Assert.Null(await service.GetEntryAsync(entry.Id));
     }
 
@@ -63,7 +60,7 @@ public sealed class ScreenshotRecyclingTests : IAsyncLifetime
 
         var entry = await AddAsync(1, origin, "a", onDisk: false);
 
-        await service.DeleteAsync(entry.Id);
+        await service.DeleteAsync([entry.Id]);
 
         Assert.Empty(recycler.Recycled);
         Assert.Null(await service.GetEntryAsync(entry.Id));
@@ -77,7 +74,7 @@ public sealed class ScreenshotRecyclingTests : IAsyncLifetime
         var file = new SourceFile(@"C:\Shots\a.png", size, Written, dated ? Written : null, "PNG");
         var entry = await AddAsync(1, ClipOrigin.ShareX, "a", file: file);
 
-        await service.DeleteAsync(entry.Id);
+        await service.DeleteAsync([entry.Id]);
 
         Assert.Empty(recycler.Recycled);
     }
@@ -88,7 +85,7 @@ public sealed class ScreenshotRecyclingTests : IAsyncLifetime
         service.FileRecycler = null;
         var entry = await AddAsync(1, ClipOrigin.ShareX, "a");
 
-        await service.DeleteAsync(entry.Id);
+        await service.DeleteAsync([entry.Id]);
 
         Assert.Empty(recycler.Recycled);
         Assert.Null(await service.GetEntryAsync(entry.Id));
@@ -100,10 +97,10 @@ public sealed class ScreenshotRecyclingTests : IAsyncLifetime
         var first = await AddAsync(1, ClipOrigin.ShareX, "a");
         var second = await AddAsync(2, ClipOrigin.ShareX, "a");
 
-        await service.DeleteAsync(first.Id);
+        await service.DeleteAsync([first.Id]);
         Assert.Empty(recycler.Recycled);
 
-        await service.DeleteAsync(second.Id);
+        await service.DeleteAsync([second.Id]);
         Assert.Equal([@"C:\Shots\a.png"], recycler.Recycled);
     }
 
@@ -128,14 +125,13 @@ public sealed class ScreenshotRecyclingTests : IAsyncLifetime
         recycler.Fail = !shellThrows;
         recycler.Throw = shellThrows;
         var entry = await AddAsync(1, ClipOrigin.ShareX, "a");
-        var reports = new List<RecycleResult>();
-        service.ScreenshotsRecycled += (_, result) => reports.Add(result);
+        var failures = new List<int>();
+        service.RecyclingFailed += (_, files) => failures.Add(files);
 
-        await service.DeleteAsync(entry.Id);
+        await service.DeleteAsync([entry.Id]);
 
         Assert.Null(await service.GetEntryAsync(entry.Id));
-        Assert.Equal(shellThrows ? 0 : 1, reports.Count);
-        Assert.All(reports, report => Assert.Equal(new RecycleResult(0, 1), report));
+        Assert.Equal([1], failures);
     }
 
     [Fact]
@@ -169,7 +165,7 @@ public sealed class ScreenshotRecyclingTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task DeleteListed_OneOperationWithItsCounts()
+    public async Task DeleteMany_IsOneOperation()
     {
         recycler.FailPath = @"C:\Shots\c.png";
         var one = await AddAsync(1, ClipOrigin.ShareX, "a");
@@ -178,15 +174,16 @@ public sealed class ScreenshotRecyclingTests : IAsyncLifetime
         var text = (await service.AddAsync(TestData.Text("a text card")))!;
         var kept = (await service.AddAsync(TestData.Text("kept by the caller")))!;
         var events = new List<ClipChangeKind>();
+        var failures = new List<int>();
         service.Changed += (_, e) => events.Add(e.Kind);
+        service.RecyclingFailed += (_, files) => failures.Add(files);
 
-        var result = await service.DeleteListedAsync([one.Id, two.Id, three.Id, text.Id, 9999, one.Id]);
+        Assert.Equal([one.Id, two.Id, three.Id, text.Id], await service.DeleteAsync([one.Id, two.Id, three.Id, text.Id, 9999, one.Id]));
 
-        Assert.Equal(new ListedDeletion(4, 2, 1), result);
         Assert.Equal([ClipChangeKind.Reset], events);
+        Assert.Equal([1], failures);
         Assert.Equal([@"C:\Shots\a.png", @"C:\Shots\b.png"], recycler.Recycled.Order());
         Assert.NotNull(await service.GetEntryAsync(kept.Id));
-        Assert.Equal(new ListedDeletion(0, 0, 0), await service.DeleteListedAsync([]));
     }
 
     [Fact]
@@ -195,7 +192,7 @@ public sealed class ScreenshotRecyclingTests : IAsyncLifetime
         await AddAsync(1, ClipOrigin.ShareX, "old");
         await AddAsync(2, ClipOrigin.ShareX, "newer");
 
-        await using var pruning = new ClipHistoryService(store, null, () => new CaptureRules { Retention = new RetentionPolicy(1, null, 0) }) { FileRecycler = recycler };
+        await using var pruning = new ClipHistoryService(store, null, () => new CaptureRules { Retention = new RetentionPolicy(null, 64) }) { FileRecycler = recycler };
         pruning.Start();
         Assert.Equal(1, await pruning.PruneAsync());
 
@@ -204,7 +201,7 @@ public sealed class ScreenshotRecyclingTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task DeleteListed_TakesMoreThanAPageOfCards()
+    public async Task DeleteMany_TakesMoreThanAPage()
     {
         var ids = new List<long>();
         for (int i = 0; i < 130; i++)
@@ -214,52 +211,9 @@ public sealed class ScreenshotRecyclingTests : IAsyncLifetime
 
         var other = (await service.AddAsync(TestData.Text("another card")))!;
 
-        Assert.Equal(130, (await service.DeleteListedAsync(ids)).Deleted);
+        Assert.Equal(130, (await service.DeleteAsync(ids)).Count);
         Assert.Equal([other.Id], (await service.QueryAsync(new ClipQuery { Limit = 500 })).Select(entry => entry.Id));
     }
-
-    [Fact]
-    public void DeleteListed_SelectsEveryUnpinnedCardOnce()
-    {
-        ClipEntry[] listed = [Card(1, pinned: true), Card(2), Card(3), Card(3), Card(4, pinned: true)];
-
-        Assert.Equal([2L, 3L], DeleteListed.Select(listed));
-        Assert.Empty(DeleteListed.Select(listed.Where(entry => entry.IsPinned)));
-    }
-
-    [Theory]
-    [InlineData(214, 37, 0, "Deleted 214 cards, 37 screenshots moved to the Recycle Bin")]
-    [InlineData(1, 0, 0, "Deleted 1 card")]
-    [InlineData(5, 2, 1, "Deleted 5 cards, 2 screenshots moved to the Recycle Bin, 1 screenshot file could not be moved")]
-    [InlineData(0, 0, 0, "Nothing to delete: every listed card is pinned")]
-    public void Summary_SaysWhatWasDone(int deleted, int recycled, int failed, string expected) =>
-        WithEnglish(() => Assert.Equal(expected, DeleteListed.Summary(new ListedDeletion(deleted, recycled, failed))));
-
-    [Fact]
-    public void RecycleFailure_AndClearNote_SayTheCount() => WithEnglish(() =>
-    {
-        Assert.Equal("3 screenshot files could not be moved to the Recycle Bin", DeleteListed.RecycleFailure(3));
-        Assert.Equal(string.Empty, DeleteListed.ClearNote(0));
-        Assert.Equal("1 screenshot file moves to the Recycle Bin.", DeleteListed.ClearNote(1));
-        Assert.Equal("1,204 screenshot files move to the Recycle Bin.", DeleteListed.ClearNote(1204));
-    });
-
-    private static void WithEnglish(Action body)
-    {
-        string previous = UiText.Language;
-        try
-        {
-            UiText.Language = "en";
-            body();
-        }
-        finally
-        {
-            UiText.Language = previous;
-        }
-    }
-
-    private static ClipEntry Card(long id, bool pinned = false) =>
-        new() { Id = id, Kind = ClipKind.Image, Origin = ClipOrigin.Captured, Preview = "Image", ContentHash = $"h{id}", IsPinned = pinned };
 
     private async Task<ClipEntry> AddAsync(byte seed, ClipOrigin origin, string name, bool onDisk = true, SourceFile? file = null)
     {

@@ -18,8 +18,7 @@ public sealed class CaptureTrimTests : IAsyncLifetime
 
     public ValueTask InitializeAsync()
     {
-        var store = new ClipStore(temp.DatabasePath);
-        store.Initialize();
+        var store = temp.OpenStore();
         service = new ClipHistoryService(store, null, () => rules);
         service.TextTrimmed += (_, capture) =>
         {

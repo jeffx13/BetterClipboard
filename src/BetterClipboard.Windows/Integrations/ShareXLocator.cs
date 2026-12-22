@@ -1,153 +1,53 @@
 using System.Diagnostics;
-using System.Globalization;
 using System.Text.Json;
+using BetterClipboard.Core.Integrations;
+using BetterClipboard.Core.Model;
 using Microsoft.Win32;
 
 namespace BetterClipboard.Windows.Integrations;
 
-/// <summary>
-/// What BetterClipboard found out about ShareX on this machine.
-/// </summary>
-/// <param name="IsInstalled">Whether ShareX is installed (or at least has a personal folder) — decides whether the panel shows a ShareX tab.</param>
-/// <param name="ExecutablePath"><c>ShareX.exe</c> when known (source app of imported screenshots), else <see langword="null"/>.</param>
-/// <param name="PersonalFolder">ShareX's personal folder (settings, history, default screenshots), empty when not installed.</param>
-/// <param name="Folders">Where ShareX saves screenshots: roots plus subfolder patterns (see <see cref="ShareXFolderRule"/>).</param>
-/// <param name="ThumbnailSuffix">File-name suffix of the thumbnails ShareX can save next to screenshots (skipped).</param>
-/// <param name="DetectedBy">How ShareX was found, for the Settings status line and the log.</param>
-public sealed record ShareXInstallation(
-    bool IsInstalled,
-    string? ExecutablePath,
-    string PersonalFolder,
-    IReadOnlyList<ShareXFolderRule> Folders,
-    string ThumbnailSuffix,
-    string DetectedBy)
+/// <param name="ExecutablePath">Null when only its folder was found.</param>
+public sealed record ShareXInstallation(bool IsInstalled, string? ExecutablePath, string PersonalFolder, IReadOnlyList<ShareXFolderRule> Folders, string ThumbnailSuffix) : IScreenshotFolders
 {
-    /// <summary>ShareX's default thumbnail suffix (<c>TaskSettings.ImageSettings.ThumbnailName</c>).</summary>
     public const string DefaultThumbnailSuffix = "-thumbnail";
 
-    /// <summary>Still-image formats ShareX can save (plus WebP, which WIC reads). GIF may be an animation — checked when read.</summary>
-    public static readonly IReadOnlySet<string> ImageExtensions =
-        new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".png", ".jpg", ".jpeg", ".bmp", ".gif", ".tif", ".tiff", ".webp" };
+    public static ShareXInstallation NotFound { get; } = new(false, null, string.Empty, [], DefaultThumbnailSuffix);
 
-    /// <summary>The <see cref="DetectedBy"/> of <see cref="NotFound"/> (one of <see cref="ShareXLocator.DetectedByTemplates"/>).</summary>
-    public const string NotFoundReason = "not found";
+    public bool IsPresent => IsInstalled;
 
-    /// <summary>ShareX is not on this machine.</summary>
-    public static ShareXInstallation NotFound { get; } = new(false, null, string.Empty, [], DefaultThumbnailSuffix, NotFoundReason);
-
-    /// <summary>
-    /// Folders to watch recursively: the distinct <see cref="Folders"/> roots, none inside another. Computed on
-    /// each call (a handful of rules).
-    /// </summary>
     public IReadOnlyList<string> WatchFolders => ShareXFolderRule.MinimalRoots(Folders);
 
-    /// <summary>
-    /// Whether a file is a screenshot ShareX could have saved: an image extension, not a thumbnail, in a
-    /// folder one of the <see cref="Folders"/> rules can produce.
-    /// </summary>
-    /// <param name="path">Absolute file path.</param>
-    /// <returns><see langword="true"/> for screenshot candidates (the content is checked when read).</returns>
-    public bool IsScreenshotFile(string path)
-    {
-        if (string.IsNullOrEmpty(path) || !ImageExtensions.Contains(Path.GetExtension(path)))
-        {
-            return false;
-        }
+    public bool IncludeSubfolders => true;
 
-        if (ThumbnailSuffix.Length > 0 && Path.GetFileNameWithoutExtension(path).EndsWith(ThumbnailSuffix, StringComparison.OrdinalIgnoreCase))
-        {
-            return false;
-        }
+    public ClipOrigin Origin => ClipOrigin.ShareX;
 
-        return Folders.Any(rule => rule.Contains(path));
-    }
+    public bool IsScreenshotFile(string path) =>
+        WindowsScreenshots.IsImageFile(path)
+        && !(ThumbnailSuffix.Length > 0 && Path.GetFileNameWithoutExtension(path).EndsWith(ThumbnailSuffix, StringComparison.OrdinalIgnoreCase))
+        && Folders.Any(rule => rule.Contains(path));
 
-    /// <summary>Whether two installations watch exactly the same places (the part a re-location must act on).</summary>
-    /// <param name="other">Other installation.</param>
-    /// <returns><see langword="true"/> when rules and thumbnail suffix are equal.</returns>
-    public bool WatchesSameAs(ShareXInstallation? other) =>
-        other is not null
-        && Folders.SequenceEqual(other.Folders)
-        && string.Equals(ThumbnailSuffix, other.ThumbnailSuffix, StringComparison.OrdinalIgnoreCase);
+    public SourceAppInfo SourceOf(string path) => new("ShareX", ExecutablePath, "ShareX");
 }
 
-/// <summary>
-/// The inputs <see cref="ShareXLocator.Resolve"/> needs from the machine, separated so the folder logic
-/// runs against fake folders in tests.
-/// </summary>
-/// <param name="InstallDirectory">ShareX's program folder from the uninstall registration, if any.</param>
-/// <param name="RegistryPersonalPath">The <c>SOFTWARE\ShareX\PersonalPath</c> registry value, if any.</param>
-/// <param name="DocumentsFolder">The user's Documents folder (default personal folder parent).</param>
-/// <param name="LocalAppDataFolder"><c>%LOCALAPPDATA%</c> (where old ShareX versions kept <c>PersonalPath.cfg</c>).</param>
-/// <param name="DetectedBy">How the install was found.</param>
+/// <summary>Handed in, so that tests can use folders of their own.</summary>
 public sealed record ShareXLocatorInputs(
     string? InstallDirectory,
     string? RegistryPersonalPath,
     string DocumentsFolder,
-    string LocalAppDataFolder,
-    string DetectedBy);
+    string LocalAppDataFolder);
 
 /// <summary>
-/// Finds ShareX and the folders its screenshots are saved to, by applying ShareX's own rules (studied in
-/// its source for interoperability — none of its GPL code is used):
-/// <list type="number">
-/// <item><b>Personal folder:</b> <c>&lt;exe dir&gt;\ShareX</c> in portable mode (a <c>Portable</c> file
-/// next to the exe), else the registry value <c>SOFTWARE\ShareX\PersonalPath</c> (HKLM, then HKCU), else
-/// <c>PersonalPath.cfg</c> (next to the exe, in <c>Documents\ShareX</c>, or the legacy
-/// <c>%LOCALAPPDATA%\ShareX</c>), else <c>Documents\ShareX</c>.</item>
-/// <item><b>Screenshots:</b> <c>ApplicationConfig.json</c> → <c>CustomScreenshotsPath</c> when
-/// <c>UseCustomScreenshotsPath</c> (with the <c>CustomScreenshotsPath2</c> fallback when the primary is
-/// missing), else <c>&lt;personal&gt;\Screenshots</c>. Below it comes the subfolder pattern
-/// <c>SaveImageSubFolderPattern</c> (default <c>%y-%mo</c>), or <c>SaveImageSubFolderPatternWindow</c>
-/// when set and the capture has a window title.</item>
-/// <item><b>Per-hotkey folders:</b> task settings (<c>DefaultTaskSettings</c> in
-/// <c>ApplicationConfig.json</c>, each hotkey in <c>HotkeysConfig.json</c>) can override the whole folder with
-/// a pattern such as <c>D:\Shots\%y-%mo</c>. The fixed part before the first name token is the root, and the
-/// rest is the subfolder pattern.</item>
-/// </list>
-/// Relative paths are resolved against ShareX's program folder, as ShareX does.
+/// Finds ShareX's screenshot folders by its own rules: next to the program for the portable kind, else from the registry, else from
+/// its small settings files, else in Documents. The file with its passwords is never opened.
 /// </summary>
-/// <remarks>
-/// Only the few settings above are read, with a sharing mode that never blocks ShareX's own writes;
-/// <c>UploadersConfig.json</c> (which holds upload credentials) is never opened. Any unreadable or
-/// unexpected file degrades to ShareX's defaults instead of failing.
-/// </remarks>
 public static class ShareXLocator
 {
-    /// <summary>{0}: the variable that points an isolated run at a fake personal folder.</summary>
-    private const string OverrideVia = "{0} override";
+    private const string InstallerAppId = "82E6AC09-0FEF-4390-AD9F-0DD3F5561EFC";
 
-    /// <summary>{0}: the registry hive of ShareX's own installer registration.</summary>
-    private const string InstallerVia = "installer registration ({0})";
-
-    /// <summary>{0}: the uninstall entry's key name (Steam's, say); {1}: its hive.</summary>
-    private const string UninstallEntryVia = "uninstall entry '{0}' ({1})";
-
-    /// <summary>Found through the running <c>ShareX.exe</c>.</summary>
-    private const string RunningProcessVia = "running process";
-
-    /// <summary>Found through the personal folder alone (no program folder known).</summary>
-    private const string PersonalFolderVia = "personal folder";
-
-    /// <summary>
-    /// Every <see cref="ShareXInstallation.DetectedBy"/> wording, as composite formats: Settings shows it in the
-    /// interface language through <c>UiText.TranslateFormatted</c>, the log keeps the English. A new wording must be one
-    /// of these constants and have an entry in every catalog (the tests check the catalogs).
-    /// </summary>
-    public static IReadOnlyList<string> DetectedByTemplates { get; } =
-        [OverrideVia, InstallerVia, UninstallEntryVia, RunningProcessVia, PersonalFolderVia, ShareXInstallation.NotFoundReason];
-
-    /// <summary>The Inno Setup <c>AppId</c> of ShareX's installer (uninstall key <c>{AppId}_is1</c>).</summary>
-    public const string InstallerAppId = "82E6AC09-0FEF-4390-AD9F-0DD3F5561EFC";
-
-    /// <summary>
-    /// Environment variable that points the integration at a different ShareX personal folder — for tests
-    /// and isolated dev runs, which must never pick up the user's real screenshots.
-    /// </summary>
+    /// <summary>For tests: another folder than the user's own.</summary>
     public const string PersonalFolderOverrideVariable = "BETTERCLIPBOARD_SHAREX_DIR";
 
-    /// <summary>ShareX's default <c>SaveImageSubFolderPattern</c> (year-month folders).</summary>
-    public const string DefaultSubFolderPattern = "%y-%mo";
+    private const string DefaultSubFolderPattern = "%y-%mo";
 
     private const string AppName = "ShareX";
     private const string UninstallPath = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
@@ -158,11 +58,6 @@ public static class ShareXLocator
         CommentHandling = JsonCommentHandling.Skip,
     };
 
-    /// <summary>
-    /// Locates ShareX on this machine: registry (installer, Steam), the override variable, and the
-    /// default personal folder.
-    /// </summary>
-    /// <returns>The installation, or <see cref="ShareXInstallation.NotFound"/>.</returns>
     public static ShareXInstallation Locate()
     {
         var documents = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
@@ -171,22 +66,14 @@ public static class ShareXLocator
         if (Environment.GetEnvironmentVariable(PersonalFolderOverrideVariable) is { Length: > 0 } overridden)
         {
             // The override replaces the registry lookup entirely: an isolated run must not see the real install.
-            return Resolve(new ShareXLocatorInputs(null, overridden, documents, localAppData, string.Format(CultureInfo.InvariantCulture, OverrideVia, PersonalFolderOverrideVariable)));
+            return Resolve(new ShareXLocatorInputs(null, overridden, documents, localAppData));
         }
 
-        var (installDirectory, detectedBy) = FindInstallDirectory();
-        return Resolve(new ShareXLocatorInputs(installDirectory, ReadRegistryPersonalPath(), documents, localAppData, detectedBy));
+        return Resolve(new ShareXLocatorInputs(FindInstallDirectory(), ReadRegistryPersonalPath(), documents, localAppData));
     }
 
-    /// <summary>
-    /// Applies ShareX's folder rules to explicit inputs (see the class summary).
-    /// </summary>
-    /// <param name="inputs">Machine facts.</param>
-    /// <returns>The installation; <see cref="ShareXInstallation.NotFound"/> when there is neither an install nor a personal folder.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="inputs"/> is <see langword="null"/>.</exception>
     public static ShareXInstallation Resolve(ShareXLocatorInputs inputs)
     {
-        ArgumentNullException.ThrowIfNull(inputs);
         string? exe = inputs.InstallDirectory is { } dir && File.Exists(Path.Combine(dir, "ShareX.exe")) ? Path.Combine(dir, "ShareX.exe") : null;
         string defaultPersonal = Path.Combine(inputs.DocumentsFolder, AppName);
         string personal = ResolvePersonalFolder(inputs, defaultPersonal);
@@ -240,16 +127,9 @@ public static class ShareXLocator
                 ? suffix
                 : ShareXInstallation.DefaultThumbnailSuffix;
 
-        return new ShareXInstallation(true, exe, personal, rules.Distinct().ToArray(), thumbnailSuffix, inputs.DetectedBy);
+        return new ShareXInstallation(true, exe, personal, rules.Distinct().ToArray(), thumbnailSuffix);
     }
 
-    /// <summary>
-    /// Expands folder variables the way ShareX does for its paths: <c>%&lt;SpecialFolder&gt;%</c> names (e.g.
-    /// <c>%MyPictures%</c>, case-insensitive) first, then environment variables. Name-parser tokens such as
-    /// <c>%y</c> are left alone.
-    /// </summary>
-    /// <param name="path">A configured path.</param>
-    /// <returns>The expanded path (the input when blank).</returns>
     public static string ExpandFolderVariables(string path)
     {
         if (string.IsNullOrWhiteSpace(path))
@@ -269,20 +149,7 @@ public static class ShareXLocator
         return Environment.ExpandEnvironmentVariables(path);
     }
 
-    /// <summary>
-    /// The fixed folder in front of a ShareX folder pattern: <c>D:\Shots\%y-%mo\%pn</c> → <c>D:\Shots</c>.
-    /// Everything ShareX can create below it is covered by a recursive watch.
-    /// </summary>
-    /// <param name="pattern">An expanded folder pattern.</param>
-    /// <returns>The fixed prefix, or <see langword="null"/> when nothing fixed and absolute remains.</returns>
-    public static string? FixedPrefix(string pattern) => SplitPattern(pattern)?.Root;
-
-    /// <summary>
-    /// Splits an expanded ShareX folder pattern into its fixed root and the subfolder pattern below it:
-    /// <c>D:\Shots\Game-%pn\%y</c> → (<c>D:\Shots</c>, <c>Game-%pn\%y</c>). A pattern without tokens is all root.
-    /// </summary>
-    /// <param name="pattern">An expanded, absolute folder pattern.</param>
-    /// <returns>The parts, or <see langword="null"/> when nothing fixed and absolute remains (e.g. <c>%y\Shots</c>).</returns>
+    /// <returns>Null when no fixed folder is left.</returns>
     public static (string Root, string Relative)? SplitPattern(string pattern)
     {
         if (string.IsNullOrWhiteSpace(pattern))
@@ -309,10 +176,6 @@ public static class ShareXLocator
             : null;
     }
 
-    /// <summary>Resolves the personal folder by ShareX's precedence (see the class summary).</summary>
-    /// <param name="inputs">Machine facts.</param>
-    /// <param name="defaultPersonal"><c>Documents\ShareX</c>.</param>
-    /// <returns>The personal folder.</returns>
     private static string ResolvePersonalFolder(ShareXLocatorInputs inputs, string defaultPersonal)
     {
         if (inputs.InstallDirectory is { } installDirectory && File.Exists(Path.Combine(installDirectory, "Portable")))
@@ -347,10 +210,6 @@ public static class ShareXLocator
         return defaultPersonal;
     }
 
-    /// <summary>ShareX's <c>ScreenshotsParentFolder</c>: custom path, its fallback, or <c>&lt;personal&gt;\Screenshots</c>.</summary>
-    /// <param name="config">Root of <c>ApplicationConfig.json</c>, if readable.</param>
-    /// <param name="personal">Personal folder.</param>
-    /// <returns>The folder.</returns>
     private static string ScreenshotsParentFolder(JsonElement? config, string personal)
     {
         if (GetBool(config, "UseCustomScreenshotsPath"))
@@ -375,10 +234,6 @@ public static class ShareXLocator
         return Path.Combine(personal, "Screenshots");
     }
 
-    /// <summary>Adds a task's override folder as a rule when the task overrides the screenshots folder.</summary>
-    /// <param name="taskSettings">A <c>TaskSettings</c> object.</param>
-    /// <param name="installDirectory">ShareX's program folder (base of relative patterns), if known.</param>
-    /// <param name="rules">Accumulated rules.</param>
     private static void AddOverrideFolder(JsonElement taskSettings, string? installDirectory, List<ShareXFolderRule> rules)
     {
         if (taskSettings.ValueKind == JsonValueKind.Object
@@ -391,10 +246,6 @@ public static class ShareXLocator
         }
     }
 
-    /// <summary>Adds a rule, skipping one whose root is not a usable path (a hand-edited or corrupt setting).</summary>
-    /// <param name="rules">Accumulated rules.</param>
-    /// <param name="root">Absolute root.</param>
-    /// <param name="relativePattern">Subfolder pattern.</param>
     private static void AddRule(List<ShareXFolderRule> rules, string root, string relativePattern)
     {
         try
@@ -407,12 +258,7 @@ public static class ShareXLocator
         }
     }
 
-    /// <summary>
-    /// Makes a configured path absolute the way ShareX does (relative = relative to its program folder).
-    /// </summary>
-    /// <param name="path">An expanded path or pattern.</param>
-    /// <param name="installDirectory">ShareX's program folder, if known.</param>
-    /// <returns>The absolute path, or <see langword="null"/> when it is relative and the program folder is unknown.</returns>
+    /// <returns>Null when it is relative and the program's folder is not known.</returns>
     private static string? Absolute(string path, string? installDirectory)
     {
         if (string.IsNullOrWhiteSpace(path))
@@ -430,9 +276,7 @@ public static class ShareXLocator
         return installDirectory is not null && !Path.IsPathRooted(path) ? Path.Combine(installDirectory, path) : null;
     }
 
-    /// <summary>Finds ShareX's program folder: its installer's uninstall key, else any uninstall entry named ShareX (Steam), else the running process.</summary>
-    /// <returns>The folder (or <see langword="null"/>) and how it was found.</returns>
-    private static (string? Directory, string DetectedBy) FindInstallDirectory()
+    private static string? FindInstallDirectory()
     {
         foreach (var (hive, view) in new[] { (RegistryHive.LocalMachine, RegistryView.Registry64), (RegistryHive.LocalMachine, RegistryView.Registry32), (RegistryHive.CurrentUser, RegistryView.Default) })
         {
@@ -449,7 +293,7 @@ public static class ShareXLocator
                 {
                     if (installer?.GetValue("InstallLocation") is string location && Directory.Exists(location))
                     {
-                        return (location, string.Format(CultureInfo.InvariantCulture, InstallerVia, hive));
+                        return location;
                     }
                 }
 
@@ -459,7 +303,7 @@ public static class ShareXLocator
                     if (entry?.GetValue("DisplayName") is string display && string.Equals(display, AppName, StringComparison.OrdinalIgnoreCase)
                         && entry.GetValue("InstallLocation") is string location && Directory.Exists(location))
                     {
-                        return (location, string.Format(CultureInfo.InvariantCulture, UninstallEntryVia, name, hive));
+                        return location;
                     }
                 }
             }
@@ -477,7 +321,7 @@ public static class ShareXLocator
                 {
                     if (process.MainModule?.FileName is { } exe)
                     {
-                        return (Path.GetDirectoryName(exe), RunningProcessVia);
+                        return Path.GetDirectoryName(exe);
                     }
                 }
             }
@@ -487,11 +331,10 @@ public static class ShareXLocator
             // Not allowed to inspect it (elevated ShareX): fall back to the personal-folder check.
         }
 
-        return (null, PersonalFolderVia);
+        return null;
     }
 
-    /// <summary>Reads <c>SOFTWARE\ShareX\PersonalPath</c> (HKLM first, like ShareX).</summary>
-    /// <returns>The value, or <see langword="null"/>.</returns>
+    /// <returns>Null when it is not set.</returns>
     private static string? ReadRegistryPersonalPath()
     {
         foreach (var hive in new[] { Registry.LocalMachine, Registry.CurrentUser })
@@ -513,9 +356,7 @@ public static class ShareXLocator
         return null;
     }
 
-    /// <summary>Reads a small text file without blocking ShareX's writes.</summary>
-    /// <param name="path">File.</param>
-    /// <returns>The trimmed text, or <see langword="null"/> when missing or unreadable.</returns>
+    /// <returns>Null when it cannot be read.</returns>
     private static string? ReadText(string path)
     {
         try
@@ -535,9 +376,7 @@ public static class ShareXLocator
         }
     }
 
-    /// <summary>Parses a ShareX JSON settings file without blocking ShareX's writes.</summary>
-    /// <param name="path">File.</param>
-    /// <returns>The document (caller disposes), or <see langword="null"/> when missing, unreadable or invalid.</returns>
+    /// <returns>Null when it cannot be read.</returns>
     private static JsonDocument? ReadJson(string path)
     {
         try
@@ -556,19 +395,11 @@ public static class ShareXLocator
         }
     }
 
-    /// <summary>A string property, or <see langword="null"/>.</summary>
-    /// <param name="element">Object (may be absent).</param>
-    /// <param name="name">Property name.</param>
-    /// <returns>The value.</returns>
     private static string? GetString(JsonElement? element, string name) =>
         element is { ValueKind: JsonValueKind.Object } value && value.TryGetProperty(name, out var property) && property.ValueKind == JsonValueKind.String
             ? property.GetString()
             : null;
 
-    /// <summary>A boolean property, <see langword="false"/> when absent or not a boolean.</summary>
-    /// <param name="element">Object (may be absent).</param>
-    /// <param name="name">Property name.</param>
-    /// <returns>The value.</returns>
     private static bool GetBool(JsonElement? element, string name) =>
         element is { ValueKind: JsonValueKind.Object } value && value.TryGetProperty(name, out var property) && property.ValueKind == JsonValueKind.True;
 }

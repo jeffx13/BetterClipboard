@@ -11,39 +11,22 @@ using BetterClipboard.Core.Storage;
 
 namespace BetterClipboard.Core.Tests;
 
-/// <summary>
-/// Settings' <em>Delete stored…</em> (CLAUDE.md §2.43): what each integration stores as parts (<see cref="StoredData"/>),
-/// the store counting, showing and deleting them (<see cref="ClipStore.SummarizeStored"/>,
-/// <see cref="ClipStore.GetStoredExamples"/>, <see cref="ClipStore.DeleteStored"/>), and the history service's preview,
-/// counts and deletion of entries, lists and prompt archives.
-/// </summary>
-/// <remarks>
-/// The owner's choices (2026-11-09): everything the integration's tab lists, pinned and grouped entries kept unless ticked,
-/// and the source app's own files never touched (nothing here touches a file: the store is all there is).
-/// </remarks>
 public sealed class StoredDataTests : IAsyncLifetime
 {
-    /// <summary>Notepad++ as the source of copies made in it.</summary>
     private static readonly SourceAppInfo NotepadPlusPlus = NotepadPlusPlusSources.Source(@"C:\Program Files\Notepad++\notepad++.exe");
 
-    /// <summary>Everything as the source of copies made in it.</summary>
     private static readonly SourceAppInfo EverythingApp = new("Everything", @"C:\Program Files\Everything\Everything.exe", "Everything");
 
     private readonly TempDirectory temp = TestData.NewTempDirectory();
     private ClipStore store = null!;
     private ClipHistoryService? service;
 
-    /// <summary>Creates a store over a temp database (the service is started by each test that needs it).</summary>
-    /// <returns>A completed task.</returns>
     public ValueTask InitializeAsync()
     {
-        store = new ClipStore(temp.DatabasePath);
-        store.Initialize();
+        store = temp.OpenStore();
         return ValueTask.CompletedTask;
     }
 
-    /// <summary>Stops the service, if one was started, and deletes the temp store.</summary>
-    /// <returns>A task completing after shutdown.</returns>
     public async ValueTask DisposeAsync()
     {
         if (service is not null)
@@ -54,11 +37,6 @@ public sealed class StoredDataTests : IAsyncLifetime
         temp.Dispose();
     }
 
-    /// <summary>
-    /// Every source has parts with unique ids, a label of their own, a note, a name and a switch title; its pinned-or-grouped
-    /// part covers exactly its entry parts' slices and starts unticked, like the hidden lists; entry parts take only
-    /// unprotected entries.
-    /// </summary>
     [Fact]
     public void Parts_AreWellFormed()
     {
@@ -69,7 +47,6 @@ public sealed class StoredDataTests : IAsyncLifetime
             Assert.Equal(parts.Count, parts.Select(p => p.Id).Distinct().Count());
             Assert.All(parts, part => Assert.NotEqual(part.Id, StoredText.LabelOf(part.Id)));
             Assert.False(string.IsNullOrWhiteSpace(StoredText.NoteOf(source)));
-            Assert.False(string.IsNullOrWhiteSpace(StoredText.SourceNameOf(source)));
             Assert.False(string.IsNullOrWhiteSpace(StoredText.SwitchTitleOf(source)));
 
             var entryParts = parts.Where(p => p.Kind == StoredPartKind.Entries && p.Id != StoredData.ProtectedPartId).ToList();
@@ -89,11 +66,6 @@ public sealed class StoredDataTests : IAsyncLifetime
         }
     }
 
-    /// <summary>
-    /// "Everything its tab lists": a source's entry parts together — pinned and grouped included — are exactly the entries
-    /// its tab lists, never one more, over a store with every origin, the copies of every app, and pinned and grouped
-    /// entries. The two Notepad++ cards share the Notepad++ tab: together they cover it.
-    /// </summary>
     [Fact]
     public void EntryParts_TogetherAreTheTab()
     {
@@ -102,54 +74,13 @@ public sealed class StoredDataTests : IAsyncLifetime
         {
             var tab = TabIds(StoredData.TabOf(source));
             Assert.NotEmpty(tab);
-            Assert.Equal(tab, UnionIds(EntrySelections(source)));
+            Assert.Equal(tab.Count, store.CountStored(EntrySelections(source)));
         }
 
         var notepad = EntrySelections(StoredSource.NotepadPlusPlusTabs).Concat(EntrySelections(StoredSource.NotepadPlusPlusFiles)).ToList();
-        Assert.Equal(TabIds(ClipFilter.NotepadPlusPlus), UnionIds(notepad));
+        Assert.Equal(TabIds(ClipFilter.NotepadPlusPlus).Count, store.CountStored(notepad));
     }
 
-    /// <summary>
-    /// The counts of one pass: entries, bytes, newest and oldest use per union, an entry in two slices of a union counted
-    /// once, and an empty union all zero.
-    /// </summary>
-    [Fact]
-    public void Summarize_CountsEachUnion()
-    {
-        long shot = Add(TestData.ShareXShot(1, TestData.Now));
-        Add(TestData.Text("BC-TEST copied by ShareX", TestData.Now.AddMinutes(5), source: TestData.ShareX));
-        Add(TestData.Text("BC-TEST Notepad copy", TestData.Now.AddMinutes(9), source: TestData.Notepad));
-
-        var parts = StoredData.PartsOf(StoredSource.ShareX);
-        var stats = store.SummarizeStored([parts[0].Selections, parts[1].Selections, [.. parts[0].Selections, .. parts[0].Selections], []]);
-        Assert.Equal(new StoredStats(1, store.GetEntry(shot)!.SizeBytes, TestData.Now, TestData.Now), stats[0]);
-        Assert.Equal(1, stats[1].Count);
-        Assert.Equal(TestData.Now.AddMinutes(5), stats[1].Newest);
-        Assert.Equal(1, stats[2].Count);
-        Assert.Equal(StoredStats.Empty, stats[3]);
-        Assert.Empty(store.SummarizeStored([]));
-    }
-
-    /// <summary>A part's examples are its newest entries, most recently used first, at most as many as asked.</summary>
-    [Fact]
-    public void Examples_AreTheNewest()
-    {
-        for (int i = 0; i < 6; i++)
-        {
-            Add(TestData.ShareXShot((byte)(10 + i), TestData.Now.AddMinutes(i)));
-        }
-
-        var newest = store.GetStoredExamples(StoredData.PartsOf(StoredSource.ShareX)[0].Selections, 4);
-        Assert.Equal([TestData.Now.AddMinutes(5), TestData.Now.AddMinutes(4), TestData.Now.AddMinutes(3), TestData.Now.AddMinutes(2)],
-            newest.Select(e => e.LastUsedUtc));
-        Assert.Throws<ArgumentOutOfRangeException>(() => store.GetStoredExamples([], 0));
-    }
-
-    /// <summary>
-    /// Deleting the default ticks takes the tab's unprotected entries only — pinned and grouped ones and other tabs' entries
-    /// stay — and tombstones each: ShareX's catch-up cannot bring a deleted screenshot back, a new live copy of it is
-    /// recorded again.
-    /// </summary>
     [Fact]
     public void Delete_DefaultTicks_KeepsPinsGroupsAndOtherTabs_AndTombstones()
     {
@@ -182,10 +113,7 @@ public sealed class StoredDataTests : IAsyncLifetime
         Assert.NotNull(store.Upsert(live, Classify(live), null, bumpIfExists: true));
     }
 
-    /// <summary>
-    /// Ticking "Pinned or in a group" takes those too; the group itself stays (empty). An entry outside the tab — a pinned
-    /// copy without a source path, whose ShareX filter is NULL — is never taken by a protected slice.
-    /// </summary>
+    /// <summary>A pinned copy without a source path makes ShareX's filter NULL, not false.</summary>
     [Fact]
     public void Delete_ProtectedPart_TakesPinsAndGroups_NeverOtherTabs()
     {
@@ -203,7 +131,6 @@ public sealed class StoredDataTests : IAsyncLifetime
         Assert.Single(store.GetGroups(), g => g.Id == group.Id);
     }
 
-    /// <summary>Deleting nothing, or an empty union, changes nothing.</summary>
     [Fact]
     public void Delete_Nothing()
     {
@@ -213,32 +140,8 @@ public sealed class StoredDataTests : IAsyncLifetime
         Assert.Equal(1, store.GetStats().Count);
     }
 
-    /// <summary>
-    /// The dialog's texts keep a shortcut on one line: a word joiner on each side of a "+" between two letters or digits
-    /// (the title once broke as "…Win" / "+PrtScn?"), and nothing anywhere else.
-    /// </summary>
-    /// <param name="text">The text.</param>
-    /// <param name="expected">The text as shown.</param>
-    [Theory]
-    [InlineData("Delete what BetterClipboard stored from Snipping Tool and Win+PrtScn?", "Delete what BetterClipboard stored from Snipping Tool and Win\u2060+\u2060PrtScn?")]
-    [InlineData("Ctrl+Shift+V", "Ctrl\u2060+\u2060Shift\u2060+\u2060V")]
-    [InlineData("截图工具和 Win+PrtScn", "截图工具和 Win\u2060+\u2060PrtScn")]
-    [InlineData("Notepad++", "Notepad++")]
-    [InlineData("C++17", "C++17")]
-    [InlineData("60+ matching", "60+ matching")]
-    [InlineData("+v", "+v")]
-    [InlineData("", "")]
-    public void KeepShortcutsTogether_GluesOnlyShortcuts(string text, string expected) =>
-        Assert.Equal(expected, StoredText.KeepShortcutsTogether(text));
-
-    /// <summary>
-    /// The service's preview and counts: every part of the Cmd card (kept commands newest first, kept entries, the hidden
-    /// list with no examples — only fingerprints are kept), the Everything card's hidden paths newest first, an archive with
-    /// its prompts and sends, and every source's total for the cards' buttons.
-    /// </summary>
-    /// <returns>A task.</returns>
     [Fact]
-    public async Task Service_PreviewAndCounts()
+    public async Task Service_CountsEachPart()
     {
         Seed();
         store.SetStateValue(CmdHistory.KeptStateName, CmdHistory.FormatKept([
@@ -254,71 +157,16 @@ public sealed class StoredDataTests : IAsyncLifetime
         var history = await StartAsync();
         await IngestAsync(history, PromptAgent.ClaudeCode, ("BC-TEST first prompt", 1), ("BC-TEST second prompt", 2), ("BC-TEST first prompt", 3));
 
-        var cmd = await history.PreviewStoredAsync(StoredSource.Cmd);
-        // No pinned or grouped Cmd entry: that part holds nothing and is left out.
-        Assert.Equal(["cmd.list", "cmd.kept", "cmd.hidden"], cmd.Parts.Select(p => p.Part.Id));
-        var kept = cmd.Parts[0];
-        Assert.Equal(2, kept.Count);
-        Assert.Equal(["cd BC-TEST", "dir BC-TEST"], kept.Examples.Select(e => e.Text));
-        Assert.All(kept.Examples, e => Assert.True(e.IsCode));
-        Assert.Equal(TestData.Now.AddMinutes(3), kept.Newest);
-        Assert.Equal(TestData.Now.AddMinutes(1), kept.Oldest);
-        var hidden = cmd.Parts[2];
-        Assert.Equal(2, hidden.Count);
-        Assert.Empty(hidden.Examples);
+        var stored = await history.CountStoredAsync();
+        Assert.Equal([("cmd.list", 2L), ("cmd.kept", 1L), ("cmd.hidden", 2L)], Parts(StoredSource.Cmd));
+        Assert.Contains(("everything.hidden", 2L), Parts(StoredSource.Everything));
+        Assert.Contains(("claude.archive", 2L), Parts(StoredSource.ClaudeCode));
+        Assert.Equal(TabIds(ClipFilter.ShareX).Count, stored[StoredSource.ShareX].Sum(part => part.Count));
+        Assert.Equal(StoredData.Sources, stored.Keys);
 
-        var everything = await history.PreviewStoredAsync(StoredSource.Everything);
-        var hiddenPicks = everything.Parts.Single(p => p.Part.Id == "everything.hidden");
-        Assert.Equal([@"C:\BC-TEST\new.txt", @"C:\BC-TEST\old.txt"], hiddenPicks.Examples.Select(e => e.Text));
-
-        var claude = await history.PreviewStoredAsync(StoredSource.ClaudeCode);
-        var archive = claude.Parts.Single(p => p.Part.Id == "claude.archive");
-        Assert.Equal(2, archive.Count);
-        Assert.Equal(3, archive.Sends);
-        Assert.Contains("BC-TEST second prompt", archive.Examples.Select(e => e.Text));
-
-        var counts = await history.CountStoredAsync();
-        Assert.Equal(StoredData.Sources.Count, counts.Count);
-        Assert.Equal(2 + TabIds(ClipFilter.Cmd).Count + 2, counts[StoredSource.Cmd]);
-        Assert.Equal(2 + TabIds(ClipFilter.ClaudeCode).Count, counts[StoredSource.ClaudeCode]);
-        Assert.Equal(TabIds(ClipFilter.ShareX).Count, counts[StoredSource.ShareX]);
-        Assert.Equal(TabIds(ClipFilter.Codex).Count, counts[StoredSource.Codex]);
+        IEnumerable<(string, long)> Parts(StoredSource source) => stored[source].Select(part => (part.Part.Id, part.Count));
     }
 
-    /// <summary>
-    /// An example shows what its card shows (2026-11-16): formatted content copied in Everything without text reads in the
-    /// interface language (the app's own words, <see cref="PreviewText"/>), and a text copied there stays as it is.
-    /// </summary>
-    /// <returns>A task.</returns>
-    [Fact]
-    public async Task Service_Examples_ShowTheAppsOwnWordsInTheInterfaceLanguage()
-    {
-        Add(new ClipCapture
-        {
-            Formats = [new ClipFormatData(ClipFormatNames.Html, System.Text.Encoding.UTF8.GetBytes("<b>BC-TEST</b>"))],
-            CapturedAtUtc = TestData.Now.AddMinutes(1),
-            Source = EverythingApp,
-        });
-        Add(TestData.Text("BC-TEST copied in Everything", TestData.Now.AddMinutes(2), source: EverythingApp));
-        var history = await StartAsync();
-        string previous = Localization.UiText.Language;
-        try
-        {
-            Localization.UiText.Language = "zh-Hans";
-            var preview = await history.PreviewStoredAsync(StoredSource.Everything, TestContext.Current.CancellationToken);
-            var examples = preview.Parts.SelectMany(part => part.Examples).Select(example => example.Text).ToList();
-            Assert.Contains("带格式内容", examples);
-            Assert.Contains("BC-TEST copied in Everything", examples);
-            Assert.DoesNotContain(ContentClassifier.RichOnlyPreview, examples);
-        }
-        finally { Localization.UiText.Language = previous; }
-    }
-
-    /// <summary>
-    /// The service's deletion: entries go in one Reset, the kept list is emptied, an untouched hidden list stays, an archive
-    /// clears with its event, and a tab that showed only with something in it (Run) learns it is empty.
-    /// </summary>
-    /// <returns>A task.</returns>
     [Fact]
     public async Task Service_Delete()
     {
@@ -330,40 +178,23 @@ public sealed class StoredDataTests : IAsyncLifetime
         int resets = 0;
         var cleared = new List<PromptAgent>();
         history.Changed += (_, e) => resets += e.Kind == ClipChangeKind.Reset ? 1 : 0;
-        history.PromptsChanged += (_, e) =>
-        {
-            if (e.Removed > 0)
-            {
-                cleared.Add(e.Agent);
-            }
-        };
+        history.PromptsChanged += (_, agent) => cleared.Add(agent);
 
-        var cmdTicked = StoredData.PartsOf(StoredSource.Cmd).Where(p => p.SelectedByDefault).ToList();
-        var cmdResult = await history.DeleteStoredAsync(cmdTicked);
-        Assert.Equal(0, TabIdsUnprotected(ClipFilter.Cmd));
-        Assert.Equal(1, cmdResult.Lists);
-        Assert.Equal(0, cmdResult.Prompts);
+        await history.DeleteStoredAsync([.. StoredData.PartsOf(StoredSource.Cmd).Where(part => part.SelectedByDefault)]);
+        Assert.Empty(TabIds(ClipFilter.Cmd));
         Assert.Empty(CmdHistory.ParseKept(store.GetStateValue(CmdHistory.KeptStateName)));
         Assert.Single(ShellTab.ParseHidden(store.GetStateValue(ShellTab.HiddenStateName(ShellKind.Cmd))));
         Assert.Equal(1, resets);
 
-        var codexResult = await history.DeleteStoredAsync(StoredData.PartsOf(StoredSource.Codex).Where(p => p.Kind == StoredPartKind.PromptArchive).ToList());
-        Assert.Equal(1, codexResult.Prompts);
-        Assert.Equal(0, codexResult.Entries);
+        await history.DeleteStoredAsync([.. StoredData.PartsOf(StoredSource.Codex).Where(part => part.Kind == StoredPartKind.PromptArchive)]);
         Assert.Equal([PromptAgent.Codex], cleared);
         Assert.Equal(0, store.GetPromptStats(PromptAgent.Codex).Sends);
-        Assert.Equal(1, resets);
 
-        Assert.True(history.HasRunHistory);
+        Assert.Contains(ClipFilter.Run, await history.FindFilledAsync(ClipFilter.Run, ClipFilter.Snipping));
         await history.DeleteStoredAsync(StoredData.PartsOf(StoredSource.RunHistory));
-        Assert.Empty(TabIds(ClipFilter.Run));
-        Assert.False(history.HasRunHistory);
+        Assert.Equal([ClipFilter.Snipping], await history.FindFilledAsync(ClipFilter.Run, ClipFilter.Snipping));
     }
 
-    /// <summary>
-    /// Fills the store with one entry of every kind the integration tabs list — each origin, copies made in each app, pinned
-    /// and grouped ones — plus plain copies no tab lists.
-    /// </summary>
     private void Seed()
     {
         var at = TestData.Now;
@@ -403,43 +234,17 @@ public sealed class StoredDataTests : IAsyncLifetime
         void Group(long id, long groupId) => Assert.True(store.AddToGroup(id, groupId, at));
     }
 
-    /// <summary>A source's entry slices: every entry part's, the pinned-or-grouped part's included.</summary>
-    /// <param name="source">The source.</param>
-    /// <returns>The slices.</returns>
     private static List<StoredSelection> EntrySelections(StoredSource source) =>
         StoredData.PartsOf(source).Where(p => p.Kind == StoredPartKind.Entries).SelectMany(p => p.Selections).ToList();
 
-    /// <summary>The ids a tab lists (every one of them, pinned and grouped included), sorted.</summary>
-    /// <param name="filter">The tab.</param>
-    /// <returns>The ids.</returns>
     private List<long> TabIds(ClipFilter filter) =>
         store.Query(new ClipQuery { Filter = filter, Limit = 10_000, PinnedFirst = false }).Select(e => e.Id).Order().ToList();
 
-    /// <summary>How many entries a tab lists that are neither pinned nor grouped.</summary>
-    /// <param name="filter">The tab.</param>
-    /// <returns>The count.</returns>
-    private int TabIdsUnprotected(ClipFilter filter) =>
-        store.Query(new ClipQuery { Filter = filter, Limit = 10_000 }).Count(e => !e.IsPinned && e.GroupIds.Count == 0);
-
-    /// <summary>The ids a union of slices takes, sorted (through its examples, which list all of them at a large limit).</summary>
-    /// <param name="union">The slices.</param>
-    /// <returns>The ids.</returns>
-    private List<long> UnionIds(IReadOnlyList<StoredSelection> union) =>
-        store.GetStoredExamples(union, 10_000).Select(e => e.Id).Order().ToList();
-
-    /// <summary>Stores a capture as the service would (a new event bumps a duplicate, an import leaves it alone).</summary>
-    /// <param name="capture">The capture.</param>
-    /// <returns>The entry's id.</returns>
     private long Add(ClipCapture capture) =>
         store.Upsert(capture, Classify(capture), null, bumpIfExists: capture.Origin != ClipOrigin.RunDialogHistory)!.Entry.Id;
 
-    /// <summary>Classifies a capture as the service would.</summary>
-    /// <param name="capture">The capture.</param>
-    /// <returns>Its classification.</returns>
     private static ClassifiedClip Classify(ClipCapture capture) => ContentClassifier.Classify(capture)!;
 
-    /// <summary>Starts a history service over the test store and waits for its worker's start-up lookups.</summary>
-    /// <returns>The started service.</returns>
     private async Task<ClipHistoryService> StartAsync()
     {
         service = new ClipHistoryService(store, null, () => new CaptureRules { Retention = RetentionPolicy.Unlimited });
@@ -448,11 +253,6 @@ public sealed class StoredDataTests : IAsyncLifetime
         return service;
     }
 
-    /// <summary>Archives prompts of one agent as one read (distinct keys; equal texts make one prompt sent twice).</summary>
-    /// <param name="history">The service.</param>
-    /// <param name="agent">The agent.</param>
-    /// <param name="prompts">Each prompt's text and the minute it was sent.</param>
-    /// <returns>A task completing when stored.</returns>
     private static Task IngestAsync(ClipHistoryService history, PromptAgent agent, params (string Text, int Minute)[] prompts)
     {
         var kind = agent == PromptAgent.Codex ? PromptSourceKind.CodexHistory : PromptSourceKind.ClaudeHistory;

@@ -1,0 +1,183 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="BetterClipboard.App.Panel.PanelView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:l="using:BetterClipboard.App.Localization"
+    xmlns:panel="using:BetterClipboard.App.Panel">
+    <UserControl.Resources>
+        <Style x:Key="TabStyle" TargetType="ToggleButton">
+            <Setter Property="AllowFocusOnInteraction" Value="False" />
+            <Setter Property="IsTabStop" Value="False" />
+            <Setter Property="FontSize" Value="13.5" />
+            <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToggleButton">
+                        <Grid Padding="9,5,9,7" Background="Transparent">
+                            <ContentPresenter x:Name="Label" FontWeight="{TemplateBinding FontWeight}" Foreground="{TemplateBinding Foreground}" />
+                            <Border x:Name="Bar" Width="16" Height="3" Margin="0,0,0,-6" HorizontalAlignment="Center" VerticalAlignment="Bottom" CornerRadius="1.5" Background="{ThemeResource AccentFillColorDefaultBrush}" Opacity="0" />
+                            <VisualStateManager.VisualStateGroups>
+                                <VisualStateGroup x:Name="CommonStates">
+                                    <VisualState x:Name="Normal" />
+                                    <VisualState x:Name="PointerOver">
+                                        <VisualState.Setters>
+                                            <Setter Target="Label.Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Pressed" />
+                                    <VisualState x:Name="Checked">
+                                        <VisualState.Setters>
+                                            <Setter Target="Label.Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}" />
+                                            <Setter Target="Label.FontWeight" Value="SemiBold" />
+                                            <Setter Target="Bar.Opacity" Value="1" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="CheckedPointerOver">
+                                        <VisualState.Setters>
+                                            <Setter Target="Label.Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}" />
+                                            <Setter Target="Label.FontWeight" Value="SemiBold" />
+                                            <Setter Target="Bar.Opacity" Value="1" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="CheckedPressed">
+                                        <VisualState.Setters>
+                                            <Setter Target="Label.FontWeight" Value="SemiBold" />
+                                            <Setter Target="Bar.Opacity" Value="1" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                </VisualStateGroup>
+                            </VisualStateManager.VisualStateGroups>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </UserControl.Resources>
+
+    <Grid x:Name="Root" Padding="10,10,10,0" RowSpacing="6" Background="Transparent">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <Grid ColumnSpacing="2">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <Border Height="36" Margin="0,0,6,0" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="6" Background="{ThemeResource ControlFillColorDefaultBrush}">
+                <Grid Padding="11,0,2,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <FontIcon FontSize="14" Glyph="&#xE721;" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    <TextBox x:Name="SearchBox" Grid.Column="1" MinHeight="0" Padding="10,5,0,5" VerticalAlignment="Center" BorderThickness="0" MaxLength="4000" IsSpellCheckEnabled="False" TextChanged="SearchBox_TextChanged" SelectionHighlightColorWhenNotFocused="{ThemeResource AccentFillColorDefaultBrush}">
+                        <TextBox.Resources>
+                            <StaticResource x:Key="TextControlBackground" ResourceKey="SubtleFillColorTransparentBrush" />
+                            <StaticResource x:Key="TextControlBackgroundPointerOver" ResourceKey="SubtleFillColorTransparentBrush" />
+                            <StaticResource x:Key="TextControlBackgroundFocused" ResourceKey="SubtleFillColorTransparentBrush" />
+                            <Thickness x:Key="TextControlBorderThemeThicknessFocused">0</Thickness>
+                        </TextBox.Resources>
+                    </TextBox>
+                    <!-- The text and the caret while another app keeps the keyboard: a text box draws no caret then. -->
+                    <Grid x:Name="TypedLayer" Grid.Column="1" Margin="10,0,0,0" IsHitTestVisible="False" Visibility="Collapsed">
+                        <StackPanel x:Name="TypedLine" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Grid>
+                                <Border x:Name="TypedBack" Background="{ThemeResource AccentFillColorDefaultBrush}" Opacity="0.4" />
+                                <TextBlock x:Name="TypedText" FontSize="14" />
+                            </Grid>
+                            <Border x:Name="Caret" Width="1" Height="17" Background="{ThemeResource TextFillColorPrimaryBrush}" />
+                        </StackPanel>
+                    </Grid>
+                    <Button x:Name="ClearSearchButton" Grid.Column="2" Width="28" Height="28" Style="{StaticResource GlyphButtonStyle}" Click="ClearSearchButton_Click" Visibility="Collapsed" AutomationProperties.Name="{l:Tr Text='Clear the search'}" ToolTipService.ToolTip="{l:Tr Text='Clear the search'}">
+                        <FontIcon FontSize="11" Glyph="&#xE711;" />
+                    </Button>
+                    <Button x:Name="SearchOptionsButton" Grid.Column="3" Width="30" Height="28" Style="{StaticResource GlyphButtonStyle}" Click="SearchOptionsButton_Click" AutomationProperties.Name="{l:Tr Text='Search options'}" ToolTipService.ToolTip="{l:Tr Text='Search options'}">
+                        <FontIcon x:Name="SearchOptionsGlyph" FontSize="14" Glyph="&#xE9E9;" />
+                    </Button>
+                </Grid>
+            </Border>
+            <Button x:Name="KeepOpenButton" Grid.Column="1" Style="{StaticResource GlyphButtonStyle}" Click="KeepOpenButton_Click">
+                <FontIcon x:Name="KeepOpenGlyph" FontSize="15" Glyph="&#xE718;" />
+            </Button>
+            <Button x:Name="SettingsButton" Grid.Column="2" Style="{StaticResource GlyphButtonStyle}" Click="SettingsButton_Click">
+                <FontIcon FontSize="15" Glyph="&#xE713;" />
+            </Button>
+        </Grid>
+
+        <Grid Grid.Row="1" Margin="-5,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <panel:TabStrip x:Name="Tabs" HorizontalAlignment="Left" />
+            <Button x:Name="MoreButton" Grid.Column="1" Width="NaN" Height="30" Padding="9,0" Style="{StaticResource GlyphButtonStyle}" Click="MoreButton_Click">
+                <StackPanel Orientation="Horizontal" Spacing="5">
+                    <TextBlock FontSize="13.5" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="{l:Tr Text='More'}" />
+                    <FontIcon FontSize="10" Glyph="&#xE70D;" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                </StackPanel>
+            </Button>
+        </Grid>
+
+        <ListView x:Name="ItemsList" Grid.Row="2" Margin="0,0,-10,0" Padding="0,0,10,10" SelectionMode="None" IsTabStop="False" ContainerContentChanging="ItemsList_ContainerContentChanging">
+            <ListView.ItemsPanel>
+                <ItemsPanelTemplate>
+                    <!-- After a delete the next item takes the place of the one that went. -->
+                    <ItemsStackPanel ItemsUpdatingScrollMode="KeepScrollOffset" />
+                </ItemsPanelTemplate>
+            </ListView.ItemsPanel>
+            <ListView.ItemContainerTransitions>
+                <TransitionCollection />
+            </ListView.ItemContainerTransitions>
+            <ListView.ItemContainerStyle>
+                <Style TargetType="ListViewItem">
+                    <Setter Property="IsTabStop" Value="False" />
+                    <Setter Property="Template">
+                        <Setter.Value>
+                            <ControlTemplate TargetType="ListViewItem">
+                                <ContentPresenter HorizontalContentAlignment="Stretch" />
+                            </ControlTemplate>
+                        </Setter.Value>
+                    </Setter>
+                </Style>
+            </ListView.ItemContainerStyle>
+            <ListView.ItemTemplate>
+                <DataTemplate>
+                    <panel:PanelItemView />
+                </DataTemplate>
+            </ListView.ItemTemplate>
+        </ListView>
+
+        <StackPanel x:Name="Empty" Grid.Row="2" MaxWidth="290" Margin="0,0,0,40" VerticalAlignment="Center" Spacing="6" Visibility="Collapsed">
+            <TextBlock x:Name="EmptyTitle" HorizontalAlignment="Center" FontSize="15" FontWeight="SemiBold" TextAlignment="Center" TextWrapping="Wrap" />
+            <TextBlock x:Name="EmptyText" HorizontalAlignment="Center" FontSize="13" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextAlignment="Center" TextWrapping="Wrap" />
+            <Button x:Name="EmptyButton" Margin="0,8,0,0" HorizontalAlignment="Center" AllowFocusOnInteraction="False" Click="EmptyButton_Click" />
+        </StackPanel>
+
+        <Grid x:Name="Note" Grid.Row="3" Margin="-10,0" Padding="22,6,10,6" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,1,0,0" ColumnSpacing="12" Visibility="Collapsed">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBlock x:Name="NoteText" MinHeight="28" Padding="0,5" VerticalAlignment="Center" FontSize="13" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+            <Button x:Name="NoteButton" Grid.Column="1" Height="28" Padding="12,0" AllowFocusOnInteraction="False" Click="NoteButton_Click" />
+            <StackPanel x:Name="SeveralStrip" Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Collapsed">
+                <Button x:Name="PasteSeveralButton" Style="{StaticResource StripButtonStyle}" Padding="8,0" Click="PasteSeveralButton_Click" Content="{l:Tr Text='Paste'}" />
+                <Button x:Name="DeleteSeveralButton" Style="{StaticResource StripButtonStyle}" Click="DeleteSeveralButton_Click">
+                    <FontIcon FontSize="13" Glyph="&#xE74D;" />
+                </Button>
+                <Button x:Name="SeveralMenuButton" Style="{StaticResource StripButtonStyle}" Click="SeveralMenuButton_Click">
+                    <FontIcon FontSize="13" Glyph="&#xE712;" />
+                </Button>
+            </StackPanel>
+        </Grid>
+    </Grid>
+</UserControl>

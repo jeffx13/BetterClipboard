@@ -1,31 +1,5 @@
 namespace BetterClipboard.Core.TextView;
 
-/// <summary>
-/// The colors of the text viewer for one theme: one per <see cref="TokenKind"/>, plus the document colors Markdown uses.
-/// Colors are <c>0xRRGGBB</c>.
-/// </summary>
-/// <remarks>
-/// The token colors are VS Code's default themes (Dark+ and Light+), the colors most people who copy code already read it
-/// in; the document colors follow Windows' own text colors so prose looks like the rest of the panel.
-/// </remarks>
-/// <param name="Text">Code and plain text without a token kind.</param>
-/// <param name="Comment">Comments.</param>
-/// <param name="Keyword">Keywords and literals spelled as words in markup (<see cref="TokenKind.Keyword"/>, <see cref="TokenKind.Literal"/>).</param>
-/// <param name="Type">Type names.</param>
-/// <param name="Function">Functions, commands and macros.</param>
-/// <param name="String">Strings and attribute values.</param>
-/// <param name="Number">Numbers.</param>
-/// <param name="Punctuation">Markup brackets and structure punctuation.</param>
-/// <param name="Preprocessor">Preprocessor lines, annotations and declarations.</param>
-/// <param name="Variable">Variables, keys and attribute names.</param>
-/// <param name="Tag">Element names and selectors.</param>
-/// <param name="Entity">Entity references and section headers.</param>
-/// <param name="Inserted">A diff's added lines.</param>
-/// <param name="Deleted">A diff's removed lines.</param>
-/// <param name="Prose">Markdown body text.</param>
-/// <param name="Secondary">Quotes, rules and other quieter Markdown parts.</param>
-/// <param name="Link">Links in Markdown.</param>
-/// <param name="CodeBackground">The background behind code inside Markdown (code spans and fenced blocks).</param>
 public sealed record SyntaxPalette(
     uint Text,
     uint Comment,
@@ -46,7 +20,6 @@ public sealed record SyntaxPalette(
     uint Link,
     uint CodeBackground)
 {
-    /// <summary>The dark theme's colors (VS Code Dark+ for code; Windows' dark text colors for prose).</summary>
     public static SyntaxPalette Dark { get; } = new(
         Text: 0xD4D4D4,
         Comment: 0x6A9955,
@@ -67,7 +40,6 @@ public sealed record SyntaxPalette(
         Link: 0x99EBFF,
         CodeBackground: 0x343434);
 
-    /// <summary>The light theme's colors (VS Code Light+ for code; Windows' light text colors for prose).</summary>
     public static SyntaxPalette Light { get; } = new(
         Text: 0x1F1F1F,
         Comment: 0x008000,
@@ -88,9 +60,6 @@ public sealed record SyntaxPalette(
         Link: 0x003E92,
         CodeBackground: 0xE8E8E8);
 
-    /// <summary>The color a token of a kind is drawn in.</summary>
-    /// <param name="kind">The token's kind.</param>
-    /// <returns>Its color.</returns>
     public uint ColorOf(TokenKind kind) => kind switch
     {
         TokenKind.Comment => Comment,

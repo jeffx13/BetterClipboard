@@ -5,13 +5,9 @@ namespace BetterClipboard.Windows.Interop;
 internal static partial class NativeMethods
 {
     internal const uint FO_DELETE = 0x0003;
-
     internal const ushort FOF_SILENT = 0x0004;
-
     internal const ushort FOF_NOCONFIRMATION = 0x0010;
-
     internal const ushort FOF_ALLOWUNDO = 0x0040;
-
     internal const ushort FOF_NOERRORUI = 0x0400;
 
     [StructLayout(LayoutKind.Sequential)]

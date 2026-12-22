@@ -1,7 +1,10 @@
-using BetterClipboard.Windows.Input;
+using System.Numerics;
 
 namespace BetterClipboard.Core.Input;
 
+/// <param name="Id">The name it is saved under in the settings; never changes.</param>
+/// <param name="ShiftVariant">Its keys work with Shift too, and mean plain text then.</param>
+/// <param name="ImplicitChords">Keys that always do it and are not shown.</param>
 public sealed record PanelAction(
     string Id,
     string Label,
@@ -17,87 +20,134 @@ public enum PanelKeyOutcome
     CopySearchText = 3,
 }
 
-public readonly record struct PanelKeyContext(bool SearchEmpty, bool SearchAllSelected, bool SearchHasSelection, bool Focusless);
+/// <param name="CaretAtEnd">Nothing in the search box is right of its text cursor.</param>
+/// <param name="Focusless">The panel takes single keys from the app that keeps the keyboard, so its search box has no text cursor.</param>
+/// <param name="Steering">The last keys moved through the list or the tabs, not through the text.</param>
+public readonly record struct PanelKeyContext(
+    bool SearchEmpty, bool SearchAllSelected, bool SearchHasSelection, bool CaretAtEnd, bool Focusless, bool Steering = false);
 
+/// <summary>Everything the panel does by key, and the keys for it: the normal ones or the user's.</summary>
 public static class PanelShortcuts
 {
     public const string Paste = "Paste";
-    public const string Close = "Close";
-    public const string Delete = "Delete";
-    public const string CopyOnly = "CopyOnly";
-    public const string PasteIntoSearch = "PasteIntoSearch";
-    public const string FocusSearch = "FocusSearch";
-    public const string NextTab = "NextTab";
-    public const string PreviousTab = "PreviousTab";
-    public const string FirstCard = "FirstCard";
-    public const string LastCard = "LastCard";
-    public const string MoveDown = "MoveDown";
-    public const string MoveUp = "MoveUp";
-    public const string ExtendDown = "ExtendDown";
-    public const string ExtendUp = "ExtendUp";
-    public const string PageDown = "PageDown";
-    public const string PageUp = "PageUp";
-    public const string ArrowRight = "ArrowRight";
-    public const string ArrowLeft = "ArrowLeft";
     public const string QuickPaste = "QuickPaste";
-    public const string Pin = "Pin";
-    public const string Groups = "Groups";
-    public const string View = "View";
-    public const string Float = "Float";
-    public const string Edit = "Edit";
-    public const string Title = "Title";
+    public const string CopyOnly = "CopyOnly";
     public const string Tidy = "Tidy";
     public const string CopyTidy = "CopyTidy";
+    public const string View = "View";
+    public const string Edit = "Edit";
+    public const string Float = "Float";
+    public const string Pin = "Pin";
+    public const string Grouping = "Groups";
+    public const string Title = "Title";
+    public const string Menu = "Menu";
+    public const string Delete = "Delete";
+    public const string Undo = "Undo";
     public const string DeleteListed = "DeleteListed";
+    public const string MoveDown = "MoveDown";
+    public const string MoveUp = "MoveUp";
+    public const string PageDown = "PageDown";
+    public const string PageUp = "PageUp";
+    public const string First = "FirstCard";
+    public const string Last = "LastCard";
+    public const string ExtendDown = "ExtendDown";
+    public const string ExtendUp = "ExtendUp";
+    public const string NextTab = "NextTab";
+    public const string PreviousTab = "PreviousTab";
+    public const string FocusSearch = "FocusSearch";
+    public const string PasteIntoSearch = "PasteIntoSearch";
     public const string MatchCase = "MatchCase";
     public const string WholeWord = "WholeWord";
     public const string Regex = "Regex";
-    public const string Pinyin = "Pinyin";
     public const string Fuzzy = "Fuzzy";
-    public const string Menu = "Menu";
+    public const string Pinyin = "Pinyin";
+    public const string More = "More";
+    public const string KeepOpen = "KeepOpen";
+    public const string OpenSettings = "OpenSettings";
+    public const string Close = "Close";
 
-    public static IReadOnlyList<PanelAction> All { get; } =
+    public static IReadOnlyList<(string Title, IReadOnlyList<PanelAction> Actions)> Groups { get; } =
     [
-        new(Paste, "Paste", ["Enter", "Ctrl+Enter"], ShiftVariant: true),
-        new(CopyOnly, "Copy only", ["Ctrl+C"]),
-        new(PasteIntoSearch, "Paste into the search box", ["Ctrl+V"]),
-        new(Delete, "Delete", ["Delete", "Ctrl+D"], ImplicitChords: ["Shift+Delete"]),
-        new(Close, "Clear the search, then close", ["Esc"]),
-        new(MoveDown, "Next card", ["Down"]),
-        new(MoveUp, "Previous card", ["Up"]),
-        new(ExtendDown, "Select more cards, down", ["Shift+Down"]),
-        new(ExtendUp, "Select more cards, up", ["Shift+Up"]),
-        new(PageDown, "Page down", ["PageDown"]),
-        new(PageUp, "Page up", ["PageUp"]),
-        new(FirstCard, "First card", ["Ctrl+Home"]),
-        new(LastCard, "Last card", ["Ctrl+End"]),
-        new(NextTab, "Next tab", ["Tab", "Ctrl+Tab"]),
-        new(PreviousTab, "Previous tab", ["Shift+Tab", "Ctrl+Shift+Tab"]),
-        new(ArrowRight, "Next tab (arrow)", ["Right"]),
-        new(ArrowLeft, "Previous tab (arrow)", ["Left"]),
-        new(FocusSearch, "Search box", ["/", "Ctrl+F"]),
-        new(QuickPaste, "Paste card 1 to 9", ["Ctrl+1", "Ctrl+2", "Ctrl+3", "Ctrl+4", "Ctrl+5", "Ctrl+6", "Ctrl+7", "Ctrl+8", "Ctrl+9"], ShiftVariant: true),
-        new(Pin, "Pin", ["Ctrl+P"]),
-        new(Groups, "Groups", ["Ctrl+G"]),
-        new(View, "View", ["F3"]),
-        new(Float, "Float on screen", ["F4"]),
-        new(Edit, "Edit", ["F2"]),
-        new(Title, "Title", ["Ctrl+Shift+T"]),
-        new(Tidy, "Tidy (a picture: Text)", ["Ctrl+T"]),
-        new(CopyTidy, "Copy tidy (a picture: Copy text)", ["Ctrl+Shift+C"]),
-        new(DeleteListed, "Delete all listed", ["Ctrl+Shift+D"]),
-        new(MatchCase, "Match case", ["Alt+C"]),
-        new(WholeWord, "Match whole word", ["Alt+W"]),
-        new(Regex, "Use regular expression", ["Alt+E"]),
-        new(Pinyin, "Search Chinese by pinyin", ["Alt+P"]),
-        new(Fuzzy, "Fuzzy search", ["Alt+F"]),
-        new(Menu, "Card menu", ["Apps", "Shift+F10"]),
+        ("Selected item",
+        [
+            new(Paste, "Paste", ["Enter"], ShiftVariant: true, ImplicitChords: ["Ctrl+Enter", "Ctrl+Shift+Enter"]),
+            new(CopyOnly, "Copy only", ["Ctrl+C"]),
+            new(Tidy, "Tidy (a picture: Text)", ["Ctrl+T"]),
+            new(CopyTidy, "Copy tidy (a picture: Copy text)", ["Ctrl+Shift+C"]),
+            new(View, "View", ["F3"]),
+            new(Edit, "Edit", ["F2"]),
+            new(Float, "Float on screen", ["F4"]),
+            new(Pin, "Pin", ["Ctrl+P"]),
+            new(Grouping, "Groups", ["Ctrl+G"]),
+            new(Title, "Title", ["Ctrl+Shift+T"]),
+            new(Menu, "Menu", ["Apps", "Shift+F10"]),
+            new(Delete, "Delete", ["Delete", "Ctrl+D"], ImplicitChords: ["Shift+Delete"]),
+        ]),
+        ("List",
+        [
+            new(QuickPaste, "Paste item 1 to 9", ["Ctrl+1", "Ctrl+2", "Ctrl+3", "Ctrl+4", "Ctrl+5", "Ctrl+6", "Ctrl+7", "Ctrl+8", "Ctrl+9"], ShiftVariant: true),
+            new(MoveDown, "Next item", ["Down"]),
+            new(MoveUp, "Previous item", ["Up"]),
+            new(ExtendDown, "Select more, down", ["Shift+Down"]),
+            new(ExtendUp, "Select more, up", ["Shift+Up"]),
+            new(PageDown, "Page down", ["PageDown"]),
+            new(PageUp, "Page up", ["PageUp"]),
+            new(First, "First item", ["Ctrl+Home"]),
+            new(Last, "Last item", ["Ctrl+End"]),
+            new(NextTab, "Next tab", ["Tab", "Ctrl+Tab", "Right"]),
+            new(PreviousTab, "Previous tab", ["Shift+Tab", "Ctrl+Shift+Tab", "Left"]),
+            new(Undo, "Undo deleting", ["Ctrl+Z"]),
+            new(DeleteListed, "Delete all listed", ["Ctrl+Shift+D"]),
+        ]),
+        ("Search",
+        [
+            new(FocusSearch, "Search box", ["/", "Ctrl+F"]),
+            new(PasteIntoSearch, "Paste into the search box", ["Ctrl+V"]),
+            new(MatchCase, "Match case", ["Alt+C"]),
+            new(WholeWord, "Match whole word", ["Alt+W"]),
+            new(Regex, "Use regular expression", ["Alt+E"]),
+            new(Fuzzy, "Fuzzy search", ["Alt+F"]),
+            new(Pinyin, "Search Chinese by pinyin", ["Alt+P"]),
+        ]),
+        ("Panel",
+        [
+            new(More, "More", ["F10"]),
+            new(KeepOpen, "Keep the panel open", ["Ctrl+Shift+P"]),
+            new(OpenSettings, "Settings", ["Ctrl+,"]),
+            new(Close, "Clear the search, then close", ["Esc"]),
+        ]),
     ];
+
+    public static IReadOnlyList<PanelAction> All { get; } = [.. Groups.SelectMany(group => group.Actions)];
+
+    /// <summary>
+    /// Finds out which of an action's keys were pressed. What is held on top of them asks for more: plain text with Shift, running
+    /// a command with Ctrl. Keys that have Shift or Ctrl themselves mean the plain action.
+    /// </summary>
+    /// <returns>The place of the keys among the action's own, or -1.</returns>
+    public static (int Index, HotkeyModifiers OnTop) Pressed(
+        IReadOnlyDictionary<string, IReadOnlyList<string>>? overrides, string actionId, HotkeyModifiers held, uint virtualKey)
+    {
+        (int Index, HotkeyModifiers OnTop) closest = (-1, held);
+        var chords = ChordsOf(overrides, Find(actionId)!);
+        for (int i = 0; i < chords.Count; i++)
+        {
+            if (HotkeyGesture.TryParseChord(chords[i], out var chord) && chord.VirtualKey == virtualKey && (chord.Modifiers & ~held) == 0
+                && (closest.Index < 0 || BitOperations.PopCount((uint)(held & ~chord.Modifiers)) < BitOperations.PopCount((uint)closest.OnTop)))
+            {
+                closest = (i, held & ~chord.Modifiers);
+            }
+        }
+
+        return closest;
+    }
 
     public static PanelAction? Find(string? id) => All.FirstOrDefault(action => action.Id == id);
 
+    /// <summary>The one way a chord is written; null when it is none.</summary>
     public static string? Canonical(string? text) => HotkeyGesture.TryParseChord(text, out var chord) ? chord.ToString() : null;
 
+    /// <summary>Keeps only the actions whose keys are readable and not the normal ones. An empty list stays: that action has no keys.</summary>
     public static IReadOnlyDictionary<string, IReadOnlyList<string>> Normalize(IReadOnlyDictionary<string, IReadOnlyList<string>>? stored)
     {
         var kept = new Dictionary<string, IReadOnlyList<string>>();
@@ -109,7 +159,7 @@ public static class PanelShortcuts
             }
 
             var chords = texts.Select(Canonical).OfType<string>().Distinct().ToList();
-            if ((chords.Count > 0 || texts.Count == 0) && !chords.SequenceEqual(action.DefaultChords))
+            if ((chords.Count > 0 || texts.Count == 0) && !chords.SequenceEqual(action.DefaultChords.Select(Canonical)))
             {
                 kept[action.Id] = chords;
             }
@@ -129,6 +179,7 @@ public static class PanelShortcuts
         return Normalize(changed);
     }
 
+    /// <summary>Gives an action its normal keys back.</summary>
     public static IReadOnlyDictionary<string, IReadOnlyList<string>> Without(IReadOnlyDictionary<string, IReadOnlyList<string>>? overrides, string actionId)
     {
         var changed = Copy(overrides);
@@ -136,6 +187,7 @@ public static class PanelShortcuts
         return Normalize(changed);
     }
 
+    /// <summary>The other action a chord already does.</summary>
     public static PanelAction? ClashWith(IReadOnlyDictionary<string, IReadOnlyList<string>>? overrides, string actionId, string chord) =>
         HotkeyGesture.TryParseChord(chord, out var gesture) && Build(overrides).Find(gesture.Modifiers, gesture.VirtualKey) is { } owner && owner != actionId
             ? Find(owner)
@@ -147,6 +199,7 @@ public static class PanelShortcuts
         overrides is null ? [] : new(overrides);
 }
 
+/// <summary>Finds the action of a pressed key.</summary>
 public sealed class PanelShortcutMap
 {
     private const HotkeyModifiers Known = HotkeyModifiers.Control | HotkeyModifiers.Alt | HotkeyModifiers.Shift;
@@ -157,22 +210,23 @@ public sealed class PanelShortcutMap
     {
         foreach (var action in PanelShortcuts.All)
         {
-            foreach (var text in PanelShortcuts.ChordsOf(overrides, action))
+            foreach (string text in PanelShortcuts.ChordsOf(overrides, action))
             {
                 Add(text, action.Id);
             }
         }
 
+        // After the keys someone chose, so that these never take one away.
         foreach (var action in PanelShortcuts.All)
         {
-            foreach (var text in action.ImplicitChords ?? [])
+            foreach (string text in action.ImplicitChords ?? [])
             {
                 Add(text, action.Id);
             }
 
             if (action.ShiftVariant)
             {
-                foreach (var text in PanelShortcuts.ChordsOf(overrides, action))
+                foreach (string text in PanelShortcuts.ChordsOf(overrides, action))
                 {
                     Add(text, action.Id, HotkeyModifiers.Shift);
                 }
@@ -181,7 +235,7 @@ public sealed class PanelShortcutMap
     }
 
     public string? Find(HotkeyModifiers held, uint virtualKey) =>
-        (held & ~Known) == 0 && byChord.TryGetValue((held, virtualKey), out var id) ? id : null;
+        (held & ~Known) == 0 && byChord.TryGetValue((held, virtualKey), out string? id) ? id : null;
 
     private void Add(string text, string id, HotkeyModifiers extra = HotkeyModifiers.None)
     {
@@ -192,8 +246,13 @@ public sealed class PanelShortcutMap
     }
 }
 
+/// <summary>Settles whether a key acts on the list or belongs to the text in the search box.</summary>
 public static class PanelKeyRules
 {
+    private const uint LeftArrow = 0x25;
+    private const uint RightArrow = 0x27;
+    private const uint DeleteKey = 0x2E;
+
     public static PanelKeyOutcome Decide(string actionId, HotkeyModifiers held, uint virtualKey, PanelKeyContext context)
     {
         if (actionId == PanelShortcuts.CopyOnly)
@@ -208,13 +267,15 @@ public static class PanelKeyRules
             return PanelKeyOutcome.Act;
         }
 
-        if (virtualKey == 0x2E)
+        if (virtualKey == DeleteKey)
         {
-            return (held & HotkeyModifiers.Shift) != 0 || context.SearchEmpty ? PanelKeyOutcome.Act
-                : context.Focusless && context.SearchAllSelected ? PanelKeyOutcome.ClearSearch
+            return (held & HotkeyModifiers.Shift) != 0 || context.SearchEmpty || (context.CaretAtEnd && !context.SearchHasSelection) ? PanelKeyOutcome.Act
+                : context.Focusless ? PanelKeyOutcome.ClearSearch
                 : PanelKeyOutcome.LeaveToText;
         }
 
-        return HotkeyGesture.KindOf(virtualKey) == HotkeyKeyKind.Typing && !context.SearchEmpty ? PanelKeyOutcome.LeaveToText : PanelKeyOutcome.Act;
+        bool movesTheCursor = virtualKey is LeftArrow or RightArrow && !context.Focusless && !context.Steering;
+        bool isForText = movesTheCursor || HotkeyGesture.KindOf(virtualKey) == HotkeyKeyKind.Typing;
+        return isForText && !context.SearchEmpty ? PanelKeyOutcome.LeaveToText : PanelKeyOutcome.Act;
     }
 }

@@ -1,9 +1,5 @@
 namespace BetterClipboard.Core.TextView;
 
-/// <summary>
-/// What a colored piece of code is. The palette (<see cref="SyntaxPalette"/>) gives each kind its color per theme; text
-/// between tokens is <see cref="Text"/> and gets the default color.
-/// </summary>
 public enum TokenKind
 {
     /// <summary>Anything else: identifiers, operators, prose inside markup. Drawn in the default color.</summary>
@@ -61,13 +57,7 @@ public enum TokenKind
     Deleted,
 }
 
-/// <summary>
-/// One colored piece of a text: where it starts, how long it is (UTF-16 code units of the text it was made from) and what
-/// it is. Tokens of one text never overlap and come in text order.
-/// </summary>
-/// <param name="Start">Index of the first character.</param>
-/// <param name="Length">Number of characters; always positive.</param>
-/// <param name="Kind">What it is, which decides its color.</param>
+/// <summary>In UTF-16 units; tokens never overlap and come in the order of the text.</summary>
 public readonly record struct SyntaxToken(int Start, int Length, TokenKind Kind)
 {
     /// <summary>The index just past the token.</summary>

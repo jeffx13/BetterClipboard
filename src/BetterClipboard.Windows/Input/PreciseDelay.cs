@@ -3,28 +3,15 @@ using static BetterClipboard.Windows.Interop.NativeMethods;
 namespace BetterClipboard.Windows.Input;
 
 /// <summary>
-/// Waits that end on time: a high-resolution waitable timer instead of <c>Task.Delay</c>, which rounds every wait up to the
-/// next tick of the system timer (15.6 ms by default) — a "40 ms" wait took 40 to 56 ms in the paste measurements
-/// (CLAUDE.md §2.52), and that difference sits right between the user's Enter and the paste.
+/// Waits that end on time: <see cref="Task.Delay(TimeSpan)"/> rounds up to the next tick of the clock, up to 16 ms late, which a
+/// paste would feel.
 /// </summary>
 internal static class PreciseDelay
 {
-    /// <summary>
-    /// Waits <paramref name="delay"/> on a thread-pool thread (which it blocks for that long), so the caller's own thread —
-    /// the UI thread included — stays free.
-    /// </summary>
-    /// <param name="delay">How long; zero or negative completes at once.</param>
-    /// <param name="cancellationToken">Cancels a wait that has not started yet (a running one ends on time anyway).</param>
-    /// <returns>A task completing after the delay.</returns>
-    /// <exception cref="OperationCanceledException">The token was cancelled before the wait started.</exception>
+    /// <summary>On a thread of the pool, so that the caller's own stays free.</summary>
     public static Task WaitAsync(TimeSpan delay, CancellationToken cancellationToken = default) =>
         delay <= TimeSpan.Zero ? Task.CompletedTask : Task.Run(() => Wait(delay), cancellationToken);
 
-    /// <summary>
-    /// Blocks the calling thread for <paramref name="delay"/>, to within about a millisecond where Windows has
-    /// high-resolution timers (10 1803 and later), and like <c>Thread.Sleep</c> where it has not.
-    /// </summary>
-    /// <param name="delay">How long; zero or negative returns at once.</param>
     public static void Wait(TimeSpan delay)
     {
         if (delay <= TimeSpan.Zero)

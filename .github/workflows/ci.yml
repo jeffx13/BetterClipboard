@@ -1,6 +1,3 @@
-# Build + full test suite on every push to main and every pull request.
-# The clipboard capture tests run inside a private window station (see
-# tests/BetterClipboard.Windows.Tests/IsolatedClipboard.cs), so they need no interactive desktop.
 name: CI
 
 on:
@@ -17,88 +14,20 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build-and-test:
+  check:
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
-
       - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: '10.0.x'
-
       - name: Build
-        run: dotnet build BetterClipboard.sln -c Release --nologo
-
+        run: dotnet build BetterClipboard.sln -c Release -warnaserror
       - name: Test
         run: dotnet test --solution BetterClipboard.sln -c Release --no-build
-
-      # In the release's stages (tools/release/package.ps1): publish; collect the six files SignPath would sign, which
-      # checks that each reports the product version a signing request names ("<version>+<commit>", docs/code-signing.md
-      # section 4), so a change that breaks it shows here and not in a release; then archive the unsigned files. Kept
-      # while signing is paused (release.yml's SIGNPATH_PAUSED, since 2026-12-05): resuming then needs no repair.
-      # Publish and Archive also check the four portable PDBs that ship, each the symbols of the DLL next to it.
-      - name: Package smoke test (x64)
+      - name: Translations
+        run: python dev/catalog.py check
+      - name: Package
         shell: pwsh
-        run: |
-          tools/release/package.ps1 -Version 0.0.0-ci -Architectures x64 -Stage Publish
-          tools/release/package.ps1 -Version 0.0.0-ci -Architectures x64 -Stage SigningRequest -ProductVersion '0.0.0-ci+${{ github.sha }}'
-          tools/release/package.ps1 -Version 0.0.0-ci -Architectures x64 -Stage Archive -OutputDirectory artifacts/ci
-
-      # install.ps1's update mode, run with the command line the app's update button uses, in scratch folders
-      # (tools/release/test-update.ps1): every installed BetterClipboard depends on later installers accepting it.
-      - name: Update mode of the installer (x64)
-        shell: pwsh
-        run: tools/release/test-update.ps1 -Version 0.0.0-ci -Architecture x64 -PackageDirectory artifacts/ci
-
-      # The README's install command pipes install.ps1 into Invoke-Expression, which checks every validation attribute
-      # of its param block against an empty value (tools/release/test-iex.ps1): one [ValidatePattern] broke it in 0.2.6-0.2.8.
-      - name: Installer survives irm | iex
-        shell: pwsh
-        run: tools/release/test-iex.ps1
-
-      # The Chocolatey package built from that x64 smoke test, installed, upgraded and uninstalled for real on this
-      # disposable runner (tools/release/test-chocolatey.ps1), so a packaging regression shows before a release. The
-      # second run asks for the "Start with Windows" entry for every user (/AllUsersStartup), which an install as SYSTEM
-      # or by another account writes by itself.
-      - name: Chocolatey package smoke test (x64)
-        shell: pwsh
-        run: |
-          tools/release/package-chocolatey.ps1 -Version 0.0.0-ci -Architectures x64 -ArtifactsDirectory artifacts/ci
-          tools/release/test-chocolatey.ps1 -Version 0.0.0-ci -Architectures x64 -PackageDirectory artifacts/ci
-          # A script's "exit 1" only sets the exit code and lets the next line run: stop on it here.
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          tools/release/test-chocolatey.ps1 -Version 0.0.0-ci -Architectures x64 -PackageDirectory artifacts/ci -AllUsersStartup
-
-      # The Microsoft Store edition's package (tools/release/package-msix.ps1), built with a throw-away test certificate
-      # and checked by the script itself (identity, version, architecture, the app, bclip and install.ps1 inside, and
-      # its symbols: each PDB in the package and in the .appxsym the one of its DLL), so a change that breaks the
-      # package shows before a release. The release builds the same package unsigned, with the same symbol upload.
-      - name: Microsoft Store package smoke test (x64)
-        shell: pwsh
-        run: tools/release/package-msix.ps1 -Version 0.0.0-ci -Architectures x64 -NewTestCertificate -OutputDirectory artifacts/ci-store
-
-      # The release's last step sends the packages to the Microsoft Store (tools/release/submit-store.ps1). The real
-      # service cannot be tried, so the script runs here against a stand-in on this runner that answers like the
-      # documented API and records every request (tools/release/test-submit-store.ps1).
-      - name: Microsoft Store submission script
-        shell: pwsh
-        run: tools/release/test-submit-store.ps1
-
-      # What the Store shows is what Partner Center was given: a file that make-store-listing-csv.py fills from
-      # docs/store-listing.md. The kit must fit the Store's limits in every language, and the generator must still
-      # fill Partner Center's export (tools/release/test-store-listing.py; no network).
-      - name: Microsoft Store listing kit
-        run: python tools/release/test-store-listing.py
-
-      # A release's body carries its translations as hidden blocks under an ENG / 简体中文 line, composed when a tag is
-      # published (tools/release/release_notes.py, CLAUDE.md section 2.67). The composer must still refuse what may
-      # not ship, and every translation file in docs/release-notes must be well formed (no network).
-      - name: Release notes in several languages
-        run: python tools/release/test-release-notes.py
-
-      # install.ps1's install for every user, for real on this disposable runner: with -AllUsers as the signed-in
-      # administrator, and as SYSTEM (a scheduled task), which must pick it by itself (tools/release/test-all-users.ps1).
-      - name: Installer for every user (x64)
-        shell: pwsh
-        run: tools/release/test-all-users.ps1 -Version 0.0.0-ci -Architecture x64 -PackageDirectory artifacts/ci
+        run: dev/package.ps1 0.0.0-ci -Architectures x64

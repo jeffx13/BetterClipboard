@@ -2,52 +2,30 @@ using System.Globalization;
 
 namespace BetterClipboard.Core.Cli;
 
-/// <summary>
-/// A parsed <c>bclip</c> command line: the request for the app plus the options only the client uses
-/// (output mode, output file, stdin).
-/// </summary>
 public sealed record CliInvocation
 {
-    /// <summary>The request to send; <see langword="null"/> for local-only commands (help, version) and parse errors.</summary>
     public CliRequest? Request { get; init; }
 
-    /// <summary>Print the response as JSON instead of human-readable text.</summary>
     public bool Json { get; init; }
 
-    /// <summary><c>get</c>/<c>wait</c>: write the content to this file instead of stdout.</summary>
     public string? OutputFile { get; init; }
 
-    /// <summary><c>put</c>: read the text from standard input (no text argument, or <c>-</c>).</summary>
     public bool ReadStdin { get; init; }
 
     public bool PasswordFromStdin { get; init; }
 
-    /// <summary>Show help (optionally for <see cref="HelpTopic"/>).</summary>
     public bool ShowHelp { get; init; }
 
-    /// <summary>Command whose help was asked for, or <see langword="null"/> for the overview.</summary>
     public string? HelpTopic { get; init; }
 
-    /// <summary>Show the client version.</summary>
     public bool ShowVersion { get; init; }
 
-    /// <summary>Why parsing failed; <see langword="null"/> on success.</summary>
     public string? Error { get; init; }
 }
 
-/// <summary>
-/// Parses <c>bclip</c> arguments. Pure (no I/O, injected clock), so the whole grammar is unit-tested.
-/// </summary>
-/// <remarks>
-/// Grammar: <c>bclip &lt;command&gt; [arguments] [options]</c>; options may appear anywhere after the
-/// command, <c>--name=value</c> and <c>--name value</c> are equivalent, and <c>--</c> ends option parsing
-/// (for grep patterns that start with a dash). Items are addressed by the id shown in listings or by
-/// <c>--recent N</c> — no <c>#1</c>-style syntax, because <c>#</c> starts a comment in bash and
-/// PowerShell and an AI agent's command would silently lose its argument.
-/// </remarks>
+/// <summary>The grammar of bclip. Items are named by id or <c>--recent N</c>, never "#1": "#" starts a comment in bash and PowerShell.</summary>
 public static class CliArguments
 {
-    /// <summary>Command aliases (familiar Unix verbs) → canonical command.</summary>
     private static readonly Dictionary<string, string> Aliases = new(StringComparer.OrdinalIgnoreCase)
     {
         ["list"] = CliCommands.List, ["ls"] = CliCommands.List, ["history"] = CliCommands.List,
@@ -67,29 +45,14 @@ public static class CliArguments
         ["import"] = CliCommands.Import,
     };
 
-    /// <summary>Options that take a value.</summary>
     private static readonly HashSet<string> ValueOptions = new(StringComparer.Ordinal)
     {
         "-n", "--limit", "--offset", "-f", "--filter", "-s", "--since", "-r", "--recent", "--format", "-o", "--out", "-t", "--timeout",
         "-a", "--agent", "--sort",
     };
 
-    /// <summary>
-    /// The most ids one <c>bclip delete</c> takes: enough for an assistant freeing space a page of <c>bclip list -n 1000</c>
-    /// at a time, small enough that one request stays one short transaction.
-    /// </summary>
-    public const int MaxDeleteIds = 1000;
-
-    /// <summary>
-    /// Parses a command line.
-    /// </summary>
-    /// <param name="args">Arguments (without the program name).</param>
-    /// <param name="now">Current time, for relative <c>--since</c> values.</param>
-    /// <returns>The invocation; check <see cref="CliInvocation.Error"/>.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="args"/> is <see langword="null"/>.</exception>
     public static CliInvocation Parse(IReadOnlyList<string> args, DateTimeOffset now)
     {
-        ArgumentNullException.ThrowIfNull(args);
         if (args.Count == 0)
         {
             return new CliInvocation { ShowHelp = true };
@@ -169,28 +132,17 @@ public static class CliArguments
         return Build(command, positional, options, now);
     }
 
-    /// <summary>
-    /// Help text: the overview, or one command's details (every command has a topic, so an agent can
-    /// discover the exact syntax with <c>bclip help &lt;command&gt;</c> instead of guessing).
-    /// </summary>
-    /// <param name="topic">A canonical command name, or <see langword="null"/> (unknown names also get the overview).</param>
-    /// <returns>The text, always ending with a line break (raw string literals drop the final one, and a
-    /// help screen that ends mid-line glues the user's next prompt onto it).</returns>
     public static string Help(string? topic) => HelpBody(topic) + "\n";
 
-    /// <summary>The help screens without their final line break (see <see cref="Help"/>).</summary>
-    /// <param name="topic">A canonical command name, or <see langword="null"/>.</param>
-    /// <returns>The text.</returns>
     private static string HelpBody(string? topic) => topic switch
     {
-        CliCommands.List => """
+        CliCommands.List => $$"""
             bclip list [-n N] [--offset N] [-f FILTER] [-s SINCE] [--sort recent|size] [--full] [--json]
               Recent items, newest first: id (* = pinned, + = in a group), kind, age, source app, first line.
               --sort size lists the largest items first, with their sizes: where to start when the history size
               budget fills up (bclip status shows how full it is). Pinned items (*) and items in groups (+; JSON
               "groups": N) do not count toward the budget, so deleting them frees no room in it.
-              FILTER: all | pinned | text | images | links | files | run | sharex | snipping | notepad++ |
-                      everything | pwsh | cmd | claude | codex.
+              FILTER: {{CliCommandProcessor.FilterNames}}.
               --full adds each item's whole text.
               files = copied files plus text that is nothing but paths (kind "path"; JSON: "paths": N).
               run = commands run with Win+R, kept beyond Windows' 26 (JSON: "lastRun").
@@ -224,28 +176,28 @@ public static class CliArguments
         CliCommands.Delete => """
             bclip delete <ID... | -r N>
               Deletes items for good (a later import from Windows' history does not bring them back).
-              Several ids at once (up to 1,000) are deleted together, and the history file shrinks right away:
-              bclip delete 812 640 77. Pinned items and items in groups go too when named; the size budget does
+              Several ids are deleted together: bclip delete 812 640 77. Pinned items and items in groups go too when named; the size budget does
               not count them, so deleting them frees disk space but not room in the budget.
             """,
         CliCommands.Forget => """
             bclip forget <ID | -r N>
               Forget forever: deletes the item and never records its content again, from any app.
               Line endings and surrounding spaces don't matter; everything else must match.
-              Undo it in the app's Settings › Forgotten forever (bclip cannot allow it again).
+              Undo it in Settings › Privacy › Forgotten forever (bclip cannot allow it again).
             """,
         CliCommands.Status => """
             bclip status [--json]
               Version, item count and size, whether capture is paused, and listener statistics.
               Also the history's limits and how full they are (JSON "budget"): the size budget used, in per cent
-              (once it is full the oldest pictures and files are removed first, then the oldest text), the item limit, how long items are kept,
-              the largest item, and the history file's size on disk. Pinned items and items in groups are not counted.
+              (once it is full the oldest pictures and files are removed first, then the oldest text), how long items
+              are kept, the largest item, and the history file's size on disk. Pinned items and items in groups are
+              not counted.
               To free space: bclip list --sort size, then bclip delete the ids you no longer need.
             """,
         CliCommands.Prompts => """
             bclip prompts [WORDS...] [-a claude|codex] [-n N] [--offset N] [-s SINCE] [--all] [--full] [--json]
               Prompts you sent to Claude Code and Codex, newest first, from BetterClipboard's prompt archive
-              (Settings › Claude Code prompts / Codex prompts): id, agent, age, project folder, times sent, first line.
+              (Settings › App tabs): id, agent, age, project folder, times sent, first line.
               WORDS narrow it like search (every word, case-insensitive substring); exit code 1 when nothing matches.
               One row per prompt text (with how often it was sent); --all lists every send with its own time.
               --full adds each prompt's whole text. The ids are the archive's: print one with bclip prompt ID.
@@ -264,15 +216,15 @@ public static class CliArguments
             """,
         CliCommands.Import => """
             bclip import <FILE> [--password-stdin]
-              Adds the pinned items of a file written by bclip export or Settings › History › Export pinned...
+              Adds the pinned items of a file written by bclip export or by Settings › History.
               Items whose content the history holds already are skipped; the others come in pinned, with their
               titles and groups. A wrong password or a damaged file imports nothing. The password is asked at a
               hidden prompt or read from the first line of standard input with --password-stdin.
             """,
         CliCommands.Grep => """
             bclip grep <regex> [-i] [-n N] [-f FILTER] [-s SINCE] [--full] [--json]
-              Lines of recent items matching a .NET regular expression, printed as id:line: text.
-              Scans the 10,000 most recently used items; exit code 1 when nothing matches.
+              Lines matching a .NET regular expression, printed as id:line: text, newest items first.
+              N counts items, not lines. Exit code 1 when nothing matches.
               Quote the pattern; use -- before patterns that start with '-'.
             """,
         CliCommands.Get => """
@@ -290,8 +242,8 @@ public static class CliArguments
               Waits until something new is copied (default 60 s, max 3600) and prints it.
               Exit code 1 on timeout. Handy for "copy the error and I will read it".
             """,
-        _ => """
-            bclip — BetterClipboard's command line (turn it on in Settings › Command line)
+        _ => $$"""
+            bclip — BetterClipboard's command line (turn it on in Settings › Privacy)
 
             Usage: bclip <command> [arguments] [options]
 
@@ -317,8 +269,7 @@ public static class CliArguments
             Options:
               -n, --limit N         Maximum items (default 20)        --offset N  Skip N items
                   --sort S          list/search: recent (default) | size (largest first)
-              -f, --filter F        all | pinned | text | images | links | files | run | sharex | everything |
-                                    pwsh | cmd | claude | codex
+              -f, --filter F        {{CliCommandProcessor.FilterNames}}
               -s, --since T         Used within T (30s, 10m, 2h, 7d, 2w) or since a date/time
               -r, --recent N        Target the N-th most recent item (1 = latest) instead of an ID
               -i, --ignore-case     grep: ignore case
@@ -337,12 +288,6 @@ public static class CliArguments
             """,
     };
 
-    /// <summary>Builds the invocation from the classified tokens.</summary>
-    /// <param name="command">Canonical command.</param>
-    /// <param name="positional">Positional arguments.</param>
-    /// <param name="options">Options by canonical name.</param>
-    /// <param name="now">Clock for <c>--since</c>.</param>
-    /// <returns>The invocation.</returns>
     private static CliInvocation Build(string command, List<string> positional, Dictionary<string, string?> options, DateTimeOffset now)
     {
         var request = new CliRequest { Command = command };
@@ -405,44 +350,26 @@ public static class CliArguments
 
                 break;
 
-            case CliCommands.Delete when positional.Count > 1:
-                // Several ids: one request, one transaction (an assistant freeing space). A single id stays in Id below,
-                // so a one-item delete reads the same to every server version.
-                if (positional.Count > MaxDeleteIds)
-                {
-                    return Fail(string.Create(CultureInfo.InvariantCulture, $"delete takes at most {MaxDeleteIds} ids at once (got {positional.Count}); delete them in parts."));
-                }
-
+            case CliCommands.Get or CliCommands.Copy or CliCommands.Pin or CliCommands.Unpin or CliCommands.Delete or CliCommands.Forget:
                 var ids = new List<long>(positional.Count);
                 foreach (var text in positional)
                 {
-                    if (!long.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out long one) || one <= 0)
+                    if (!long.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out long id) || id <= 0)
                     {
                         return Fail($"'{text}' is not an item id (ids are the numbers shown by bclip list).");
                     }
 
-                    ids.Add(one);
+                    ids.Add(id);
                 }
 
-                request = request with { Ids = ids };
-                break;
-
-            case CliCommands.Get or CliCommands.Copy or CliCommands.Pin or CliCommands.Unpin or CliCommands.Delete or CliCommands.Forget:
-                if (positional.Count > 1)
+                if (ids.Count > 1 && command != CliCommands.Delete)
                 {
                     return Fail($"{command} takes at most one item id.");
                 }
 
-                if (positional.Count == 1)
-                {
-                    if (!long.TryParse(positional[0], NumberStyles.None, CultureInfo.InvariantCulture, out long id) || id <= 0)
-                    {
-                        return Fail($"'{positional[0]}' is not an item id (ids are the numbers shown by bclip list).");
-                    }
-
-                    request = request with { Id = id };
-                }
-
+                request = command == CliCommands.Delete
+                    ? request with { Ids = ids.Count > 0 ? ids : null }
+                    : request with { Id = ids.Count > 0 ? ids[0] : null };
                 break;
 
             default:
@@ -473,7 +400,7 @@ public static class CliArguments
                 case "--filter":
                     if (!CliCommandProcessor.TryParseFilter(value, out _))
                     {
-                        return Fail($"Unknown filter '{value}' (use all, pinned, text, images, links, files, run, sharex, everything, pwsh, cmd, claude or codex).");
+                        return Fail($"Unknown filter '{value}' (use {CliCommandProcessor.FilterNames}).");
                     }
 
                     request = request with { Filter = value!.Trim().ToLowerInvariant() };
@@ -539,15 +466,7 @@ public static class CliArguments
         };
     }
 
-    /// <summary>
-    /// Parses <c>--since</c>: a relative span (<c>90s</c>, <c>10m</c>, <c>2h</c>, <c>7d</c>, <c>2w</c>) or
-    /// an absolute date/time (local time unless it carries an offset).
-    /// </summary>
-    /// <param name="value">The value.</param>
-    /// <param name="now">Reference time for relative spans.</param>
-    /// <param name="since">The instant.</param>
-    /// <returns>Whether the value was understood.</returns>
-    public static bool TryParseSince(string value, DateTimeOffset now, out DateTimeOffset since)
+    private static bool TryParseSince(string value, DateTimeOffset now, out DateTimeOffset since)
     {
         since = default;
         if (string.IsNullOrWhiteSpace(value))
@@ -560,25 +479,14 @@ public static class CliArguments
         if (unit is 's' or 'm' or 'h' or 'd' or 'w' &&
             double.TryParse(value[..^1], NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out double amount) && amount >= 0)
         {
-            var span = unit switch
-            {
-                's' => TimeSpan.FromSeconds(amount),
-                'm' => TimeSpan.FromMinutes(amount),
-                'h' => TimeSpan.FromHours(amount),
-                'd' => TimeSpan.FromDays(amount),
-                _ => TimeSpan.FromDays(amount * 7),
-            };
-            since = now - span;
+            double seconds = amount * unit switch { 's' => 1, 'm' => 60, 'h' => 3600, 'd' => 86400, _ => 7 * 86400 };
+            since = seconds < (now - DateTimeOffset.MinValue).TotalSeconds ? now.AddSeconds(-seconds) : DateTimeOffset.MinValue;
             return true;
         }
 
         return DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal, out since);
     }
 
-    /// <summary>The order <c>--sort</c> names, as sent on the wire (<see cref="CliRequest.Sort"/>).</summary>
-    /// <param name="value">As typed (any case, surrounding spaces ignored); <c>largest</c> is taken for <c>size</c>.</param>
-    /// <param name="sort"><c>recent</c> or <c>size</c>.</param>
-    /// <returns>Whether the value names an order.</returns>
     public static bool TryParseSort(string? value, out string sort)
     {
         sort = (value ?? string.Empty).Trim().ToLowerInvariant() switch
@@ -590,9 +498,6 @@ public static class CliArguments
         return sort.Length > 0;
     }
 
-    /// <summary>Maps short options to their long names.</summary>
-    /// <param name="name">As typed.</param>
-    /// <returns>The canonical long name.</returns>
     private static string Canonical(string name) => name switch
     {
         "-n" => "--limit",
@@ -606,21 +511,11 @@ public static class CliArguments
         _ => name,
     };
 
-    /// <summary>Parses a strictly positive integer.</summary>
-    /// <param name="value">Text.</param>
-    /// <param name="number">The number.</param>
-    /// <returns>Whether it is a positive integer.</returns>
     private static bool TryPositive(string? value, out int number) =>
         int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out number) && number > 0;
 
-    /// <summary>Whether a token like <c>-5</c> is a number (a positional value), not an option.</summary>
-    /// <param name="token">Token.</param>
-    /// <returns>Whether it is a negative number.</returns>
     private static bool IsNegativeNumber(string token) =>
         token.Length > 1 && double.TryParse(token, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out _);
 
-    /// <summary>A parse failure.</summary>
-    /// <param name="error">Message.</param>
-    /// <returns>The invocation.</returns>
     private static CliInvocation Fail(string error) => new() { Error = error };
 }

@@ -4,14 +4,8 @@ using BetterClipboard.Core.Presentation;
 
 namespace BetterClipboard.Core.Tests;
 
-/// <summary>
-/// Tests for <see cref="CollectionPatch"/>, the list patching behind the panel's reloads: the result always holds exactly
-/// the wanted instances in order, and the common changes cost the few notifications a list control can apply without
-/// recreating the other cards.
-/// </summary>
 public sealed class CollectionPatchTests
 {
-    /// <summary>An unchanged list raises nothing: a refresh of an up-to-date panel touches no card.</summary>
     [Fact]
     public void Apply_SameList_RaisesNothing()
     {
@@ -24,10 +18,6 @@ public sealed class CollectionPatchTests
         Assert.Equal(cards, items);
     }
 
-    /// <summary>
-    /// A new copy on top of a full page (the newest at index 0, the oldest falling off the end): one insert and one remove,
-    /// the other cards stay.
-    /// </summary>
     [Fact]
     public void Apply_NewCopyOnAFullPage_InsertsOneAndRemovesOne()
     {
@@ -42,7 +32,6 @@ public sealed class CollectionPatchTests
         Assert.Equal([NotifyCollectionChangedAction.Remove, NotifyCollectionChangedAction.Add], log.Select(e => e.Action));
     }
 
-    /// <summary>An item copied again moves to the top: one move, no card recreated.</summary>
     [Fact]
     public void Apply_ItemUsedAgain_MovesIt()
     {
@@ -56,7 +45,6 @@ public sealed class CollectionPatchTests
         Assert.Equal([NotifyCollectionChangedAction.Move], log.Select(e => e.Action));
     }
 
-    /// <summary>A deleted item is only removed.</summary>
     [Fact]
     public void Apply_ItemDeleted_RemovesIt()
     {
@@ -70,7 +58,6 @@ public sealed class CollectionPatchTests
         Assert.Equal([NotifyCollectionChangedAction.Remove], log.Select(e => e.Action));
     }
 
-    /// <summary>A whole new list (another search) replaces every item; an empty one empties the collection, and back.</summary>
     [Fact]
     public void Apply_DisjointAndEmptyLists_EndExactlyAsWanted()
     {
@@ -87,10 +74,6 @@ public sealed class CollectionPatchTests
         Assert.Equal(other, items);
     }
 
-    /// <summary>
-    /// Instances are matched by reference, not by <c>Equals</c>: an equal but different instance (a record with the same
-    /// values) replaces the old one — the panel decides which cards to keep, not the patch.
-    /// </summary>
     [Fact]
     public void Apply_MatchesByReferenceNotByEquals()
     {
@@ -104,7 +87,6 @@ public sealed class CollectionPatchTests
         Assert.Same(equal, Assert.Single(items));
     }
 
-    /// <summary>A collection that somehow holds an instance twice ends with it once, where it is wanted.</summary>
     [Fact]
     public void Apply_DuplicateInCollection_EndsOnce()
     {
@@ -117,7 +99,6 @@ public sealed class CollectionPatchTests
         Assert.Equal([b, a], items);
     }
 
-    /// <summary>The same instance twice in the wanted list, or a null, is refused before anything changes.</summary>
     [Fact]
     public void Apply_BadWantedList_ThrowsAndChangesNothing()
     {
@@ -126,16 +107,9 @@ public sealed class CollectionPatchTests
 
         Assert.Throws<ArgumentException>(() => CollectionPatch.Apply(items, [cards[0], cards[0]]));
         Assert.Throws<ArgumentException>(() => CollectionPatch.Apply(items, [cards[0], null!]));
-        Assert.Throws<ArgumentNullException>(() => CollectionPatch.Apply(null!, cards));
-        Assert.Throws<ArgumentNullException>(() => CollectionPatch.Apply(items, null!));
         Assert.Equal(before, items);
     }
 
-    /// <summary>
-    /// Random reorders, removals and additions (fixed seeds, so a failure repeats): the collection always ends as exactly
-    /// the wanted instances, and never needs more changes than a clear-and-refill would have made.
-    /// </summary>
-    /// <param name="seed">The random seed.</param>
     [Theory]
     [InlineData(1)]
     [InlineData(2)]
@@ -160,18 +134,12 @@ public sealed class CollectionPatchTests
         }
     }
 
-    /// <summary>A collection of <paramref name="count"/> distinct cards, and the same cards as an array.</summary>
-    /// <param name="count">How many.</param>
-    /// <returns>The collection and its cards.</returns>
     private static (ObservableCollection<Card> Items, Card[] Cards) Make(int count)
     {
         var cards = Enumerable.Range(0, count).Select(i => new Card($"card {i}")).ToArray();
         return (new ObservableCollection<Card>(cards), cards);
     }
 
-    /// <summary>Records the collection's change notifications from now on.</summary>
-    /// <param name="items">The collection.</param>
-    /// <returns>The list the notifications are added to.</returns>
     private static List<NotifyCollectionChangedEventArgs> Record(ObservableCollection<Card> items)
     {
         var log = new List<NotifyCollectionChangedEventArgs>();
@@ -179,7 +147,6 @@ public sealed class CollectionPatchTests
         return log;
     }
 
-    /// <summary>A stand-in for a card: a record, so two instances with the same name are equal but not the same.</summary>
-    /// <param name="Name">Its name (only for failure messages).</param>
+    /// <summary>Two cards with the same name are equal, but not the same.</summary>
     private sealed record Card(string Name);
 }

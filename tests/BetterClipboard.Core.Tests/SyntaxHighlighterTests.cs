@@ -2,28 +2,14 @@ using BetterClipboard.Core.TextView;
 
 namespace BetterClipboard.Core.Tests;
 
-/// <summary>
-/// Tests for <see cref="SyntaxHighlighter"/>: each lexer colors its language's forms, and no input of any language makes a
-/// lexer throw, overlap tokens or run past its limit.
-/// </summary>
 public sealed class SyntaxHighlighterTests
 {
-    /// <summary>Describes the tokens of a text as "Kind:text" strings, in order.</summary>
-    /// <param name="text">The text.</param>
-    /// <param name="language">Its language.</param>
-    /// <returns>The descriptions.</returns>
     private static string[] Describe(string text, TextLanguage language) =>
         SyntaxHighlighter.Tokenize(text, language).Select(t => $"{t.Kind}:{text.Substring(t.Start, t.Length)}").ToArray();
 
-    /// <summary>Whether a text's tokens include one of a kind with exactly this text.</summary>
-    /// <param name="text">The text.</param>
-    /// <param name="language">Its language.</param>
-    /// <param name="kind">The kind.</param>
-    /// <param name="piece">The token's text.</param>
     private static void AssertToken(string text, TextLanguage language, TokenKind kind, string piece) =>
         Assert.Contains($"{kind}:{piece}", Describe(text, language));
 
-    /// <summary>XML: brackets, element names, attribute names and values, entities, comments, CDATA, declarations.</summary>
     [Fact]
     public void Xml_ColorsTagsAttributesAndTheRest()
     {
@@ -42,7 +28,6 @@ public sealed class SyntaxHighlighterTests
         Assert.Empty(Describe("a < b and c > d", TextLanguage.Xml));
     }
 
-    /// <summary>HTML: unquoted values, and script bodies left alone (their "&lt;" is an operator, not a tag).</summary>
     [Fact]
     public void Html_UnquotedValuesAndRawScriptBodies()
     {
@@ -52,7 +37,6 @@ public sealed class SyntaxHighlighterTests
         Assert.Contains("Tag:p", tokens);
     }
 
-    /// <summary>JSON: keys, strings, numbers, literals, punctuation, and the comments of JSONC.</summary>
     [Fact]
     public void Json_KeysValuesAndComments()
     {
@@ -66,7 +50,6 @@ public sealed class SyntaxHighlighterTests
         Assert.Contains("Comment:// c", tokens);
     }
 
-    /// <summary>C#: keywords, built-in types, PascalCase types, calls, strings of every kind, comments and preprocessor lines.</summary>
     [Fact]
     public void CSharp_Forms()
     {
@@ -85,7 +68,6 @@ public sealed class SyntaxHighlighterTests
         Assert.Contains("Number:0x1F", tokens);
     }
 
-    /// <summary>Python: definitions, decorators, prefixed and triple-quoted strings (over lines), literals and comments.</summary>
     [Fact]
     public void Python_Forms()
     {
@@ -101,7 +83,6 @@ public sealed class SyntaxHighlighterTests
         Assert.Contains("Comment:# done", tokens);
     }
 
-    /// <summary>PowerShell: Verb-Noun commands, parameters, operators, variables, literals, type names, here-strings, comments.</summary>
     [Fact]
     public void PowerShell_Forms()
     {
@@ -120,7 +101,6 @@ public sealed class SyntaxHighlighterTests
         Assert.Contains("Comment:# end", tokens);
     }
 
-    /// <summary>Shell: commands at a command's start (also after sudo and pipes), variables, strings, and '#' only as a word start.</summary>
     [Fact]
     public void Shell_Forms()
     {
@@ -137,7 +117,6 @@ public sealed class SyntaxHighlighterTests
         Assert.DoesNotContain("Function:install", tokens);
     }
 
-    /// <summary>Batch: REM and :: comments, labels, every variable form, and keywords without regard to case.</summary>
     [Fact]
     public void Batch_Forms()
     {
@@ -151,7 +130,6 @@ public sealed class SyntaxHighlighterTests
         Assert.Contains("Function::end", tokens);
     }
 
-    /// <summary>SQL: keywords in any case, strings with doubled quotes, comments, types and function calls.</summary>
     [Fact]
     public void Sql_Forms()
     {
@@ -165,7 +143,6 @@ public sealed class SyntaxHighlighterTests
         Assert.Contains("Type:varchar", tokens);
     }
 
-    /// <summary>Rust: lifetimes are not character literals, macros include their "!", attributes are preprocessor.</summary>
     [Fact]
     public void Rust_Forms()
     {
@@ -176,7 +153,6 @@ public sealed class SyntaxHighlighterTests
         Assert.Contains("String:'c'", tokens);
     }
 
-    /// <summary>YAML: keys, list dashes, comments, plain and quoted values, numbers and literals.</summary>
     [Fact]
     public void Yaml_Forms()
     {
@@ -192,7 +168,6 @@ public sealed class SyntaxHighlighterTests
         Assert.Contains("String:\"x: y\"", tokens);
     }
 
-    /// <summary>INI and TOML: sections, keys, comments, and typed values.</summary>
     [Fact]
     public void Ini_Forms()
     {
@@ -205,14 +180,12 @@ public sealed class SyntaxHighlighterTests
         Assert.Contains("Number:443", tokens);
     }
 
-    /// <summary>A diff's lines: headers, hunks, added and removed lines; context stays plain.</summary>
     [Fact]
     public void Diff_Lines() =>
         Assert.Equal(
             ["Heading:--- a/x", "Heading:+++ b/x", "Heading:@@ -1 +1 @@", "Deleted:-old", "Inserted:+new", "Comment:\\ No newline at end of file"],
             Describe("--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n same\n\\ No newline at end of file", TextLanguage.Diff));
 
-    /// <summary>CSS: selectors, properties, numbers with units, colors, at-rules and !important.</summary>
     [Fact]
     public void Css_Forms()
     {
@@ -226,16 +199,12 @@ public sealed class SyntaxHighlighterTests
         Assert.Contains("Number:1.5rem", tokens);
     }
 
-    /// <summary>Markdown and plain text get no tokens; nothing past the limit is colored; cancellation stops a run.</summary>
     [Fact]
     public void Limits_AndLanguagesWithoutColors()
     {
         Assert.Empty(SyntaxHighlighter.Tokenize("# x\nint y;", TextLanguage.Markdown));
         Assert.Empty(SyntaxHighlighter.Tokenize("int y;", TextLanguage.PlainText));
-        Assert.Empty(SyntaxHighlighter.Tokenize("int y;", TextLanguage.CSharp, maxChars: 0));
-
-        var limited = SyntaxHighlighter.Tokenize("int a; int b; int c;", TextLanguage.CSharp, maxChars: 7);
-        Assert.All(limited, t => Assert.True(t.End <= 7));
+        Assert.Empty(SyntaxHighlighter.Tokenize(new string(' ', SyntaxHighlighter.MaxChars) + "int y;", TextLanguage.CSharp));
 
         var big = string.Concat(Enumerable.Repeat("int x = 1; // c\n", 50_000));
         using var cancelled = new CancellationTokenSource();
@@ -243,11 +212,6 @@ public sealed class SyntaxHighlighterTests
         Assert.Throws<OperationCanceledException>(() => SyntaxHighlighter.Tokenize(big, TextLanguage.CSharp, cancellationToken: cancelled.Token));
     }
 
-    /// <summary>
-    /// Random text in every language: no lexer throws, and tokens are in order, never overlap, are never empty and stay
-    /// within the text (seeded, so a failure repeats).
-    /// </summary>
-    /// <param name="seed">The random seed.</param>
     [Theory]
     [InlineData(1)]
     [InlineData(2)]
@@ -257,7 +221,7 @@ public sealed class SyntaxHighlighterTests
     {
         const string Alphabet = "ab_Z09 \t\n\"'`#/*-<>!?:;,.{}[]()=$@%&|\\~^+rbf";
         var random = new Random(seed);
-        foreach (var language in TextLanguages.All)
+        foreach (var language in Enum.GetValues<TextLanguage>())
         {
             for (int round = 0; round < 60; round++)
             {

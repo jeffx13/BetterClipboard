@@ -3,31 +3,18 @@ using BetterClipboard.Core.Documents;
 
 namespace BetterClipboard.Core.Tests;
 
-/// <summary>
-/// Tests for <see cref="TextLoss"/> (how much of a stored text a newer one lost) and <see cref="TrackedDocumentRule"/> (the
-/// owner's 20% rule, read as "only lost text counts", added up since the copy started, CLAUDE.md §2.41).
-/// </summary>
 public sealed class TrackedDocumentRuleTests
 {
-    /// <summary>The note of the question page (2026-11-08), step by step.</summary>
     private const string Step1 = "Groceries: milk, eggs";
 
-    /// <summary>Step 2: more items added to the line.</summary>
     private const string Step2 = "Groceries: milk, eggs, bread, coffee, apples, rice, pasta";
 
-    /// <summary>Step 3: three to-do lines added.</summary>
     private const string Step3 = Step2 + "\nCall Dana about the trip\nBook the dentist for Tuesday\nReturn the library books";
 
-    /// <summary>Step 4: half the shopping list deleted (26.5 % of step 3's text).</summary>
     private const string Step4 = "Groceries: milk, eggs\nCall Dana about the trip\nBook the dentist for Tuesday\nReturn the library books";
 
-    /// <summary>Step 5: cleared and rewritten.</summary>
     private const string Step5 = "Meeting notes: Q3 budget review\n- hiring plan\n- travel freeze";
 
-    /// <summary>Insertions lose nothing; deletions and replacements lose exactly what disappeared.</summary>
-    /// <param name="stored">The older text.</param>
-    /// <param name="current">The newer text.</param>
-    /// <param name="lost">The expected loss.</param>
     [Theory]
     [MemberData(nameof(LossCases))]
     public void Measure_IsTheStoredTextNotKept(string stored, string current, long lost)
@@ -38,7 +25,6 @@ public sealed class TrackedDocumentRuleTests
         Assert.False(result.ExceedsAllowed);
     }
 
-    /// <summary>Loss cases: (stored, current, characters lost).</summary>
     public static TheoryData<string, string, long> LossCases => new()
     {
         { "", "", 0 },
@@ -57,10 +43,6 @@ public sealed class TrackedDocumentRuleTests
         { "😀 smile", "smile", 3 },
     };
 
-    /// <summary>
-    /// Against a brute-force longest common subsequence: 400 random pairs over a small alphabet (many repeats, the hard case),
-    /// with and without an allowance, always exact for small texts.
-    /// </summary>
     [Fact]
     public void Measure_MatchesTheLongestCommonSubsequence()
     {
@@ -88,10 +70,6 @@ public sealed class TrackedDocumentRuleTests
         }
     }
 
-    /// <summary>
-    /// Past the work budget the loss is estimated from sampled shingles: close to the truth for a large text edited in many
-    /// places, and flagged as not exact.
-    /// </summary>
     [Fact]
     public void Measure_EstimatesWhenTheBudgetRunsOut()
     {
@@ -100,19 +78,18 @@ public sealed class TrackedDocumentRuleTests
         string stored = string.Join(' ', words);
 
         // Every tenth word rewritten with '#', which the original never has: exactly those words' letters are lost, in 2,000
-        // places — far beyond the exact search's budget.
+        // places, far beyond the exact search's budget.
         string current = string.Join(' ', words.Select((w, i) => i % 10 == 0 ? new string('#', w.Length) : w));
         double truth = (double)words.Where((_, i) => i % 10 == 0).Sum(w => w.Length) / stored.Length;
         var estimated = TextLoss.Measure(stored, current);
         Assert.False(estimated.IsExact);
 
-        // Each scattered edit spoils every 16-character window over it, so the estimate errs towards more loss (a new copy,
-        // the side that keeps text): about 0.3 here against 0.09.
+        // Each scattered edit spoils every 16-character window over it, so the estimate errs towards a new copy: about 0.3 here
+        // against 0.09.
         double share = (double)estimated.LostCharacters / stored.Length;
         Assert.InRange(share, truth, truth + 0.30);
     }
 
-    /// <summary>A length difference alone larger than the allowance is decided without a search.</summary>
     [Fact]
     public void Measure_LengthAloneExceedsTheAllowance()
     {
@@ -121,19 +98,6 @@ public sealed class TrackedDocumentRuleTests
         Assert.True(result.LostCharacters > 10);
     }
 
-    /// <summary>Arguments are checked.</summary>
-    [Fact]
-    public void Measure_ChecksArguments()
-    {
-        Assert.Throws<ArgumentNullException>(() => TextLoss.Measure(null!, "x"));
-        Assert.Throws<ArgumentNullException>(() => TextLoss.Measure("x", null!));
-        Assert.Throws<ArgumentOutOfRangeException>(() => TextLoss.Measure("x", "y", workBudget: 0));
-    }
-
-    /// <summary>
-    /// The question page's note, exactly as it showed the owner (option "Only lost text counts"): growing never splits; the
-    /// 26.5 % deletion and the rewrite each start a new copy — three entries in the end.
-    /// </summary>
     [Fact]
     public void Decide_TheQuestionPageExample_EndsWithThreeEntries()
     {
@@ -152,7 +116,6 @@ public sealed class TrackedDocumentRuleTests
         Assert.Equal(3, entries);
     }
 
-    /// <summary>A note written from nothing, one character at a time, stays one entry whatever its length.</summary>
     [Fact]
     public void Decide_TypingFromNothing_NeverSplits()
     {
@@ -171,7 +134,6 @@ public sealed class TrackedDocumentRuleTests
         Assert.Equal(301, version.PeakLength);
     }
 
-    /// <summary>Exactly a fifth lost does not split ("more than"); one character more does.</summary>
     [Fact]
     public void Decide_ExactlyAFifth_IsNotMoreThanAFifth()
     {
@@ -181,9 +143,6 @@ public sealed class TrackedDocumentRuleTests
         Assert.Equal(TrackedDocumentChange.NewCopy, TrackedDocumentRule.Decide(stored, new string('x', 79), start).Change);
     }
 
-    /// <summary>
-    /// Small deletions add up: five deletions of 5 % each stay in place until the total passes a fifth of the copy's peak.
-    /// </summary>
     [Fact]
     public void Decide_SmallDeletionsAddUp()
     {
@@ -204,7 +163,6 @@ public sealed class TrackedDocumentRuleTests
         Assert.Equal(new TrackedDocumentVersion(0, 75), version);
     }
 
-    /// <summary>A note that grew big and then loses most of it splits, though its first text was tiny.</summary>
     [Fact]
     public void Decide_GrowThenDelete_Splits()
     {
@@ -215,7 +173,6 @@ public sealed class TrackedDocumentRuleTests
         Assert.Equal(TrackedDocumentChange.NewCopy, TrackedDocumentRule.Decide(grown, new string('x', 1000), version).Change);
     }
 
-    /// <summary>An unchanged text keeps the bookkeeping; a stored text longer than the recorded peak raises the allowance.</summary>
     [Fact]
     public void Decide_UnchangedAndPeakAtLeastTheStoredText()
     {
@@ -229,10 +186,6 @@ public sealed class TrackedDocumentRuleTests
         Assert.Equal(TrackedDocumentChange.UpdateInPlace, TrackedDocumentRule.Decide(stored, new string('y', 85), new TrackedDocumentVersion(0, 10)).Change);
     }
 
-    /// <summary>A brute-force longest common subsequence (dynamic programming, two rows).</summary>
-    /// <param name="a">First text.</param>
-    /// <param name="b">Second text.</param>
-    /// <returns>Its length.</returns>
     private static int Lcs(string a, string b)
     {
         var previous = new int[b.Length + 1];
@@ -250,17 +203,9 @@ public sealed class TrackedDocumentRuleTests
         return previous[b.Length];
     }
 
-    /// <summary>A random text over "abc " (repeats on purpose).</summary>
-    /// <param name="random">The generator.</param>
-    /// <param name="length">The length.</param>
-    /// <returns>The text.</returns>
     private static string RandomText(Random random, int length) =>
         new([.. Enumerable.Range(0, length).Select(_ => "abc "[random.Next(4)])]);
 
-    /// <summary>Applies a few random insertions, deletions and replacements.</summary>
-    /// <param name="random">The generator.</param>
-    /// <param name="text">The text.</param>
-    /// <returns>The edited text.</returns>
     private static string Mutate(Random random, string text)
     {
         var chars = text.ToList();
@@ -285,9 +230,6 @@ public sealed class TrackedDocumentRuleTests
         return new string([.. chars]);
     }
 
-    /// <summary>A random lowercase word of 3–9 letters.</summary>
-    /// <param name="random">The generator.</param>
-    /// <returns>The word.</returns>
     private static string RandomWord(Random random) =>
         new([.. Enumerable.Range(0, random.Next(3, 10)).Select(_ => (char)('a' + random.Next(26)))]);
 }

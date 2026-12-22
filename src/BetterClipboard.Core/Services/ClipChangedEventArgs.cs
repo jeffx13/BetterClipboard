@@ -2,47 +2,24 @@ using BetterClipboard.Core.Model;
 
 namespace BetterClipboard.Core.Services;
 
-/// <summary>What happened to the history.</summary>
 public enum ClipChangeKind
 {
-    /// <summary>A new entry was stored; <see cref="ClipChangedEventArgs.Entry"/> is set.</summary>
     Added,
-
-    /// <summary>An existing entry changed (recency, pin, formats); <see cref="ClipChangedEventArgs.Entry"/> is set.</summary>
     Updated,
-
-    /// <summary>An entry was deleted; <see cref="ClipChangedEventArgs.EntryId"/> is set.</summary>
     Removed,
 
-    /// <summary>Many entries changed at once (clear, prune, import batch) — reload everything.</summary>
+    /// <summary>Many entries changed at once: read everything again.</summary>
     Reset,
 }
 
-/// <summary>
-/// Notification raised by <see cref="ClipHistoryService.Changed"/>. Raised on the history worker
-/// thread — UI subscribers must marshal to their dispatcher.
-/// </summary>
-public sealed class ClipChangedEventArgs : EventArgs
+/// <param name="entry">The entry as it is now, when one was added or updated.</param>
+/// <param name="entryId">The entry that was removed.</param>
+public sealed class ClipChangedEventArgs(ClipChangeKind kind, ClipEntry? entry = null, long? entryId = null) : EventArgs
 {
-    /// <summary>
-    /// Creates the event data.
-    /// </summary>
-    /// <param name="kind">What happened.</param>
-    /// <param name="entry">The affected entry for <see cref="ClipChangeKind.Added"/>/<see cref="ClipChangeKind.Updated"/>.</param>
-    /// <param name="entryId">The affected id (always set when a single entry is involved).</param>
-    public ClipChangedEventArgs(ClipChangeKind kind, ClipEntry? entry = null, long? entryId = null)
-    {
-        Kind = kind;
-        Entry = entry;
-        EntryId = entryId ?? entry?.Id;
-    }
+    public ClipChangeKind Kind { get; } = kind;
 
-    /// <summary>What happened.</summary>
-    public ClipChangeKind Kind { get; }
+    public ClipEntry? Entry { get; } = entry;
 
-    /// <summary>The entry as it is now, for adds and updates.</summary>
-    public ClipEntry? Entry { get; }
-
-    /// <summary>The affected entry id, when a single entry is involved.</summary>
-    public long? EntryId { get; }
+    /// <summary>The added, updated or removed entry; null for a reset.</summary>
+    public long? EntryId { get; } = entryId ?? entry?.Id;
 }

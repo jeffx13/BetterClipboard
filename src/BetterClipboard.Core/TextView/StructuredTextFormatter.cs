@@ -4,54 +4,24 @@ using System.Xml;
 namespace BetterClipboard.Core.TextView;
 
 /// <summary>
-/// Re-indents XML and JSON for the text viewer's "Formatted" view: one element or value per line, nested two spaces per
-/// level — while every token keeps its exact characters (entities, escapes, number spellings, quotes, comments).
+/// Puts XML and JSON on lines of their own with two spaces for each level. Every token keeps its characters; a .NET writer would
+/// write them its own way.
 /// </summary>
-/// <remarks>
-/// <para>
-/// <b>Only whitespace between tokens changes.</b> A .NET writer would re-encode what it read (<c>&amp;gt;</c> for every
-/// <c>&gt;</c> in XML text, a raw letter for a JSON escape such as <c>\u00e9</c>), so the formatted text would no longer
-/// show what was copied. Here the text is validated with the framework's readers, then re-laid out from its own tokens.
-/// </para>
-/// <para>
-/// <b>XML text stays as it is.</b> An element whose content is only other elements (and comments) gets one child per line;
-/// an element with any text in it (mixed content, or a block of prose such as an agent prompt's
-/// <c>&lt;instructions&gt;</c>) is written exactly as copied, line breaks and indentation included, as are
-/// <c>xml:space="preserve"</c> elements. So no text a person wrote is re-flowed.
-/// </para>
-/// <para>
-/// <b>Safe on any input.</b> DTDs are ignored and nothing is ever resolved or fetched; invalid input is simply "not
-/// formattable" (<see langword="false"/>), never an exception; the work is linear and bounded by <see cref="MaxChars"/>.
-/// </para>
-/// </remarks>
 public static class StructuredTextFormatter
 {
-    /// <summary>The largest text re-indented (about 8 MB); a larger one is shown as copied.</summary>
     public const int MaxChars = 4_000_000;
 
-    /// <summary>One level of indentation.</summary>
+    /// <summary>Deeper texts would end up as mostly blanks.</summary>
+    internal const int MaxDepth = 256;
+
     private const string Indent = "  ";
 
-    /// <summary>
-    /// Re-indents a text of a language that can be re-indented (<see cref="TextLanguages.CanReindent"/>).
-    /// </summary>
-    /// <param name="text">The text, with <c>\n</c> line breaks.</param>
-    /// <param name="language">Its language.</param>
-    /// <param name="formatted">The re-indented text when this returns <see langword="true"/>; otherwise <see langword="null"/>.</param>
-    /// <param name="cancellationToken">Stops a long run.</param>
-    /// <returns>
-    /// <see langword="true"/> when the text is valid XML or JSON and re-indenting changed more than trailing whitespace;
-    /// <see langword="false"/> for another language, invalid or too large input, or an already tidy text.
-    /// </returns>
-    /// <exception cref="ArgumentNullException"><paramref name="text"/> is <see langword="null"/>.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
-    public static bool TryFormat(string text, TextLanguage language, out string? formatted, CancellationToken cancellationToken = default)
+    /// <returns>Null when the text is neither XML nor JSON, does not parse or is indented already.</returns>
+    public static string? Format(string text, TextLanguage language, CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(text);
-        formatted = null;
         if (text.Length == 0 || text.Length > MaxChars)
         {
-            return false;
+            return null;
         }
 
         string? result = language switch
@@ -61,21 +31,10 @@ public static class StructuredTextFormatter
             _ => null,
         };
 
-        // Formatting that only moved trailing blanks is no formatting: the "As copied" switch would show the same text.
-        if (result is null || result.TrimEnd() == text.Replace("\r\n", "\n", StringComparison.Ordinal).TrimEnd())
-        {
-            return false;
-        }
-
-        formatted = result;
-        return true;
+        return result?.TrimEnd() == text.Replace("\r\n", "\n", StringComparison.Ordinal).TrimEnd() ? null : result;
     }
 
-    /// <summary>Re-indents valid JSON (with comments, trailing commas and several values in a row allowed).</summary>
-    /// <param name="text">The text.</param>
-    /// <param name="cancellationToken">Stops a long run.</param>
-    /// <returns>The re-indented text, or <see langword="null"/> for invalid JSON.</returns>
-    /// <exception cref="OperationCanceledException">The caller cancelled.</exception>
+    /// <returns>Null when it is no valid JSON.</returns>
     private static string? FormatJson(string text, CancellationToken cancellationToken)
     {
         if (!TextLanguageDetector.IsJson(text, isWhole: true))
@@ -126,8 +85,7 @@ public static class StructuredTextFormatter
 
             if (c == '/' && i + 1 < text.Length && text[i + 1] is '/' or '*')
             {
-                // A comment stays with what it followed: one written on the same line as the token before it ("1, // one")
-                // goes back onto that token's line; a line comment ends its line.
+                // A comment stays with what it follows.
                 bool lineComment = text[i + 1] == '/';
                 int close = lineComment ? text.IndexOf('\n', i) : text.IndexOf("*/", i + 2, StringComparison.Ordinal);
                 int commentEnd = close < 0 ? text.Length : lineComment ? close : close + 2;
@@ -212,10 +170,6 @@ public static class StructuredTextFormatter
         return output.ToString();
     }
 
-    /// <summary>Skips blanks in JSON.</summary>
-    /// <param name="text">The text.</param>
-    /// <param name="index">Where to start.</param>
-    /// <returns>The first non-blank index, or the text's length.</returns>
     private static int SkipJsonBlanks(string text, int index)
     {
         while (index < text.Length && char.IsWhiteSpace(text[index]))
@@ -226,10 +180,6 @@ public static class StructuredTextFormatter
         return index;
     }
 
-    /// <summary>Finds the end of a JSON string that starts at a quote, honoring backslash escapes.</summary>
-    /// <param name="text">The text.</param>
-    /// <param name="index">The opening quote.</param>
-    /// <returns>The index just past the closing quote (or the text's length for an unterminated string).</returns>
     private static int SkipJsonString(string text, int index)
     {
         char quote = text[index];
@@ -248,58 +198,39 @@ public static class StructuredTextFormatter
         return text.Length;
     }
 
-    /// <summary>A piece of an XML text: where it is in the source and what it is.</summary>
     private enum XmlPieceKind
     {
-        /// <summary>Character data between markup.</summary>
         Text,
 
-        /// <summary>A start tag (<c>&lt;a b="c"&gt;</c>).</summary>
         Start,
 
-        /// <summary>A self-closing tag (<c>&lt;a/&gt;</c>).</summary>
         Empty,
 
-        /// <summary>An end tag (<c>&lt;/a&gt;</c>).</summary>
         End,
 
-        /// <summary>A comment, a processing instruction or a declaration: markup without content of its own.</summary>
         Other,
 
-        /// <summary>A CDATA section: text, written as it is.</summary>
         CData,
     }
 
-    /// <summary>An element and what it holds, built from the pieces; leaves are pieces without children.</summary>
     private sealed class XmlNode
     {
-        /// <summary>The piece's kind (a start tag for an element).</summary>
         public required XmlPieceKind Kind { get; init; }
 
-        /// <summary>Where the node starts in the source (its start tag's '&lt;' for an element).</summary>
         public required int Start { get; init; }
 
-        /// <summary>Where the node ends (just past its end tag for an element).</summary>
         public int End { get; set; }
 
-        /// <summary>Where an element's start tag ends (its content starts).</summary>
         public int ContentStart { get; init; }
 
-        /// <summary>Where an element's end tag starts (its content ends); its end for anything else.</summary>
         public int ContentEnd { get; set; }
 
-        /// <summary>The element's children, in order.</summary>
         public List<XmlNode> Children { get; } = [];
 
-        /// <summary>Whether the start tag asks for its whitespace to be kept (<c>xml:space="preserve"</c>).</summary>
         public bool Preserve { get; init; }
     }
 
-    /// <summary>Re-indents a well-formed XML text (a document or a fragment with several roots).</summary>
-    /// <param name="text">The text.</param>
-    /// <param name="cancellationToken">Stops a long run.</param>
-    /// <returns>The re-indented text, or <see langword="null"/> for text that is not well-formed XML.</returns>
-    /// <exception cref="OperationCanceledException">The caller cancelled.</exception>
+    /// <returns>Null when it is not well formed.</returns>
     private static string? FormatXml(string text, CancellationToken cancellationToken)
     {
         if (!IsWellFormedXml(text))
@@ -322,6 +253,8 @@ public static class StructuredTextFormatter
             var parent = open.Peek();
             switch (kind)
             {
+                case XmlPieceKind.Start when open.Count > MaxDepth:
+                    return null;
                 case XmlPieceKind.Start:
                     var element = new XmlNode
                     {
@@ -356,9 +289,6 @@ public static class StructuredTextFormatter
         return output.ToString();
     }
 
-    /// <summary>Whether a text is well-formed XML: a document or a fragment, DTDs ignored, nothing resolved.</summary>
-    /// <param name="text">The text.</param>
-    /// <returns><see langword="true"/> when the framework's reader reads it to the end.</returns>
     private static bool IsWellFormedXml(string text)
     {
         try
@@ -386,10 +316,6 @@ public static class StructuredTextFormatter
         }
     }
 
-    /// <summary>Reads one piece of an XML text at <paramref name="index"/>: its kind and where it ends.</summary>
-    /// <param name="text">The text (well-formed).</param>
-    /// <param name="index">The piece's first character.</param>
-    /// <returns>The piece's kind and the index just past it.</returns>
     private static (XmlPieceKind Kind, int End) ReadXmlPiece(string text, int index)
     {
         if (text[index] != '<')
@@ -464,14 +390,6 @@ public static class StructuredTextFormatter
         return (endTag ? XmlPieceKind.End : XmlPieceKind.Start, text.Length);
     }
 
-    /// <summary>
-    /// Writes a node's children one per line at <paramref name="depth"/>; blank text between them is dropped (that is the
-    /// re-indenting).
-    /// </summary>
-    /// <param name="text">The source.</param>
-    /// <param name="node">The parent (the invisible root for top-level pieces).</param>
-    /// <param name="depth">The children's indentation level.</param>
-    /// <param name="output">Receives the text.</param>
     private static void WriteXmlChildren(string text, XmlNode node, int depth, StringBuilder output)
     {
         foreach (var child in node.Children)
@@ -502,10 +420,6 @@ public static class StructuredTextFormatter
         }
     }
 
-    /// <summary>Whether an element holds text of its own (non-blank character data or a CDATA section): mixed or text content.</summary>
-    /// <param name="text">The source.</param>
-    /// <param name="element">The element.</param>
-    /// <returns><see langword="true"/> when it does.</returns>
     private static bool HoldsText(string text, XmlNode element)
     {
         foreach (var child in element.Children)
