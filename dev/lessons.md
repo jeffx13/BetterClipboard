@@ -32,6 +32,7 @@ What cost time once, with the reason.
   setter has `{ThemeResource}`.
 - A row that is not laid out cannot be scrolled to: `UpdateLayout()` first.
 - `AppWindow.ResizeClient` adds the height of a title bar, also to a window that has none.
+- `ContentDialog.ShowAsync` never ends when its window is closed: whatever it holds stays (`SettingsPage.ShowAsync`).
 - No `x:Bind` in a `Window`: it starts at the window's first activation, and the panel is shown without one.
 - Behind a cloaked window lies nothing: in the pictures of `dev/ui.ps1` the translucent panel is mixed with black, so that the
   light theme looks grayer there than on a screen.
