@@ -38,7 +38,7 @@ public sealed partial class AppController
     /// <summary>The usual font, and behind it what has the letters it lacks.</summary>
     private const string DefaultCodeFonts = "Cascadia Mono, Consolas, Microsoft YaHei UI";
 
-    private static readonly Lazy<string> UsualCodeFont = new(() => CodeFonts.Installed().Contains("Cascadia Mono") ? "Cascadia Mono" : "Consolas");
+    private static readonly Lazy<string> InstalledCodeFont = new(() => CodeFonts.Installed().Contains("Cascadia Mono") ? "Cascadia Mono" : "Consolas");
 
     private readonly DispatcherQueue ui;
     private readonly StartupOptions options;
@@ -91,7 +91,7 @@ public sealed partial class AppController
 
     public static string ExecutablePath => Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "BetterClipboard.exe");
 
-    public static string IconPath => Path.Combine(AppContext.BaseDirectory, "Assets", "BetterClipboard.ico");
+    public static string IconPath => AssetPath("BetterClipboard.ico");
 
     public AppPaths Paths { get; }
 
@@ -176,7 +176,9 @@ public sealed partial class AppController
     }
 
     /// <summary>The same for a text box, which takes one name only and finds missing letters by itself.</summary>
-    public string CodeFontName => Settings.Current.CodeFont is { Length: > 0 } chosen ? chosen : UsualCodeFont.Value;
+    public string CodeFontName => Settings.Current.CodeFont is { Length: > 0 } chosen ? chosen : UsualCodeFont;
+
+    public static string UsualCodeFont => InstalledCodeFont.Value;
 
     /// <summary>Follows the choice in Settings for the app's own windows and those of this <paramref name="root"/>.</summary>
     public void ApplyTheme(FrameworkElement root)
@@ -467,7 +469,7 @@ public sealed partial class AppController
 
     private void StartTrayIcon()
     {
-        tray = new TrayIcon(IconPath, TrayTooltip);
+        tray = new TrayIcon(TrayPicture, TrayTooltip);
         tray.Invoked += (_, _) => ui.TryEnqueueGuarded(OnTrayClicked);
         tray.MenuProvider = BuildTrayMenu;
         tray.CloseRequested += (_, _) =>
@@ -484,6 +486,10 @@ public sealed partial class AppController
                 () => ui.TryEnqueueGuarded(OpenDataFolder));
         }
     }
+
+    private static string AssetPath(string file) => Path.Combine(AppContext.BaseDirectory, "Assets", file);
+
+    private string TrayPicture => Settings.Current.IsCapturePaused ? AssetPath("BetterClipboardPaused.ico") : IconPath;
 
     private string TrayTooltip => Settings.Current.IsCapturePaused
         ? UiText.Translate("BetterClipboard — paused")
@@ -576,7 +582,7 @@ public sealed partial class AppController
             await ChangeLanguageAsync();
         }
 
-        tray?.SetTooltip(TrayTooltip);
+        tray?.Show(TrayPicture, TrayTooltip);
         foreach (var window in floats)
         {
             window.ApplyLook();

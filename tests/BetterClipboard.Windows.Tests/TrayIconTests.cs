@@ -6,9 +6,10 @@ namespace BetterClipboard.Windows.Tests;
 public sealed class TrayIconTests
 {
     private const uint Add = 0, Change = 1, Delete = 2, SetVersion = 4;
-    private const uint HasText = 0x10;
+    private const uint HasPicture = 0x2, HasText = 0x10;
 
     private readonly List<uint> calls = [];
+    private readonly List<string> looks = [];
     private readonly List<string> notifications = [];
     private Func<uint, int, bool> answer = (_, _) => true;
 
@@ -31,6 +32,20 @@ public sealed class TrayIconTests
         {
             Assert.Equal([Add, Change, SetVersion], calls);
         }
+    }
+
+    /// <summary>With another scaling, Windows asks for the icon anew while it is there.</summary>
+    [Fact]
+    public void Look_ChangesWithItsPicture_AlsoWhenTheIconIsThere()
+    {
+        using var icon = NewIcon();
+        icon.Show("no such paused file.ico", "Paused");
+        Sync(icon);
+        Assert.Equal(["Paused"], looks);
+
+        answer = (command, _) => command != Add;
+        Send(icon, RegisterWindowMessage("TaskbarCreated"), 0, 0);
+        Assert.Equal(["Paused", "Paused"], looks);
     }
 
     /// <summary>At sign-in, Explorer can be slower than the app.</summary>
@@ -104,6 +119,11 @@ public sealed class TrayIconTests
         {
             calls.Add(command);
             bool accepted = answer(command, calls.Count);
+            if (accepted && command == Change && (data.uFlags & HasPicture) != 0)
+            {
+                looks.Add(new string(data.szTip));
+            }
+
             if (accepted && command == Change && (data.uFlags & HasText) != 0)
             {
                 string title = new(data.szInfoTitle);

@@ -7,16 +7,19 @@ using Windows.Storage.Pickers;
 
 namespace BetterClipboard.App.Settings;
 
-/// <summary>Pinned items in a file: to another PC, or as a backup.</summary>
+/// <summary>Pinned and grouped items in a file: to another PC, or as a backup.</summary>
 public sealed partial class HistoryPage
 {
     private const string Extension = ".bcpin";
 
+    private static string BackupTitle => UiText.Translate("Pinned and grouped items");
+
     private async Task ExportAsync()
     {
-        if ((await App.History.GetStatsAsync()).PinnedCount == 0)
+        var stats = await App.History.GetStatsAsync();
+        if (stats.PinnedCount + stats.GroupedCount == 0)
         {
-            await TellAsync(UiText.Translate("Export pinned items"), UiText.Translate("Nothing is pinned, so there is nothing to export."));
+            await TellAsync(BackupTitle, UiText.Translate("There are none, so there is nothing to export."));
             return;
         }
 
@@ -25,8 +28,8 @@ public sealed partial class HistoryPage
             return;
         }
 
-        var picker = new FileSavePicker { SuggestedStartLocation = PickerLocationId.DocumentsLibrary, SuggestedFileName = "BetterClipboard pinned" };
-        picker.FileTypeChoices.Add(UiText.Translate("Pinned items"), [Extension]);
+        var picker = new FileSavePicker { SuggestedStartLocation = PickerLocationId.DocumentsLibrary, SuggestedFileName = "BetterClipboard" };
+        picker.FileTypeChoices.Add(BackupTitle, [Extension]);
         WinRT.Interop.InitializeWithWindow.Initialize(picker, window);
         if (await picker.PickSaveFileAsync() is not { } file)
         {
@@ -36,11 +39,11 @@ public sealed partial class HistoryPage
         try
         {
             int count = await App.History.ExportPinnedAsync(file.Path, password);
-            await TellAsync(UiText.Translate("Export pinned items"), UiText.Plural(count, $"Exported {count:N0} pinned item.", $"Exported {count:N0} pinned items."));
+            await TellAsync(BackupTitle, UiText.Plural(count, $"Exported {count:N0} item.", $"Exported {count:N0} items."));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            await TellFailureAsync(UiText.Translate("Export pinned items"), ex);
+            await TellFailureAsync(ex);
         }
     }
 
@@ -59,7 +62,7 @@ public sealed partial class HistoryPage
         try
         {
             var result = await App.History.ImportPinnedAsync(file.Path, password);
-            var parts = new List<string> { UiText.Plural(result.Added, $"Imported {result.Added:N0} pinned item.", $"Imported {result.Added:N0} pinned items.") };
+            var parts = new List<string> { UiText.Plural(result.Added, $"Imported {result.Added:N0} item.", $"Imported {result.Added:N0} items.") };
             if (result.Updated > 0)
             {
                 parts.Add(UiText.Plural(result.Updated, $"{result.Updated:N0} item the history holds already got its pin, title or groups from the file.", $"{result.Updated:N0} items the history holds already got their pin, title or groups from the file."));
@@ -70,21 +73,26 @@ public sealed partial class HistoryPage
                 parts.Add(UiText.Plural(result.Skipped, $"{result.Skipped:N0} item the history already holds was skipped.", $"{result.Skipped:N0} items the history already holds were skipped."));
             }
 
-            await TellAsync(UiText.Translate("Import pinned items"), UiText.JoinLine(" ", parts));
+            if (result.Forgotten > 0)
+            {
+                parts.Add(UiText.Plural(result.Forgotten, $"{result.Forgotten:N0} item was left out: you had it forgotten forever.", $"{result.Forgotten:N0} items were left out: you had them forgotten forever."));
+            }
+
+            await TellAsync(BackupTitle, UiText.JoinLine(" ", parts));
             await ShowUseAsync();
         }
         catch (Exception ex) when (ex is PinnedTransferException or IOException or UnauthorizedAccessException)
         {
-            await TellFailureAsync(UiText.Translate("Import pinned items"), ex);
+            await TellFailureAsync(ex);
         }
     }
 
-    private Task TellFailureAsync(string title, Exception ex)
+    private Task TellFailureAsync(Exception ex)
     {
-        AppLog.Warn($"{ex.GetType().Name} with a file of pinned items.");
-        return TellAsync(title, ex switch
+        AppLog.Warn($"{ex.GetType().Name} with an export file.");
+        return TellAsync(BackupTitle, ex switch
         {
-            PinnedTransferException { Error: PinnedTransferError.NotAnExport } => UiText.Translate("The file is not an export of pinned items. Nothing was imported."),
+            PinnedTransferException { Error: PinnedTransferError.NotAnExport } => UiText.Translate("The file was not exported by BetterClipboard. Nothing was imported."),
             PinnedTransferException { Error: PinnedTransferError.UnsupportedVersion } => UiText.Translate("The file was written by a newer version of BetterClipboard. Nothing was imported."),
             PinnedTransferException { Error: PinnedTransferError.Damaged } => UiText.Translate("The file is cut short or damaged. Nothing was imported."),
             PinnedTransferException => UiText.Translate("The password is wrong, or the file was changed. Nothing was imported."),

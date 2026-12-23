@@ -1,6 +1,8 @@
 using System.Runtime.InteropServices;
 using BetterClipboard.Core.Diagnostics;
+using BetterClipboard.Core.Localization;
 using BetterClipboard.Windows.Diagnostics;
+using BetterClipboard.Windows.Input;
 using BetterClipboard.Windows.Interop;
 using static BetterClipboard.Windows.Interop.NativeMethods;
 
@@ -24,7 +26,7 @@ public sealed class TrayIcon : IDisposable
     private const uint NIIF_INFO = 0x1, NIIF_NOSOUND = 0x10;
     private const uint NOTIFYICON_VERSION_4 = 4;
     private const uint MF_STRING = 0x0, MF_CHECKED = 0x8, MF_SEPARATOR = 0x800;
-    private const uint TPM_RIGHTBUTTON = 0x2, TPM_RETURNCMD = 0x100, TPM_NONOTIFY = 0x80;
+    private const uint TPM_RIGHTBUTTON = 0x2, TPM_RETURNCMD = 0x100, TPM_NONOTIFY = 0x80, TPM_LAYOUTRTL = 0x8000;
     private const uint IMAGE_ICON = 1, LR_LOADFROMFILE = 0x10;
     private const int SM_CXSMICON = 49, SM_CYSMICON = 50;
 
@@ -35,9 +37,9 @@ public sealed class TrayIcon : IDisposable
 
     private readonly MessageWindowThread window = new("Tray", messageOnly: false);
     private readonly uint taskbarCreated = RegisterWindowMessage("TaskbarCreated");
-    private readonly string iconPath;
     private readonly Func<uint, NOTIFYICONDATAW, bool> notify;
     private readonly TimeSpan retryInterval;
+    private string iconPath;
     private nint icon;
     private string tooltip;
     private bool added;
@@ -59,7 +61,7 @@ public sealed class TrayIcon : IDisposable
         window.MessageHandler = OnMessage;
         window.InvokeAsync(() =>
         {
-            icon = LoadIcon();
+            LoadIcon();
             Add();
         }).GetAwaiter().GetResult();
     }
@@ -72,12 +74,18 @@ public sealed class TrayIcon : IDisposable
     /// <summary>Asked each time the menu opens.</summary>
     public Func<IReadOnlyList<TrayMenuItem>>? MenuProvider { get; set; }
 
-    public void SetTooltip(string text) => window.Post(() =>
+    public void Show(string picturePath, string text) => window.Post(() =>
     {
         tooltip = text;
+        if (picturePath != iconPath)
+        {
+            iconPath = picturePath;
+            LoadIcon();
+        }
+
         if (added)
         {
-            notify(NIM_MODIFY, Data(NIF_TIP | NIF_SHOWTIP));
+            Change();
         }
     });
 
@@ -131,7 +139,7 @@ public sealed class TrayIcon : IDisposable
     private void Add()
     {
         // When Explorer answers too late, adding fails and the icon is there all the same.
-        added = notify(NIM_ADD, Data(NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP)) || notify(NIM_MODIFY, Data(NIF_TIP | NIF_SHOWTIP));
+        added = notify(NIM_ADD, Data(NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP)) || Change();
         if (!added && ++tries <= MostTries)
         {
             SetTimer(window.Handle, RetryTimer, (uint)retryInterval.TotalMilliseconds, 0);
@@ -151,6 +159,8 @@ public sealed class TrayIcon : IDisposable
         notify(NIM_SETVERSION, version);
         ShowWaiting();
     }
+
+    private bool Change() => notify(NIM_MODIFY, Data(NIF_ICON | NIF_TIP | NIF_SHOWTIP));
 
     private void Remove()
     {
@@ -200,6 +210,8 @@ public sealed class TrayIcon : IDisposable
     {
         if (message == taskbarCreated)
         {
+            // Explorer has started again, or the main screen has another scaling.
+            LoadIcon();
             Add();
             return 0;
         }
@@ -254,7 +266,8 @@ public sealed class TrayIcon : IDisposable
 
         // Without both calls around it, the menu stays open when the user clicks elsewhere.
         SetForegroundWindow(window.Handle);
-        int chosen = TrackPopupMenuEx(menu, TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY, x, y, window.Handle, 0);
+        uint direction = UiText.Current.IsRightToLeft ? TPM_LAYOUTRTL : 0;
+        int chosen = TrackPopupMenuEx(menu, TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY | direction, x, y, window.Handle, 0);
         PostMessage(window.Handle, WM_NULL, 0, 0);
         DestroyMenu(menu);
         if (chosen > 0)
@@ -280,16 +293,23 @@ public sealed class TrayIcon : IDisposable
 
     private static unsafe void Copy(string text, char* target, int capacity) => text.AsSpan(0, Math.Min(text.Length, capacity - 1)).CopyTo(new Span<char>(target, capacity));
 
-    private nint LoadIcon()
+    private void LoadIcon()
     {
-        uint dpi = GetDpiForSystem();
+        // Not GetDpiForSystem: that stays what it was when the app started.
+        uint dpi = (uint)Math.Round(MonitorLookup.FromPoint(default).Scale * 96);
         nint loaded = LoadImage(0, iconPath, IMAGE_ICON, GetSystemMetricsForDpi(SM_CXSMICON, dpi), GetSystemMetricsForDpi(SM_CYSMICON, dpi), LR_LOADFROMFILE);
         if (loaded == 0)
         {
             AppLog.Warn($"The tray icon {iconPath} could not be loaded (error {Marshal.GetLastPInvokeError()}).");
+            return;
         }
 
-        return loaded;
+        if (icon != 0)
+        {
+            DestroyIcon(icon);
+        }
+
+        icon = loaded;
     }
 
     private sealed record Notification(string Title, string Text, Action? Clicked);

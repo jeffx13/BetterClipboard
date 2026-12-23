@@ -1,5 +1,6 @@
 using BetterClipboard.App.Interop;
 using BetterClipboard.Core.Localization;
+using BetterClipboard.Core.Settings;
 using BetterClipboard.Windows.Input;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
@@ -18,11 +19,13 @@ public sealed partial class SettingsWindow : Window
     private const double MinWidth = 560;
     private const double MinHeight = 360;
 
+    private readonly AppController app;
     private readonly SettingsView view;
     private bool shown;
 
     public SettingsWindow(AppController app)
     {
+        this.app = app;
         Title = UiText.Translate("BetterClipboard settings");
         Handle = WinRT.Interop.WindowNative.GetWindowHandle(this);
         AppWindow.SetIcon(AppController.IconPath);
@@ -37,6 +40,7 @@ public sealed partial class SettingsWindow : Window
         {
             app.SettingsApplied -= OnSettingsApplied;
             view.Release();
+            KeepPlace();
         });
 
         void OnSettingsApplied(object? sender, EventArgs e) => app.ApplyTheme(view);
@@ -55,15 +59,11 @@ public sealed partial class SettingsWindow : Window
         if (!shown)
         {
             shown = true;
-            var (workArea, scale) = MonitorLookup.FromPoint(ScreenPointer.Cursor() ?? default);
-            var size = new SizeInt32(
-                Math.Min((int)Math.Round(DefaultWidth * scale), workArea.Width),
-                Math.Min((int)Math.Round(DefaultHeight * scale), workArea.Height));
-            AppWindow.MoveAndResize(new RectInt32(
-                workArea.Left + ((workArea.Width - size.Width) / 2),
-                workArea.Top + ((workArea.Height - size.Height) / 2),
-                size.Width,
-                size.Height));
+            var last = app.Settings.Current.SettingsPlace;
+            var (workArea, scale) = MonitorLookup.FromPoint(last is null ? ScreenPointer.Cursor() ?? default : new ScreenPoint(last.CenterX, last.CenterY));
+            var middle = new WindowPlace((workArea.Left + workArea.Right) / 2, (workArea.Top + workArea.Bottom) / 2, DefaultWidth, DefaultHeight);
+            var bounds = FlyoutPositioner.Framed(last ?? middle, workArea, scale);
+            AppWindow.MoveTo(new RectInt32(bounds.Left, bounds.Top, bounds.Width, bounds.Height));
             if (AppWindow.Presenter is OverlappedPresenter presenter)
             {
                 presenter.PreferredMinimumWidth = (int)Math.Round(MinWidth * scale);
@@ -78,6 +78,17 @@ public sealed partial class SettingsWindow : Window
 
         Activate();
         ForegroundHelper.Activate(Handle);
+    }
+
+    private void KeepPlace()
+    {
+        var (corner, size) = (AppWindow.Position, AppWindow.Size);
+        double scale = MonitorLookup.FromWindow(Handle).Scale;
+        var place = new WindowPlace(corner.X + (size.Width / 2), corner.Y + (size.Height / 2), size.Width / scale, size.Height / scale);
+        if (AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Restored } && place != app.Settings.Current.SettingsPlace)
+        {
+            app.Settings.Update(s => s with { SettingsPlace = place });
+        }
     }
 
     private void ColorTitleBar() =>

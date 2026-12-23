@@ -105,8 +105,28 @@ public sealed class PinnedTransferTests : IAsyncLifetime
         Add(TestData.Text("BC-TEST password", TestData.Now, pin: true));
         Add(TestData.Text("BC-TEST note", TestData.Now, pin: true));
         target.ForgetText("BC-TEST password", null, TestData.Now);
-        Assert.Equal(new PinnedImportResult(1, 1), Import(target, Export(), Password, TestData.Now));
+        Assert.Equal(new PinnedImportResult(1, 0, 0, Forgotten: 1), Import(target, Export(), Password, TestData.Now));
         Assert.Equal("BC-TEST note", TargetClips(new ClipQuery()).Single().Preview);
+    }
+
+    [Fact]
+    public void AGroupedItem_ComesAlongWithoutAPin()
+    {
+        var grouped = Add(TestData.Text("BC-TEST only grouped", TestData.Now.AddMinutes(-1)));
+        Add(TestData.Text("BC-TEST neither", TestData.Now));
+        var work = source.CreateGroup("Work", GroupIconCatalog.All[0].Glyph, TestData.Now);
+        source.CreateGroup("Empty", GroupIconCatalog.All[1].Glyph, TestData.Now);
+        Assert.True(source.AddToGroup(grouped.Id, work.Id, TestData.Now));
+        string file = Export();
+        var present = Add(target, TestData.Text("BC-TEST only grouped", TestData.Now));
+
+        Assert.Equal(new PinnedImportResult(0, 0, 1), Import(target, file, Password, TestData.Now));
+        target.Delete(present.Id, TestData.Now);
+        Assert.Equal(new PinnedImportResult(1, 0), Import(target, file, Password, TestData.Now));
+
+        var only = TargetClips(new ClipQuery()).Single();
+        Assert.Equal(("BC-TEST only grouped", false, 1), (only.Preview, only.IsPinned, only.GroupIds.Count));
+        Assert.Equal("Work", Assert.Single(target.GetGroups()).Name);
     }
 
     [Fact]
@@ -267,7 +287,7 @@ public sealed class PinnedTransferTests : IAsyncLifetime
         await history.AddAsync(TestData.Text("pinned text", TestData.Now, pin: true));
         var exported = await Run(CliCommands.Export, file, Password);
         Assert.True(exported.Ok, exported.Error);
-        Assert.Contains("Exported 1 pinned item", exported.Message, StringComparison.Ordinal);
+        Assert.Contains("Exported 1 item", exported.Message, StringComparison.Ordinal);
         Assert.DoesNotContain(Password, exported.Message ?? string.Empty, StringComparison.Ordinal);
 
         var wrong = await Run(CliCommands.Import, file, "wrong");

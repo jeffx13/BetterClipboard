@@ -42,7 +42,7 @@ public sealed partial class HistoryPage : SettingsPage
         Group(
             UiText.Translate("Backup and cleaning"),
             new SettingsRow(
-                UiText.Translate("Pinned items"),
+                BackupTitle,
                 UiText.Translate("One file, protected by a password, to keep or to take to another PC."),
                 Button(UiText.Translate("Export…"), ExportAsync),
                 Button(UiText.Translate("Import…"), ImportAsync)),
@@ -83,7 +83,11 @@ public sealed partial class HistoryPage : SettingsPage
                 await Task.Run(() => WindowsClipboardSettings.SetWindowsHistoryEnabled(on));
                 Refresh();
             }));
-        row.IsHitTestVisible = !blocked;
+        if (blocked)
+        {
+            row.Disable();
+        }
+
         return row;
     }
 

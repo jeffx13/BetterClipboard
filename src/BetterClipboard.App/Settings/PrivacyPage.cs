@@ -2,6 +2,7 @@ using BetterClipboard.Core.Localization;
 using BetterClipboard.Core.Model;
 using BetterClipboard.Core.Presentation;
 using BetterClipboard.Windows.Shell;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 
@@ -10,7 +11,9 @@ namespace BetterClipboard.App.Settings;
 public sealed partial class PrivacyPage : SettingsPage
 {
     private const double ListHeight = 220;
+    private static readonly TimeSpan TypingSettles = TimeSpan.FromMilliseconds(600);
 
+    private readonly DispatcherQueueTimer typing;
     private readonly TextBox ignored = new() { AcceptsReturn = true, IsSpellCheckEnabled = false, Height = 150, TextWrapping = TextWrapping.NoWrap };
     private readonly StackPanel forgotten = new();
     private readonly ScrollViewer forgottenList;
@@ -23,7 +26,16 @@ public sealed partial class PrivacyPage : SettingsPage
         : base(app)
     {
         ScrollViewer.SetVerticalScrollBarVisibility(ignored, ScrollBarVisibility.Auto);
+        typing = DispatcherQueue.CreateTimer();
+        typing.Interval = TypingSettles;
+        typing.IsRepeating = false;
+        typing.Tick += (_, _) => UiCallbacks.Run(KeepIgnoredApps);
         ignored.LostFocus += (_, _) => KeepIgnoredApps();
+        ignored.TextChanged += (_, _) =>
+        {
+            typing.Stop();
+            typing.Start();
+        };
         string ignoredTitle = UiText.Translate("Ignored apps");
         allowAll = Button(UiText.Translate("Allow all again"), AllowAllAsync);
         string forgottenTitle = UiText.Translate("Forgotten forever");
@@ -56,6 +68,7 @@ public sealed partial class PrivacyPage : SettingsPage
 
     public override void Leave()
     {
+        typing.Stop();
         KeepIgnoredApps();
         base.Leave();
     }
@@ -78,14 +91,12 @@ public sealed partial class PrivacyPage : SettingsPage
             : UiText.Plural(items.Count, $"{items.Count:N0} item is never recorded.", $"{items.Count:N0} items are never recorded.");
         allowAll.Visibility = items.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
         forgottenList.Visibility = items.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        forgotten.Children.Clear();
-        foreach (var item in items)
+        Fill(forgotten, items.Select(item => new SettingsRow(
+            ForgottenText.Title(item), ForgottenText.Details(item, now), Button(UiText.Translate("Allow again"), () => AllowAsync(item)))
         {
-            forgotten.Children.Add(new SettingsRow(ForgottenText.Title(item), ForgottenText.Details(item, now), Button(UiText.Translate("Allow again"), () => AllowAsync(item)))
-            {
-                Padding = new Thickness(0, 6, 12, 6),
-            });
-        }
+            Padding = new Thickness(0, 6, 12, 6),
+            BorderBrush = null,
+        }));
     }
 
     private async Task AllowAsync(ForgottenItem item)

@@ -208,17 +208,17 @@ public static class CliArguments
             """,
         CliCommands.Export => """
             bclip export <FILE> [--password-stdin]
-              Writes the pinned items (text, formats, pictures, titles, groups, pin order, times) into FILE, encrypted
+              Writes the pinned and grouped items (text, formats, pictures, titles, groups, pin order, times) into FILE, encrypted
               with a password (AES-256-GCM, key from PBKDF2-HMAC-SHA256, 600,000 rounds). The password is asked at a
               hidden prompt (twice), or read from the first line of standard input with --password-stdin
               (echo "..." | bclip export pinned.bcpin --password-stdin); it is never taken from an argument.
-              Exit code 1 when nothing is pinned.
+              Exit code 1 when nothing is pinned or in a group.
             """,
         CliCommands.Import => """
             bclip import <FILE> [--password-stdin]
-              Adds the pinned items of a file written by bclip export or by Settings › History.
-              Items whose content the history holds already are skipped; the others come in pinned, with their
-              titles and groups. A wrong password or a damaged file imports nothing. The password is asked at a
+              Adds the items of a file written by bclip export or by Settings › History, pinned and in their groups as they were.
+              Items whose content the history holds already get what they lack of that; content forgotten forever stays out.
+              A wrong password or a damaged file imports nothing. The password is asked at a
               hidden prompt or read from the first line of standard input with --password-stdin.
             """,
         CliCommands.Grep => """
@@ -260,8 +260,8 @@ public static class CliArguments
               status                Version, item counts, how full the history's limits are, capture statistics
               prompts [WORDS...]    Prompts you sent to Claude Code and Codex (see: bclip help prompts)
               prompt <ID>           Print one of those prompts exactly
-              export <FILE>         Write the pinned items to a password-encrypted file (see: bclip help export)
-              import <FILE>         Add the pinned items of such a file (skips what the history holds)
+              export <FILE>         Write the pinned and grouped items to a password-encrypted file (see: bclip help export)
+              import <FILE>         Add the items of such a file (skips what the history holds)
 
             Freeing space when the history size budget fills up: bclip status, then bclip list --sort size,
             then bclip delete the ids you no longer need.

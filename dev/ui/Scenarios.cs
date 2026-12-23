@@ -15,7 +15,9 @@ using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Windows.Graphics;
 using Windows.System;
 
 namespace BetterClipboard.App.Dev;
@@ -56,6 +58,7 @@ internal static class Scenarios
         ["paging"] = PagingAsync,
         ["editing"] = EditingAsync,
         ["limits"] = LimitsAsync,
+        ["remembering"] = RememberingAsync,
         ["boxes"] = h => BoxesAsync(h, ""),
         ["boxes-light"] = h => BoxesAsync(Light(h), "-light"),
         ["boxes-he"] = h => BoxesAsync(In("he", h), "-he"),
@@ -1156,6 +1159,78 @@ internal static class Scenarios
         Harness.Find<TextBox>(window.View, "Ignored apps").Text = "keepass\rmy secret app";
         await h.OpenSettingsAsync("General");
         h.Check(string.Join('|', h.App.Settings.Current.IgnoredApps) == "keepass|my secret app", "ignored apps: " + string.Join('|', h.App.Settings.Current.IgnoredApps));
+    }
+
+    /// <summary>Settings opens where it was closed, a typed name counts at once, and in a list that changes the keyboard stays at its place.</summary>
+    private static async Task RememberingAsync(Harness h)
+    {
+        var quickPaste = PanelShortcuts.Find(PanelShortcuts.QuickPaste)!;
+        h.Set(s => s with
+        {
+            ExtraOpenHotkeys = ["Ctrl+Alt+Shift+F23", "Ctrl+Alt+Shift+F22"],
+            PanelShortcuts = PanelShortcuts.WithoutKey(null, quickPaste, "Ctrl+3"),
+        });
+        foreach (string text in new[] { "qrow one", "qrow two", "qrow three" })
+        {
+            await h.App.History.ForgetTextAsync(text, null);
+        }
+
+        var window = await h.OpenSettingsAsync("Privacy");
+        var names = Harness.Find<TextBox>(window.View, "Ignored apps");
+        names.Focus(FocusState.Keyboard);
+        names.Text = "keepass";
+        await h.SettleAsync(900);
+        h.Check(h.App.Settings.Current.IgnoredApps.SequenceEqual(["keepass"]), "a typed name does not count before the box is left");
+        await h.ShotAsync("settings-forgotten");
+
+        string[] forgotten = [.. Rows("Allow again").Select(row => row.Title)];
+        await PressAsync("Allow again", 1);
+        h.Check(Place() == ("Allow again", forgotten[2]), $"after the middle one of three: {Place()}");
+        await PressAsync("Allow again", 1);
+        h.Check(Place() == ("Allow again", forgotten[0]), $"after the last one of two: {Place()}");
+        await PressAsync("Allow again", 0);
+        h.Log($"after the only one, the keyboard is at {Place()}");
+
+        await h.OpenSettingsAsync("Shortcuts");
+        await h.ShotAsync("settings-shortcuts-several");
+        h.Check(Harness.Tree(window.View).OfType<DropDownButton>().Any(b => b.Content is "Ctrl+1, Ctrl+2, Ctrl+4 … Ctrl+9"), "a key that was taken away is not shown as a gap");
+        h.Check(Harness.Call(Harness.Member<SettingsPage>(window.View, "page"), "NoteOf", "Win+V") is string { Length: > 0 }, "nothing is said about Win+V in windows of an administrator");
+        await PressAsync("Remove", 0);
+        h.Check(Place() == ("Remove", "Ctrl+Alt+Shift+F23"), $"after the first shortcut: {Place()}");
+        await PressAsync("Remove", 1);
+        h.Check(Place() == ("Add…", "Another shortcut"), $"with one shortcut left: {Place()}");
+
+        window.AppWindow.MoveAndResize(new RectInt32(260, 90, 940, 700));
+        await h.SettleAsync();
+        var (corner, size) = (window.AppWindow.Position, window.AppWindow.Size);
+        window.Close();
+        await h.SettleAsync();
+        var again = await h.OpenSettingsAsync();
+        h.Check(again != window && again.AppWindow.Position == corner && again.AppWindow.Size == size, $"Settings was at {corner} with {size} and opened at {again.AppWindow.Position} with {again.AppWindow.Size}");
+
+        async Task PressAsync(string button, int row)
+        {
+            var pressed = Rows(button)[row].Button;
+            pressed.Focus(FocusState.Keyboard);
+            Harness.Click(pressed);
+            await h.SettleAsync(250);
+        }
+
+        List<(Button Button, string Title)> Rows(string button) =>
+            [.. Harness.Tree(window.View).OfType<Button>().Where(b => b.Content is string text && text == button).Select(b => (b, TitleOf(b)))];
+
+        (string Button, string Row) Place() =>
+            FocusManager.GetFocusedElement(window.View.XamlRoot) is Button { Content: string text } focused ? (text, TitleOf(focused)) : (FocusManager.GetFocusedElement(window.View.XamlRoot)?.GetType().Name ?? "nowhere", string.Empty);
+
+        static string TitleOf(DependencyObject element)
+        {
+            while (element is not SettingsRow)
+            {
+                element = VisualTreeHelper.GetParent(element);
+            }
+
+            return Harness.Tree(element).OfType<TextBlock>().First().Text;
+        }
     }
 
     /// <summary>The questions of the panel and of Settings.</summary>

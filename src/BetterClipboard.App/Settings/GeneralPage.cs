@@ -86,9 +86,10 @@ public sealed partial class GeneralPage : SettingsPage
     private async Task ListFontsAsync()
     {
         var installed = await Task.Run(CodeFonts.Installed);
-        string normal = UiText.Translate("Cascadia Mono (normal)");
+        string usual = AppController.UsualCodeFont;
+        string normal = UiText.Format($"{usual} (normal)");
         string? now = Current.CodeFont;
-        List<string?> names = [null, .. installed.Where(name => name != "Cascadia Mono")];
+        List<string?> names = [null, .. installed.Where(name => name != usual)];
         if (!names.Contains(now, StringComparer.OrdinalIgnoreCase))
         {
             names.Insert(1, now);

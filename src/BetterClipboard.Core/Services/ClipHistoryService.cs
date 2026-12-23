@@ -223,7 +223,7 @@ public sealed partial class ClipHistoryService : IAsyncDisposable
         return removed;
     });
 
-    /// <returns>How many entries the file holds; without a pinned entry no file is written.</returns>
+    /// <returns>How many entries the file holds; without a pinned or grouped one no file is written.</returns>
     public Task<int> ExportPinnedAsync(string path, string password) => Task.Run(() => PinnedTransfer.Export(store, path, password));
 
     /// <exception cref="PinnedTransferException">The password is wrong, or the file is no export.</exception>

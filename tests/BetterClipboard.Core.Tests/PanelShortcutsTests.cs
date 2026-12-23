@@ -111,6 +111,32 @@ public sealed class PanelShortcutsTests
             PanelShortcuts.Pressed(own.Length == 0 ? null : PanelShortcuts.With(null, action, own), action, held, key);
     }
 
+    /// <summary>Without Ctrl+3, Ctrl+4 still pastes the fourth item.</summary>
+    [Fact]
+    public void NumberedKeys_KeepTheirNumber()
+    {
+        var quickPaste = PanelShortcuts.Find(PanelShortcuts.QuickPaste)!;
+        var own = PanelShortcuts.WithoutKey(null, quickPaste, "Ctrl+3");
+        Assert.Equal((-1, 3), (At('3'), At('4')));
+
+        own = PanelShortcuts.WithKey(own, quickPaste, "Ctrl+Q");
+        Assert.Equal((2, 3), (At('Q'), At('4')));
+
+        own = PanelShortcuts.WithoutKey(PanelShortcuts.WithoutKey(own, quickPaste, "Ctrl+Q"), quickPaste, "Ctrl+9");
+        Assert.Equal(["Ctrl+1", "Ctrl+2", "", "Ctrl+4", "Ctrl+5", "Ctrl+6", "Ctrl+7", "Ctrl+8"], own[PanelShortcuts.QuickPaste]);
+        Assert.Empty(PanelShortcuts.WithKey(PanelShortcuts.WithKey(own, quickPaste, "Ctrl+3"), quickPaste, "Ctrl+9"));
+
+        foreach (string chord in quickPaste.DefaultChords)
+        {
+            own = PanelShortcuts.WithoutKey(own, quickPaste, chord);
+        }
+
+        Assert.Empty(own[PanelShortcuts.QuickPaste]);
+        Assert.Equal(["Delete"], PanelShortcuts.WithoutKey(null, PanelShortcuts.Find(PanelShortcuts.Delete)!, "Ctrl+D")[PanelShortcuts.Delete]);
+
+        int At(char key) => PanelShortcuts.Pressed(own, PanelShortcuts.QuickPaste, Ctrl, key).Index;
+    }
+
     [Fact]
     public void Clash_NamesTheOtherAction()
     {

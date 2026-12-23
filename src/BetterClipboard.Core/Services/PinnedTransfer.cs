@@ -22,15 +22,19 @@ public sealed class PinnedTransferException(PinnedTransferError error) : Excepti
     public static string MessageOf(PinnedTransferError error) => error switch
     {
         PinnedTransferError.NoPassword => "A password is needed.",
-        PinnedTransferError.NotAnExport => "The file is not an export of pinned items.",
+        PinnedTransferError.NotAnExport => "The file was not exported by BetterClipboard.",
         PinnedTransferError.UnsupportedVersion => "The file was written by a newer version of BetterClipboard.",
         PinnedTransferError.Damaged => "The file is cut short or damaged.",
         _ => "The password is wrong, or the file was changed.",
     };
 }
 
+/// <summary>The file for pinned and grouped items.</summary>
 public static class PinnedTransfer
 {
+    /// <summary>In place of the time of the pin: the item is only in a group. Versions that do not know this pin it.</summary>
+    private const long NotPinned = 0;
+
     private const int Iterations = 600_000;
 
     private const int MaxIterations = 20_000_000;
@@ -200,7 +204,7 @@ public static class PinnedTransfer
                 writer.Write(clip.CreatedUtc.ToUnixTimeMilliseconds());
                 writer.Write(clip.LastUsedUtc.ToUnixTimeMilliseconds());
                 writer.Write(clip.UseCount);
-                writer.Write(clip.PinnedUtc.ToUnixTimeMilliseconds());
+                writer.Write(clip.PinnedUtc?.ToUnixTimeMilliseconds() ?? NotPinned);
                 writer.Write((int)clip.Origin);
                 WriteOptional(writer, clip.SourceAppName);
                 WriteOptional(writer, clip.SourceAppPath);
@@ -262,7 +266,7 @@ public static class PinnedTransfer
         var created = DateTimeOffset.FromUnixTimeMilliseconds(reader.ReadInt64());
         var used = DateTimeOffset.FromUnixTimeMilliseconds(reader.ReadInt64());
         int useCount = reader.ReadInt32();
-        var pinned = DateTimeOffset.FromUnixTimeMilliseconds(reader.ReadInt64());
+        long pinned = reader.ReadInt64();
         var origin = ReadDefined<ClipOrigin>(reader.ReadInt32());
         string? sourceName = ReadOptional(reader);
         string? sourcePath = ReadOptional(reader);
@@ -285,7 +289,8 @@ public static class PinnedTransfer
         }
 
         var groupNames = ReadList(reader, reader.ReadString);
-        return new PinnedClipRecord(kind, preview, search, hash, created, used, useCount, pinned, origin, sourceName, sourcePath,
+        return new PinnedClipRecord(
+            kind, preview, search, hash, created, used, useCount, pinned == NotPinned ? null : DateTimeOffset.FromUnixTimeMilliseconds(pinned), origin, sourceName, sourcePath,
             width < 0 ? null : width, height < 0 ? null : height, thumbnail, pathCount, sourceTitle, title, formats, groupNames);
     }
 

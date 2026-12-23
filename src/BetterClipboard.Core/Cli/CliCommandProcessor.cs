@@ -419,15 +419,16 @@ public sealed class CliCommandProcessor
             {
                 int count = await history.ExportPinnedAsync(request.Path, request.Password).ConfigureAwait(false);
                 return count == 0
-                    ? CliResponse.Fail(CliErrorCodes.NotFound, "Nothing is pinned, so there is nothing to export.")
-                    : new CliResponse { Ok = true, Message = $"Exported {count:N0} pinned {(count == 1 ? "item" : "items")} to {request.Path}." };
+                    ? CliResponse.Fail(CliErrorCodes.NotFound, "Nothing to export: no item is pinned or in a group.")
+                    : new CliResponse { Ok = true, Message = $"Exported {count:N0} {(count == 1 ? "item" : "items")} to {request.Path}." };
             }
 
             var result = await history.ImportPinnedAsync(request.Path, request.Password).ConfigureAwait(false);
             return new CliResponse
             {
                 Ok = true,
-                Message = $"Imported {result.Added:N0} pinned {(result.Added == 1 ? "item" : "items")}; {result.Skipped + result.Updated:N0} already in the history.",
+                Message = $"Imported {result.Added:N0} {(result.Added == 1 ? "item" : "items")}; {result.Skipped + result.Updated:N0} already in the history"
+                    + (result.Forgotten > 0 ? $"; {result.Forgotten:N0} left out because {(result.Forgotten == 1 ? "it was" : "they were")} forgotten forever." : "."),
             };
         }
         catch (Exception ex) when (ex is PinnedTransferException or IOException or UnauthorizedAccessException)

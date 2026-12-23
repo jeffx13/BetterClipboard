@@ -4,7 +4,7 @@ using Microsoft.Data.Sqlite;
 
 namespace BetterClipboard.Core.Storage;
 
-/// <summary>Taking pinned entries, with their groups, to another PC.</summary>
+/// <summary>Taking pinned and grouped entries, with their groups, to another PC.</summary>
 public sealed partial class ClipStore
 {
     public PinnedExport ReadPinned()
@@ -14,18 +14,18 @@ public sealed partial class ClipStore
         var groups = connection.Read(
             """
             SELECT name, glyph FROM groups
-            WHERE id IN (SELECT cg.group_id FROM clip_groups cg JOIN clips c ON c.id = cg.clip_id WHERE c.is_pinned = 1)
+            WHERE id IN (SELECT group_id FROM clip_groups)
             ORDER BY sort_order, id;
             """,
             row => new PinnedGroupRecord(row.GetString(0), row.GetString(1)));
         var clips = connection.Read(
-            """
-            SELECT id, kind, preview, search_text, content_hash, created_utc, last_used_utc, use_count, coalesce(pinned_utc, last_used_utc), origin,
+            $"""
+            SELECT id, kind, preview, search_text, content_hash, created_utc, last_used_utc, use_count, iif(is_pinned, coalesce(pinned_utc, last_used_utc), NULL), origin,
                    source_app_name, source_app_path, image_width, image_height, thumbnail, coalesce(path_count, 0), source_title, title
-            FROM clips WHERE is_pinned = 1 ORDER BY coalesce(pinned_utc, 0), id;
+            FROM clips c WHERE NOT {Unprotected} ORDER BY coalesce(pinned_utc, 0), id;
             """,
             row => (Id: row.GetInt64(0), Record: new PinnedClipRecord(
-                (ClipKind)row.GetInt32(1), row.GetString(2), row.GetString(3), row.GetString(4), row.Time(5), row.Time(6), row.GetInt32(7), row.Time(8), (ClipOrigin)row.GetInt32(9),
+                (ClipKind)row.GetInt32(1), row.GetString(2), row.GetString(3), row.GetString(4), row.Time(5), row.Time(6), row.GetInt32(7), row.OptionalTime(8), (ClipOrigin)row.GetInt32(9),
                 row.Text(10), row.Text(11), row.Number(12), row.Number(13), row.GetValue(14) as byte[], row.GetInt32(15), row.Text(16), CardTitles.Normalize(row.Text(17)), [], [])));
         return new PinnedExport(groups,
         [
@@ -51,14 +51,18 @@ public sealed partial class ClipStore
                 ("$name", name), ("$glyph", ValidGroupGlyph(group.Glyph)), ("$now", now))!;
         }
 
-        int added = 0, updated = 0;
+        int added = 0, updated = 0, forgotten = 0;
         foreach (var clip in export.Clips)
         {
             if (connection.Value("SELECT id FROM clips WHERE content_hash = $hash;", ("$hash", clip.ContentHash)) is long known)
             {
                 updated += PinLikeExported(connection, known, clip, groups, now) ? 1 : 0;
             }
-            else if (!IsForgotten(connection, ForgetFingerprint.Of(ContentClassifier.Classify(new ClipCapture { Formats = clip.Formats })?.PlainText, clip.ContentHash)))
+            else if (IsForgotten(connection, ForgetFingerprint.Of(ContentClassifier.Classify(new ClipCapture { Formats = clip.Formats })?.PlainText, clip.ContentHash)))
+            {
+                forgotten++;
+            }
+            else
             {
                 PinLikeExported(connection, Insert(connection, clip), clip, groups, now);
                 added++;
@@ -66,7 +70,7 @@ public sealed partial class ClipStore
         }
 
         transaction.Commit();
-        return new PinnedImportResult(added, export.Clips.Count - added - updated, updated);
+        return new PinnedImportResult(added, export.Clips.Count - added - updated - forgotten, updated, forgotten);
     }
 
     private static long Insert(SqliteConnection connection, PinnedClipRecord clip)
@@ -91,7 +95,9 @@ public sealed partial class ClipStore
 
     private static bool PinLikeExported(SqliteConnection connection, long id, PinnedClipRecord clip, Dictionary<string, long> groups, DateTimeOffset now)
     {
-        int changes = connection.Run("UPDATE clips SET is_pinned = 1, pinned_utc = coalesce(pinned_utc, $pinned) WHERE id = $id AND is_pinned = 0;", ("$id", id), ("$pinned", clip.PinnedUtc));
+        int changes = clip.PinnedUtc is { } pinned
+            ? connection.Run("UPDATE clips SET is_pinned = 1, pinned_utc = coalesce(pinned_utc, $pinned) WHERE id = $id AND is_pinned = 0;", ("$id", id), ("$pinned", pinned))
+            : 0;
         if (CardTitles.Normalize(clip.Title) is { } title)
         {
             changes += connection.Run("UPDATE clips SET title = $title WHERE id = $id AND title IS NULL;", ("$id", id), ("$title", title));

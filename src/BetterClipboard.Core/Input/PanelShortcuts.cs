@@ -5,12 +5,14 @@ namespace BetterClipboard.Core.Input;
 /// <param name="Id">The name it is saved under in the settings; never changes.</param>
 /// <param name="ShiftVariant">Its keys work with Shift too, and mean plain text then.</param>
 /// <param name="ImplicitChords">Keys that always do it and are not shown.</param>
+/// <param name="Numbered">The place of a key in the list says which item it means, so one that is taken away leaves an empty text there.</param>
 public sealed record PanelAction(
     string Id,
     string Label,
     IReadOnlyList<string> DefaultChords,
     bool ShiftVariant = false,
-    IReadOnlyList<string>? ImplicitChords = null);
+    IReadOnlyList<string>? ImplicitChords = null,
+    bool Numbered = false);
 
 public enum PanelKeyOutcome
 {
@@ -87,7 +89,7 @@ public static class PanelShortcuts
         ]),
         ("List",
         [
-            new(QuickPaste, "Paste item 1 to 9", ["Ctrl+1", "Ctrl+2", "Ctrl+3", "Ctrl+4", "Ctrl+5", "Ctrl+6", "Ctrl+7", "Ctrl+8", "Ctrl+9"], ShiftVariant: true),
+            new(QuickPaste, "Paste item 1 to 9", ["Ctrl+1", "Ctrl+2", "Ctrl+3", "Ctrl+4", "Ctrl+5", "Ctrl+6", "Ctrl+7", "Ctrl+8", "Ctrl+9"], ShiftVariant: true, Numbered: true),
             new(MoveDown, "Next item", ["Down"]),
             new(MoveUp, "Previous item", ["Up"]),
             new(ExtendDown, "Select more, down", ["Shift+Down"]),
@@ -162,8 +164,11 @@ public static class PanelShortcuts
                 continue;
             }
 
-            var chords = texts.Select(Canonical).OfType<string>().Distinct().ToList();
-            if ((chords.Count > 0 || texts.Count == 0) && !chords.SequenceEqual(action.DefaultChords.Select(Canonical)))
+            var seen = new HashSet<string>();
+            var chords = texts.Select(text => Canonical(text) is { } chord && seen.Add(chord) ? chord : string.Empty).ToList();
+            int end = chords.FindLastIndex(chord => chord.Length > 0) + 1;
+            chords = [.. chords.Take(end).Where(chord => action.Numbered || chord.Length > 0)];
+            if ((chords.Count > 0 || texts.All(string.IsNullOrEmpty)) && !chords.SequenceEqual(action.DefaultChords.Select(Canonical)))
             {
                 kept[action.Id] = chords;
             }
@@ -182,6 +187,28 @@ public static class PanelShortcuts
         changed[actionId] = chords;
         return Normalize(changed);
     }
+
+    /// <summary>Gives an action one more key; a numbered one gets it for the first item that has none.</summary>
+    public static IReadOnlyDictionary<string, IReadOnlyList<string>> WithKey(
+        IReadOnlyDictionary<string, IReadOnlyList<string>>? overrides, PanelAction action, string chord)
+    {
+        List<string> chords = [.. ChordsOf(overrides, action)];
+        int gap = chords.IndexOf(string.Empty);
+        if (gap < 0)
+        {
+            chords.Add(chord);
+        }
+        else
+        {
+            chords[gap] = chord;
+        }
+
+        return With(overrides, action.Id, chords);
+    }
+
+    public static IReadOnlyDictionary<string, IReadOnlyList<string>> WithoutKey(
+        IReadOnlyDictionary<string, IReadOnlyList<string>>? overrides, PanelAction action, string chord) =>
+        With(overrides, action.Id, [.. ChordsOf(overrides, action).Select(other => other == chord ? string.Empty : other)]);
 
     /// <summary>Gives an action its normal keys back.</summary>
     public static IReadOnlyDictionary<string, IReadOnlyList<string>> Without(IReadOnlyDictionary<string, IReadOnlyList<string>>? overrides, string actionId)

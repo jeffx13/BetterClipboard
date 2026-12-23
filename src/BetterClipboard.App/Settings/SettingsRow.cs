@@ -8,6 +8,7 @@ namespace BetterClipboard.App.Settings;
 public sealed partial class SettingsRow : Grid
 {
     private readonly TextBlock note = new() { Style = (Style)Application.Current.Resources["NoteTextStyle"] };
+    private readonly StackPanel end = new() { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
 
     public SettingsRow(string title, string? note, params FrameworkElement[] controls)
     {
@@ -20,7 +21,6 @@ public sealed partial class SettingsRow : Grid
         texts.Children.Add(new TextBlock { Text = title, TextWrapping = TextWrapping.Wrap });
         texts.Children.Add(this.note);
         Children.Add(texts);
-        var end = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
         SetColumn(end, 1);
         Children.Add(end);
         foreach (var control in controls)
@@ -39,6 +39,15 @@ public sealed partial class SettingsRow : Grid
         {
             note.Text = value ?? string.Empty;
             note.Visibility = string.IsNullOrEmpty(value) ? Visibility.Collapsed : Visibility.Visible;
+        }
+    }
+
+    /// <summary>The controls stay to be seen, but neither the mouse nor the keyboard reaches them.</summary>
+    public void Disable()
+    {
+        foreach (var control in end.Children.OfType<Control>())
+        {
+            control.IsEnabled = false;
         }
     }
 

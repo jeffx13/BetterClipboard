@@ -19,6 +19,9 @@ public enum AppTheme
     Dark,
 }
 
+/// <summary>The middle of a window in physical pixels, and its size in effective ones: so both stay right with another scaling.</summary>
+public sealed record WindowPlace(int CenterX, int CenterY, double Width, double Height);
+
 /// <summary>What settings.json holds. Read it through <see cref="SettingsStore"/>, which repairs values edited by hand.</summary>
 public sealed record AppSettings
 {
@@ -102,6 +105,9 @@ public sealed record AppSettings
     public bool SearchPinyin { get; init; } = true;
     public double TextViewerTextSize { get; init; } = 1;
     public bool TextViewerWrap { get; init; } = true;
+
+    /// <summary>Where the Settings window was; null before it was open.</summary>
+    public WindowPlace? SettingsPlace { get; init; }
 
     [JsonIgnore]
     public IReadOnlyList<string> OpenHotkeys => [OpenHotkey, .. ExtraOpenHotkeys];

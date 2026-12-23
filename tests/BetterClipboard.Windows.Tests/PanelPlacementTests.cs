@@ -36,6 +36,17 @@ public sealed class PanelPlacementTests
         Assert.Equal(new ScreenRect(-1160, 242, -760, 802), Place(FlyoutPlacement.CenterScreen, Context(null), new ScreenRect(-1920, 6, 0, 1038)));
     }
 
+    /// <summary>The Settings window opens where it was closed, also with another scaling and without the screen it was on.</summary>
+    [Fact]
+    public void Framed_IsWhereItWas_AndOnAScreen()
+    {
+        var place = new WindowPlace(500, 400, 700, 500);
+        Assert.Equal(new ScreenRect(150, 150, 850, 650), FlyoutPositioner.Framed(place, Work, 1));
+        Assert.Equal(new ScreenRect(-12, 25, 1038, 775), FlyoutPositioner.Framed(place, Work, 1.5));
+        Assert.Equal(new ScreenRect(1228, 0, 1928, 500), FlyoutPositioner.Framed(place with { CenterX = 4000, CenterY = -90 }, Work, 1));
+        Assert.Equal(new ScreenRect(-8, 0, 1928, 1040), FlyoutPositioner.Framed(new WindowPlace(960, 516, 3000, 2000), Work, 1));
+    }
+
     [Theory]
     [InlineData(FlyoutPlacement.CenterScreen)]
     [InlineData(FlyoutPlacement.NearCaret)]

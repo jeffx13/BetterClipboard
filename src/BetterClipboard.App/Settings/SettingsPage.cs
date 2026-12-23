@@ -3,6 +3,8 @@ using BetterClipboard.Core.Localization;
 using BetterClipboard.Core.Settings;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 
 namespace BetterClipboard.App.Settings;
 
@@ -51,14 +53,37 @@ public abstract partial class SettingsPage(AppController app) : StackPanel
         return list;
     }
 
+    /// <summary>Shows other rows in a group. Whoever is in it with the keyboard stays at the same place.</summary>
     protected static void Fill(StackPanel group, IEnumerable<SettingsRow> rows)
     {
+        var focused = group.XamlRoot is { } root ? FocusManager.GetFocusedElement(root) as Control : null;
+        var state = focused?.FocusState ?? FocusState.Unfocused;
+        int place = group.Children.TakeWhile(row => !IsWithin(focused, row)).Count();
+        bool wasInside = place < group.Children.Count;
         group.Children.Clear();
         foreach (var row in rows)
         {
             row.BorderThickness = new Thickness(0, group.Children.Count == 0 ? 0 : 1, 0, 0);
             group.Children.Add(row);
         }
+
+        if (wasInside)
+        {
+            group.UpdateLayout();
+            int start = Math.Min(place, group.Children.Count - 1);
+            var next = group.Children.Skip(start).Concat(group.Children.Take(start).Reverse()).Select(FocusManager.FindFirstFocusableElement).OfType<Control>().FirstOrDefault();
+            next?.Focus(state);
+        }
+    }
+
+    private static bool IsWithin(DependencyObject? element, UIElement parent)
+    {
+        while (element is not null && element != parent)
+        {
+            element = VisualTreeHelper.GetParent(element);
+        }
+
+        return element is not null;
     }
 
     /// <summary>A line of text above the groups.</summary>

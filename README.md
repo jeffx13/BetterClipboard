@@ -52,8 +52,8 @@ The other keys are in *Settings › Shortcuts*, where every one of them can be c
 ## Privacy
 
 - BetterClipboard never connects to the internet: no account, no telemetry, no update check.
-- The history is encrypted. Only your Windows account on this PC can open it; to move your pinned items to another PC,
-  export them to a file with a password.
+- The history is encrypted. Only your Windows account on this PC can open it; to move your pinned and grouped items to
+  another PC, export them to a file with a password.
 - What programs mark as private is not recorded, and neither is anything copied in a known password manager or in the
   programs you add. *Forget forever* keeps a text out for good.
 - Everything it stores is in `%LOCALAPPDATA%\BetterClipboard`.

@@ -63,10 +63,10 @@ public sealed partial class ShortcutsPage : SettingsPage
         });
         remove.IsEnabled = Current.OpenHotkeys.Count > 1;
         AutomationProperties.SetName(remove, UiText.Format($"Remove {text}"));
-        return new SettingsRow(text, ProblemOf(text), remove);
+        return new SettingsRow(text, NoteOf(text), remove);
     }
 
-    private string? ProblemOf(string text)
+    private string? NoteOf(string text)
     {
         if (!HotkeyGesture.TryParseChord(text, out var gesture))
         {
@@ -78,9 +78,16 @@ public sealed partial class ShortcutsPage : SettingsPage
             return problem;
         }
 
-        return !App.RefusedHotkeys.TryGetValue(gesture, out int error) ? null
-            : error == AlreadyRegistered ? UiText.Translate("Another app uses it, so it does nothing here.")
-            : UiText.Format($"Windows did not accept it (error {error}).");
+        if (App.RefusedHotkeys.TryGetValue(gesture, out int error))
+        {
+            return error == AlreadyRegistered
+                ? UiText.Translate("Another app uses it, so it does nothing here.")
+                : UiText.Format($"Windows did not accept it (error {error}).");
+        }
+
+        return gesture.ToString() == AppSettings.DefaultHotkey
+            ? UiText.Translate("In windows that run as administrator, Windows' own history opens instead. Another shortcut works there, too.")
+            : null;
     }
 
     private SettingsRow AddRow() => new(UiText.Translate("Another shortcut"), null, Button(UiText.Translate("Add…"), async () =>
@@ -102,21 +109,32 @@ public sealed partial class ShortcutsPage : SettingsPage
         return new SettingsRow(UiText.Translate(action.Label), null, button);
     }
 
-    private string KeysOf(PanelAction action) => PanelShortcuts.ChordsOf(Current.PanelShortcuts, action) switch
+    private string KeysOf(PanelAction action)
     {
-        [] => UiText.Translate("None"),
-        [var first, _, _, .., var last] => $"{first} … {last}",
-        var keys => string.Join(", ", keys),
-    };
+        List<List<string>> runs = [[]];
+        foreach (string chord in PanelShortcuts.ChordsOf(Current.PanelShortcuts, action))
+        {
+            if (chord.Length > 0)
+            {
+                runs[^1].Add(chord);
+            }
+            else
+            {
+                runs.Add([]);
+            }
+        }
+
+        string keys = string.Join(", ", runs.Where(run => run.Count > 0).Select(run => run is [var first, _, _, .., var last] ? $"{first} … {last}" : string.Join(", ", run)));
+        return keys.Length > 0 ? keys : UiText.Translate("None");
+    }
 
     private void FillMenu(MenuFlyout menu, PanelAction action)
     {
-        var keys = PanelShortcuts.ChordsOf(Current.PanelShortcuts, action);
         menu.Items.Clear();
         Add(UiText.Translate("Add keys…"), () => Run(() => AddKeysAsync(action)));
-        foreach (string chord in keys)
+        foreach (string chord in PanelShortcuts.ChordsOf(Current.PanelShortcuts, action).Where(chord => chord.Length > 0))
         {
-            Add(UiText.Format($"Remove {chord}"), () => Set(PanelShortcuts.With(Current.PanelShortcuts, action.Id, [.. keys.Where(other => other != chord)])));
+            Add(UiText.Format($"Remove {chord}"), () => Set(PanelShortcuts.WithoutKey(Current.PanelShortcuts, action, chord)));
         }
 
         if (Current.PanelShortcuts.ContainsKey(action.Id))
@@ -150,10 +168,10 @@ public sealed partial class ShortcutsPage : SettingsPage
                 return;
             }
 
-            current = PanelShortcuts.With(current, owner.Id, [.. PanelShortcuts.ChordsOf(current, owner).Where(used => used != chord)]);
+            current = PanelShortcuts.WithoutKey(current, owner, chord);
         }
 
-        Set(PanelShortcuts.With(current, action.Id, [.. PanelShortcuts.ChordsOf(current, action), chord]));
+        Set(PanelShortcuts.WithKey(current, action, chord));
     }
 
     private void Set(IReadOnlyDictionary<string, IReadOnlyList<string>> keys) => App.Settings.Update(s => s with { PanelShortcuts = keys });

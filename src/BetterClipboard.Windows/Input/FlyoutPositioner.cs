@@ -2,10 +2,13 @@ using BetterClipboard.Core.Settings;
 
 namespace BetterClipboard.Windows.Input;
 
-/// <summary>Where the panel opens, in physical pixels.</summary>
+/// <summary>Where the panel and the Settings window open, in physical pixels.</summary>
 public static class FlyoutPositioner
 {
     private const int CaretInset = 16;
+
+    /// <summary>A window with a frame has edges for resizing that nobody sees; they may be outside the screen.</summary>
+    private const double InvisibleEdge = 8;
 
     public static ScreenPoint ChooseScreen(FlyoutPlacement placement, bool centerOnMainScreen, ForegroundContext context)
     {
@@ -44,6 +47,17 @@ public static class FlyoutPositioner
 
         left = Math.Clamp(left, workArea.Left, workArea.Right - width);
         top = Math.Clamp(top, workArea.Top, workArea.Bottom - height);
+        return new ScreenRect(left, top, left + width, top + height);
+    }
+
+    /// <summary>A window with a frame at its place, moved onto the screen where that has changed since.</summary>
+    public static ScreenRect Framed(WindowPlace place, ScreenRect workArea, double scale)
+    {
+        int edge = (int)Math.Round(InvisibleEdge * scale);
+        int width = Math.Min((int)Math.Round(place.Width * scale), workArea.Width + (2 * edge));
+        int height = Math.Min((int)Math.Round(place.Height * scale), workArea.Height + edge);
+        int left = Math.Clamp(place.CenterX - (width / 2), workArea.Left - edge, workArea.Right + edge - width);
+        int top = Math.Clamp(place.CenterY - (height / 2), workArea.Top, workArea.Bottom + edge - height);
         return new ScreenRect(left, top, left + width, top + height);
     }
 

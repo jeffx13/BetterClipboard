@@ -413,9 +413,6 @@ internal static partial class NativeMethods
     [LibraryImport("user32.dll")]
     internal static partial int GetSystemMetricsForDpi(int nIndex, uint dpi);
 
-    [LibraryImport("user32.dll")]
-    internal static partial uint GetDpiForSystem();
-
     // ───── Monitors ─────
 
     [StructLayout(LayoutKind.Sequential)]
