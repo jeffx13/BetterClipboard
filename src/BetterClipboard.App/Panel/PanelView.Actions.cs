@@ -193,9 +193,34 @@ public sealed partial class PanelView
         ? PasteTogetherAsync(tidy: false, paste: false)
         : PasteAsync(List.Selected!, plainText: false, paste: false);
 
+    /// <summary>This opening of the panel, and the window its pastes go to.</summary>
+    private (int Opening, nint Window) Place => (window.TimesOpened, app.PasteTarget?.TargetWindow ?? 0);
+
+    /// <summary>For what can take seconds to get ready. The user may be in another app by then, where nothing may be typed.</summary>
+    /// <param name="asked">Where the user was when they asked for it.</param>
+    /// <returns>Whether it is on the clipboard now.</returns>
+    private async Task<bool> PasteLateAsync((int Opening, nint Window) asked, bool paste, Func<bool, Task<string?>> put)
+    {
+        if (!window.IsOpen || Place.Opening != asked.Opening)
+        {
+            return false;
+        }
+
+        bool left = paste && Place.Window != asked.Window;
+        var problem = await put(paste && !left);
+        Report(problem, copied: !paste);
+        if (problem is null && left)
+        {
+            Notify(UiText.Translate("On the clipboard now, not pasted: you were in another window by then."));
+        }
+
+        return problem is null;
+    }
+
     /// <summary>In the order they were copied in. Pictures and files go in as files; among texts, only the texts do.</summary>
     private async Task PasteTogetherAsync(bool tidy, bool paste)
     {
+        var asked = Place;
         var items = List.Chosen.Reverse().OrderBy(item => item.Entry.LastUsedUtc).ToList();
         if (!tidy && items.All(item => item.Kind is ClipKind.Image or ClipKind.Files))
         {
@@ -212,7 +237,9 @@ public sealed partial class PanelView
                 }
             }
 
-            Report(files.Count > 0 ? await app.PasteFilesAsync(files, paste) : UiText.Translate("There is nothing to paste in this item."), copied: !paste);
+            await PasteLateAsync(asked, paste, now => files.Count > 0
+                ? app.PasteFilesAsync(files, now)
+                : Task.FromResult<string?>(UiText.Translate("There is nothing to paste in this item.")));
             return;
         }
 
@@ -230,10 +257,9 @@ public sealed partial class PanelView
         }
 
         var only = texts.Where(text => !string.IsNullOrEmpty(text)).ToList() is [var one] ? one : null;
-        var problem = await app.PasteTextAsync(tidy ? TextTransforms.Tidy(joined) : joined, tidy ? joined : only, paste);
-        Report(problem, copied: !paste);
+        bool done = await PasteLateAsync(asked, paste, now => app.PasteTextAsync(tidy ? TextTransforms.Tidy(joined) : joined, tidy ? joined : only, now));
         int pictures = items.Count(item => item.Kind == ClipKind.Image);
-        if (problem is null && pictures > 0)
+        if (done && pictures > 0)
         {
             app.Tell(UiText.Plural(pictures, $"Texts only: {pictures:N0} picture was left out", $"Texts only: {pictures:N0} pictures were left out"));
         }
@@ -291,22 +317,14 @@ public sealed partial class PanelView
         }
 
         reading = item.Id;
-        int opening = window.TimesOpened;
-        nint target = app.PasteTarget?.TargetWindow ?? 0;
+        var asked = Place;
         var (text, problem) = await app.ReadPictureTextAsync(item.Entry);
         reading = null;
-
-        // Reading can take seconds. The user may be in another app by then, where nothing may be typed.
-        if (window.IsOpen && window.TimesOpened == opening)
+        await PasteLateAsync(asked, paste, now =>
         {
             EndMessage();
-            bool there = app.PasteTarget?.TargetWindow == target;
-            Report(text is null ? problem : await app.PasteTextAsync(tidy ? TextTransforms.Tidy(text) : text, madeFrom: null, paste && there), copied: !paste);
-            if (text is not null && paste && !there)
-            {
-                Notify(UiText.Translate("The picture's text is on the clipboard: you were in another window by then."));
-            }
-        }
+            return text is null ? Task.FromResult(problem) : app.PasteTextAsync(tidy ? TextTransforms.Tidy(text) : text, madeFrom: null, now);
+        });
     }
 
     private async Task<string?> TextOfAsync(PanelItem item)

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Reflection;
 using System.Text;
 using BetterClipboard.App.Panel;
 using BetterClipboard.App.Settings;
@@ -732,27 +733,43 @@ internal static class Scenarios
         Harness.Call(h.App, "OnTrayClicked");
         await h.SettleAsync();
         h.Check(h.Panel.IsOpen, "a click on the tray icon does not open the panel");
+        h.Panel.CloseByUser();
+        await TrayTargetAsync(h);
 
-        // Read for one window, the text of a picture is not typed into another.
-        await h.SeedPictureAsync();
-        await h.OpenPanelAsync();
+        // Read for one window, the text of a picture is not typed into another. The app reads new pictures by itself: the reader is set first.
         var slow = new TaskCompletionSource<string>();
         h.App.History.PictureReader = (_, _) => slow.Task;
+        await h.SeedPictureAsync();
+        await h.OpenPanelAsync();
         h.Key('T', HotkeyModifiers.Control);
         await h.SettleAsync();
         h.App.PasteTarget = ForegroundContext.ForWindow(h.Panel.Handle);
         slow.SetResult("read late");
         await Harness.UntilAsync(() => Headless.Written is not null);
         await h.SettleAsync(200);
-        h.Check(Headless.KeysSent == 0 && h.TakeWritten() == "read late" && h.Notes().StartsWith("The picture's text is on the clipboard", StringComparison.Ordinal), $"in another window by then: {Headless.KeysSent} keys, '{h.Notes()}'");
+        h.Check(Headless.KeysSent == 0 && h.TakeWritten() == "read late" && h.Notes().StartsWith("On the clipboard now", StringComparison.Ordinal), $"in another window by then: {Headless.KeysSent} keys, '{h.Notes()}'");
+
+        // Nor are several pictures, which are saved as files first.
+        await h.App.History.ClearAsync(includePinned: true);
+        await h.SeedPictureAsync();
+        await h.SeedPictureAsync(800, 450);
+        await h.OpenPanelAsync();
+        h.Key(Down, HotkeyModifiers.Shift);
+        h.Check(list.Chosen.All(item => item.Kind == ClipKind.Image) && list.HasSeveralSelected, "two pictures are not selected");
+        _ = Harness.Call(h.Panel.View, "PasteTogetherAsync", false, true);
+        h.App.PasteTarget = ForegroundContext.ForWindow(h.Panel.Handle);
+        await Harness.UntilAsync(() => Headless.Written is not null);
+        await h.SettleAsync(200);
+        h.Check(Headless.KeysSent == 0 && h.Notes().StartsWith("On the clipboard now", StringComparison.Ordinal), $"two pictures, in another window by then: {Headless.KeysSent} keys, '{h.Notes()}'");
+        h.TakeWritten();
         h.Set(s => s with { KeepPanelOpen = false });
         h.Panel.CloseByUser();
         await h.App.History.ClearAsync(includePinned: true);
 
         // The text of a picture can take seconds to read. By then the panel may be closed, or open for something else.
-        await h.SeedPictureAsync();
         var reading = new TaskCompletionSource<string>();
         h.App.History.PictureReader = (_, _) => reading.Task;
+        await h.SeedPictureAsync();
         await h.OpenPanelAsync();
         h.Check(list.Selected!.Kind == ClipKind.Image, "the picture is not the newest item");
         h.Key('T', HotkeyModifiers.Control);
@@ -762,7 +779,8 @@ internal static class Scenarios
         await h.OpenPanelAsync();
         reading.SetResult("words in the picture");
         await h.SettleAsync(250);
-        h.Check(h.Panel.IsOpen && h.TakeWritten() is null, "text read for an earlier opening was pasted");
+        string? pasted = h.TakeWritten();
+        h.Check(h.Panel.IsOpen && pasted is null, $"text read for an earlier opening was pasted: '{pasted}', the panel is {(h.Panel.IsOpen ? "open" : "closed")}");
 
         h.Panel.CloseByUser();
         string settings = Path.Combine(h.App.Paths.DataDirectory, "settings.json");
@@ -776,6 +794,26 @@ internal static class Scenarios
         Harness.Click(Harness.Find<ToggleSwitch>(window.View, "Pause recording"));
         await h.SettleAsync(250);
         h.Check(!Harness.Member<InfoBar>(window.View, "Problem").IsOpen, "the message stays after a save that worked");
+    }
+
+    /// <summary>Opened from the tray, the panel pastes into the window that was last in front, also into one that floats above all others.</summary>
+    private static async Task TrayTargetAsync(Harness h)
+    {
+        await CheckAsync(Native.OtherWindow, "the last one floats", floats: true);
+        await CheckAsync(0, "none is known", floats: false);
+        await CheckAsync(h.Panel.Handle, "the last one is gone", floats: false);
+
+        async Task CheckAsync(nint last, string when, bool floats)
+        {
+            Native.SetFloating(Native.OtherWindow, floats);
+            typeof(AppController).GetField("lastWindow", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(h.App, last);
+            Harness.Call(h.App, "OpenFromTray");
+            await h.SettleAsync();
+            h.Check(h.App.PasteTarget!.TargetWindow == Native.OtherWindow, $"opened from the tray when {when}, the panel pastes into {h.App.PasteTarget.TargetWindow:x}");
+            h.Panel.CloseByUser();
+            Native.SetFloating(Native.OtherWindow, false);
+            await h.SettleAsync();
+        }
     }
 
     /// <summary>A pinned panel stays right while other things happen.</summary>

@@ -52,21 +52,27 @@ public sealed record ForegroundContext(nint TargetWindow, uint TargetProcessId, 
         return new ForegroundContext(window, processId, null, new ScreenPoint(cursor.X, cursor.Y));
     }
 
-    /// <summary>The window the user was in before they clicked the taskbar: the highest one but for those that float above all others.</summary>
-    public static ForegroundContext LastUsed()
+    /// <summary>The window the user was in before they clicked the taskbar.</summary>
+    /// <param name="last">The last one that was in front. If it is not known or gone, the highest one counts but for those that float above all others.</param>
+    public static ForegroundContext LastUsed(nint last)
     {
-        nint window = GetTopWindow(0);
-        while (window != 0 && !IsAppWindow(window))
+        nint window = last;
+        if (!IsAppWindow(last, orFloating: true))
         {
-            window = GetWindow(window, GW_HWNDNEXT);
+            window = GetTopWindow(0);
+            while (window != 0 && !IsAppWindow(window, orFloating: false))
+            {
+                window = GetWindow(window, GW_HWNDNEXT);
+            }
         }
 
         return ForWindow(window);
     }
 
-    private static bool IsAppWindow(nint window)
+    private static bool IsAppWindow(nint window, bool orFloating)
     {
-        if (!IsWindowVisible(window) || IsIconic(window) || (GetWindowLongPtr(window, GWL_EXSTYLE) & (WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)) != 0
+        long unwanted = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | (orFloating ? 0 : WS_EX_TOPMOST);
+        if (!IsWindowVisible(window) || IsIconic(window) || (GetWindowLongPtr(window, GWL_EXSTYLE) & unwanted) != 0
             || (DwmGetWindowAttribute(window, DWMWA_CLOAKED, out int cloaked, sizeof(int)) >= 0 && cloaked != 0) || ShellSurfaces.IsShellWindow(window))
         {
             return false;

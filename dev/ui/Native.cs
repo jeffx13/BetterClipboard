@@ -9,7 +9,8 @@ internal sealed record Picture(int Left, int Top, int Width, int Height, byte[] 
 internal static class Native
 {
     private const int WH_CALLWNDPROC = 4, WH_CBT = 5, HCBT_ACTIVATE = 5;
-    private const uint WM_SETFOCUS = 0x07, WM_SHOWWINDOW = 0x18, WM_WINDOWPOSCHANGING = 0x46, WM_KEYDOWN = 0x100, WM_KEYUP = 0x101, WM_SYSCOMMAND = 0x112, SWP_SHOWWINDOW = 0x40;
+    private const uint WM_SETFOCUS = 0x07, WM_SHOWWINDOW = 0x18, WM_WINDOWPOSCHANGING = 0x46, WM_KEYDOWN = 0x100, WM_KEYUP = 0x101, WM_SYSCOMMAND = 0x112;
+    private const uint SWP_NOSIZE = 0x01, SWP_NOMOVE = 0x02, SWP_NOACTIVATE = 0x10, SWP_SHOWWINDOW = 0x40;
     private const nint SC_CLOSE = 0xF060;
     private const uint DWMWA_EXTENDED_FRAME_BOUNDS = 9, DWMWA_CLOAK = 13, DWMWA_CLOAKED = 14;
 
@@ -20,6 +21,9 @@ internal static class Native
 
     /// <summary>The window of another program that dev/unseen.cs puts on its desktop.</summary>
     public static nint OtherWindow { get; } = FindWindow("STATIC", "Another program");
+
+    /// <summary>Puts a window above all others, or back among them.</summary>
+    public static void SetFloating(nint window, bool floats) => SetWindowPos(window, floats ? -1 : -2, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE);
 
     /// <summary>From now on every window of this thread is cloaked before it shows, and none is activated.</summary>
     public static void HideThisThreadsWindows()
@@ -49,7 +53,7 @@ internal static class Native
         },
         0);
 
-    /// <summary>A modifier key goes down or up for this thread and a window of it, and for no other program.</summary>
+    /// <summary>A modifier key goes down or up for this thread and a window of it, and for no other program. Posted: a sent one ends the program.</summary>
     public static void SendHeld(nint window, byte key, bool down)
     {
         var state = new byte[256];
@@ -208,6 +212,7 @@ internal static class Native
     [DllImport("user32.dll")] private static extern bool GetKeyboardState(byte[] state);
     [DllImport("user32.dll")] private static extern bool SetKeyboardState(byte[] state);
     [DllImport("user32.dll")] private static extern bool GetWindowRect(nint hwnd, out Rect rect);
+    [DllImport("user32.dll")] private static extern bool SetWindowPos(nint hwnd, nint after, int x, int y, int width, int height, uint flags);
     [DllImport("user32.dll")] private static extern nint GetAncestor(nint hwnd, uint flags);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(nint hwnd, [Out] char[] name, int length);
     [DllImport("user32.dll")] private static extern bool PrintWindow(nint hwnd, nint dc, uint flags);

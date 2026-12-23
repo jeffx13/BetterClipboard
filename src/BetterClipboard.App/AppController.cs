@@ -51,6 +51,8 @@ public sealed partial class AppController
     private TrimWriteBack? trimWriteBack;
     private HotkeyService? hotkeys;
     private TrayIcon? tray;
+    private ForegroundTracker? foreground;
+    private nint lastWindow;
     private CrashWatch? crashWatch;
     private DispatcherQueueTimer? heartbeat;
     private DispatcherQueueTimer? memoryTimer;
@@ -271,6 +273,7 @@ public sealed partial class AppController
             AppLog.Error("Exiting did not go cleanly.", ex);
         }
 
+        foreground?.Dispose();
         tray?.Dispose();
         AppLog.Shutdown();
     }
@@ -339,7 +342,7 @@ public sealed partial class AppController
     /// <summary>The panel pastes into the window the user came from, as when it opens by its shortcut.</summary>
     private void OpenFromTray()
     {
-        var last = ForegroundContext.LastUsed();
+        var last = ForegroundContext.LastUsed(lastWindow);
         if (last.TargetWindow != 0)
         {
             ForegroundHelper.Activate(last.TargetWindow);
@@ -471,6 +474,8 @@ public sealed partial class AppController
 
     private void StartTrayIcon()
     {
+        foreground = new ForegroundTracker(window => lastWindow = window);
+        foreground.Start();
         tray = new TrayIcon(TrayPicture, TrayTooltip);
         tray.Invoked += (_, _) => ui.TryEnqueueGuarded(OnTrayClicked);
         tray.MenuProvider = BuildTrayMenu;
