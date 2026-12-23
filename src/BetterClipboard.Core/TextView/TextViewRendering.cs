@@ -43,8 +43,9 @@ public sealed class TextViewRendering
         return new TextViewRendering(text, SyntaxHighlighter.Tokenize(text, source.Language, cancellationToken));
     }
 
-    public string ToRtf(SyntaxPalette palette, TextViewStyle style, CancellationToken cancellationToken = default) => document is { } blocks
-        ? RtfWriter.Markdown(blocks, block => blockTokens.GetValueOrDefault(block) ?? [], palette, style, cancellationToken)
+    /// <param name="links">Gets the addresses of the links, for <see cref="RtfWriter.LinkOf"/>.</param>
+    public string ToRtf(SyntaxPalette palette, TextViewStyle style, IList<Uri> links, CancellationToken cancellationToken = default) => document is { } blocks
+        ? RtfWriter.Markdown(blocks, block => blockTokens.GetValueOrDefault(block) ?? [], palette, style, links, cancellationToken)
         : RtfWriter.Code(Text, Tokens, palette, style, cancellationToken);
 
     /// <summary>Colors the blocks of code, and makes tables of those drawn with blanks and lines inside a block of text.</summary>

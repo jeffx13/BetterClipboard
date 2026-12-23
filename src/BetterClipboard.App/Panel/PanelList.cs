@@ -216,6 +216,41 @@ public sealed class PanelList(AppController app)
         }
     }
 
+    /// <summary>Selects the next item below or above another one that fits. More of the list is loaded for it.</summary>
+    /// <returns>That item; null when none follows.</returns>
+    public async Task<PanelItem?> StepAsync(PanelItem from, int direction, Func<PanelItem, bool> fits)
+    {
+        int known;
+        do
+        {
+            known = Items.Count;
+            if (Following(from, direction).FirstOrDefault(fits) is { } next)
+            {
+                Select(next);
+                return next;
+            }
+
+            if (direction > 0)
+            {
+                LoadMore();
+                await loadingMore;
+            }
+        }
+        while (Items.Count > known);
+        return null;
+    }
+
+    public bool CanStep(PanelItem from, int direction, Func<PanelItem, bool> fits) =>
+        Following(from, direction).Any(fits) || (direction > 0 && HasMore);
+
+    /// <summary>Those below an item from the top, or above it from the bottom. Where the item is gone, the selected one has taken its place.</summary>
+    private IEnumerable<PanelItem> Following(PanelItem from, int direction)
+    {
+        int at = Items.IndexOf(from);
+        int below = at >= 0 ? at + 1 : Selected is { } selected ? Items.IndexOf(selected) : 0;
+        return direction > 0 ? Items.Skip(below) : Items.Take(at >= 0 ? at : below).Reverse();
+    }
+
     /// <summary>Selects from where the selection began to an item further on.</summary>
     public void Extend(int delta)
     {

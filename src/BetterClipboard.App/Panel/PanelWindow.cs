@@ -109,7 +109,7 @@ public sealed partial class PanelWindow : Window
     /// <summary>Draws the panel once while nobody can see it, so that its first opening is quick.</summary>
     public async Task WarmUpAsync()
     {
-        MoveTo(BoundsFor(ForegroundContext.CursorOnly()));
+        AppWindow.MoveTo(BoundsFor(ForegroundContext.CursorOnly()));
         AppWindow.Show(false);
         KeepOnTop();
         await view.ResetAsync();
@@ -162,7 +162,7 @@ public sealed partial class PanelWindow : Window
             view.PrepareToOpen();
             var before = AppWindow.Size;
             bool drawn = AppWindow.IsVisible && view.IsLoaded;
-            MoveTo(BoundsFor(context));
+            AppWindow.MoveTo(BoundsFor(context));
             if (!AppWindow.IsVisible)
             {
                 AppWindow.Show(false);
@@ -375,16 +375,6 @@ public sealed partial class PanelWindow : Window
         var (width, height) = FlyoutSizing.ToPixels(settings.FlyoutWidth, settings.FlyoutHeight, scale);
         var bounds = FlyoutPositioner.Place(settings.Placement, context, workArea, width, height, (int)Math.Round(GapFromCaret * scale));
         return new RectInt32(bounds.Left, bounds.Top, bounds.Width, bounds.Height);
-    }
-
-    private void MoveTo(RectInt32 bounds)
-    {
-        AppWindow.MoveAndResize(bounds);
-        if (AppWindow.Size.Width != bounds.Width || AppWindow.Size.Height != bounds.Height)
-        {
-            // WinUI scales a window that comes to a monitor with another scale once more by itself.
-            AppWindow.MoveAndResize(bounds);
-        }
     }
 
     private void OnUserResized()

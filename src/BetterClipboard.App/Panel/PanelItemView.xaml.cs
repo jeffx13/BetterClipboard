@@ -156,10 +156,13 @@ public sealed partial class PanelItemView : UserControl
     {
         try
         {
-            var bitmap = await PanelView.ReadBitmapAsync(await panel!.GetThumbnailAsync(id));
+            var small = await panel!.GetThumbnailAsync(id);
+            var bitmap = await PanelView.ReadBitmapAsync(small);
+            var ground = await PanelView.ReadGroundAsync(small);
             if (pictureOf == id)
             {
                 Picture.Source = bitmap;
+                PictureGround.Background = ground;
             }
         }
         catch (Exception ex)

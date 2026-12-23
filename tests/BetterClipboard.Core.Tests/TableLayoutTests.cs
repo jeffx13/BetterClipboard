@@ -301,7 +301,7 @@ public sealed class TableLayoutTests
             double width = random.Next(40, 1400);
             int budget = (int)Math.Floor(width / 8.0);
             var view = new TextViewRendering(markdown.ToString(), token);
-            var lines = TextViewRenderingTests.RtfText(view.ToRtf(SyntaxPalette.Dark, Unbounded with { TextWidth = width }, token)).Split('\n');
+            var lines = TextViewRenderingTests.RtfText(view.ToRtf(SyntaxPalette.Dark, Unbounded with { TextWidth = width }, [], token)).Split('\n');
             string label = $"round {round}, {width} DIPs: {markdown}";
 
             // The rule under the header gives every column's width.
@@ -335,6 +335,6 @@ public sealed class TableLayoutTests
     private static string Draw(string markdown, TextViewStyle style)
     {
         var token = TestContext.Current.CancellationToken;
-        return new TextViewRendering(markdown, token).ToRtf(SyntaxPalette.Dark, style, token);
+        return new TextViewRendering(markdown, token).ToRtf(SyntaxPalette.Dark, style, [], token);
     }
 }

@@ -87,14 +87,22 @@ internal static class Demo
         Source = new SourceAppInfo("Snipping Tool", null, "Snipping Tool"),
     });
 
-    private static async Task<ClipFormatData> DrawAsync(int width, int height, Func<double, double, uint> color)
+    /// <summary>Writing in one color on nothing, as logos and formulas are copied.</summary>
+    public static async Task AddWritingAsync(AppController app, uint ink) => await app.History.AddAsync(new ClipCapture
+    {
+        Formats = [await DrawAsync(520, 150, (x, y) => y is > 0.3 and < 0.7 && (x * 26 % 2 < 0.5 || (y is > 0.45 and < 0.55 && x * 26 % 4 < 2)) ? ink : 0, opaque: 0)],
+        CapturedAtUtc = DateTimeOffset.UtcNow,
+        Source = new SourceAppInfo("Editor", null, "Editor"),
+    });
+
+    private static async Task<ClipFormatData> DrawAsync(int width, int height, Func<double, double, uint> color, uint opaque = 0xFF000000)
     {
         var pixels = new byte[width * height * 4];
         for (int y = 0; y < height; y++)
         {
             for (int x = 0; x < width; x++)
             {
-                BitConverter.TryWriteBytes(pixels.AsSpan((y * width + x) * 4), 0xFF000000 | color((double)x / width, (double)y / height));
+                BitConverter.TryWriteBytes(pixels.AsSpan((y * width + x) * 4), opaque | color((double)x / width, (double)y / height));
             }
         }
 

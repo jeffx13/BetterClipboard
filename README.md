@@ -12,7 +12,8 @@ copy for good, encrypted on your PC, and finds it again in an instant.
 - **Searches as you type,** also inside pictures. Match case, whole words, regular expressions, a search that forgives
   typos, and Chinese by pinyin are one button away.
 - **Pastes where you were typing,** as it was or as plain text, tidied up, several items at once, or a picture as a file.
-- **Views and edits.** Code in color, Markdown laid out, pictures to zoom into; any item can float above other windows.
+- **Views and edits.** Code in color, Markdown laid out, pictures to zoom into, a search inside the text, and the next
+  item one key away; any item can float above other windows.
 - **Lists from other programs,** each with its own switch: screenshots by Windows and ShareX, what you ran with
   <kbd>Win</kbd>+<kbd>R</kbd>, files opened from Everything, commands typed in PowerShell and Command Prompt, prompts sent
   to Claude Code and Codex, Notepad++'s files and unsaved tabs.
@@ -42,6 +43,7 @@ switch that starts it with Windows.
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>R</kbd> | pause recording, go on |
 | <kbd>Shift</kbd>+<kbd>↓</kbd> | select several |
 | <kbd>Tab</kbd>, <kbd>/</kbd>, <kbd>F10</kbd> | next tab, search box, More |
+| <kbd>Ctrl</kbd>+<kbd>F</kbd>, <kbd>Ctrl</kbd>+<kbd>PageDown</kbd> | in the view window: find, next item |
 
 The other keys are in *Settings › Shortcuts*, where every one of them can be changed.
 

@@ -108,6 +108,11 @@ public sealed partial class AppController
             return null;
         });
 
+    public async Task<string?> CopyAsync(ClipEntry entry) =>
+        await GuardAsync(async () => ReplayFormats.Prepare(await FormatsOfAsync(entry), plainTextOnly: false) is { Count: > 0 } formats
+            ? await CopyAsync(formats)
+            : UiText.Translate("This item was deleted."));
+
     /// <summary>Keeps an item of another app's list in the history.</summary>
     public async Task<ClipEntry?> KeepAsync(OutsideItem item, bool pin) =>
         await StoreAsync(item, await item.FormatsAsync(History, plainText: false), pin, byUser: true);

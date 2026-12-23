@@ -48,6 +48,24 @@ public sealed class ImagingTests
         Assert.Equal(14u + 124u, BinaryPrimitives.ReadUInt32LittleEndian(bmp.AsSpan(10)));
     }
 
+    [Theory]
+    [InlineData(20, 60, true)]
+    [InlineData(230, 60, false)]
+    [InlineData(20, 100, null)]
+    [InlineData(20, 97, null)]
+    public async Task IsDarkOnNothing_TellsWhichGroundShowsAPicture(byte shade, int solidPercent, bool? expected)
+    {
+        var pixels = new byte[10 * 10 * 4];
+        for (int i = 0; i < solidPercent; i++)
+        {
+            pixels.AsSpan(i * 4, 3).Fill(shade);
+            pixels[(i * 4) + 3] = 255;
+        }
+
+        var png = await ImageCodec.ToPngAsync(DibImage.ToBmpFile(DibImage.CreateDibV5(pixels, 10, 10)), TestContext.Current.CancellationToken);
+        Assert.Equal(expected, await ImageCodec.IsDarkOnNothingAsync(png, TestContext.Current.CancellationToken));
+    }
+
     [Fact]
     public void CreateDibV5_IsBottomUp()
     {

@@ -28,6 +28,7 @@ public sealed partial class ViewerWindow : Window
     private readonly PanelWindow panel;
     private readonly ViewerView view;
     private bool closing;
+    private bool stepping;
     private bool sizedByHand;
     private SizeInt32 fitted;
 
@@ -51,6 +52,13 @@ public sealed partial class ViewerWindow : Window
         Content = view;
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(view.TitleArea);
+        panel.View.List.Loaded += _ =>
+        {
+            if (IsOpen)
+            {
+                view.UpdateSteps();
+            }
+        };
         AppWindow.Closing += (_, args) => UiCallbacks.Run(() =>
         {
             args.Cancel = !closing;
@@ -80,15 +88,14 @@ public sealed partial class ViewerWindow : Window
 
         IsOpen = true;
         sizedByHand = false;
-        await view.LoadAsync(item, edit, panel.View.List.Matcher);
+        view.ForgetSearch();
+        await view.LoadAsync(item, edit, panel.View.List.Query);
         if (!IsOpen)
         {
             return;
         }
 
-        var size = FitSize();
-        var place = Place(size);
-        AppWindow.MoveAndResize(new RectInt32(place.X, place.Y, size.Width, size.Height));
+        AppWindow.MoveTo(Place(FitSize(panel.Handle)));
         fitted = AppWindow.Size;
         AppWindow.Show();
         Activate();
@@ -96,7 +103,38 @@ public sealed partial class ViewerWindow : Window
         view.FocusContent();
     }
 
-    /// <summary>Makes room for a text that grew, unless the user chose a size.</summary>
+    /// <summary>Whether the panel's list has another item to show below this one, or above it.</summary>
+    internal bool CanStep(int direction) => view.Item is { } item && panel.View.List.CanStep(item, direction, PanelView.CanView);
+
+    /// <summary>Shows the next item of the panel's list, or the previous one. The panel selects it, too.</summary>
+    internal async Task StepAsync(int direction)
+    {
+        if (stepping || view.Item is not { } item)
+        {
+            return;
+        }
+
+        stepping = true;
+        try
+        {
+            if (await panel.View.List.StepAsync(item, direction, PanelView.CanView) is { } next && IsOpen)
+            {
+                view.Leave();
+                await view.LoadAsync(next, edit: false, panel.View.List.Query);
+                GrowToFit();
+                if (IsOpen)
+                {
+                    view.FocusContent();
+                }
+            }
+        }
+        finally
+        {
+            stepping = false;
+        }
+    }
+
+    /// <summary>Makes room for a text that grew or for another item, unless the user chose a size.</summary>
     internal void GrowToFit()
     {
         sizedByHand |= AppWindow.Size != fitted;
@@ -105,10 +143,10 @@ public sealed partial class ViewerWindow : Window
             return;
         }
 
-        var size = FitSize();
+        var size = FitSize(Handle);
         if (size.Height > fitted.Height || size.Width > fitted.Width)
         {
-            AppWindow.Resize(new SizeInt32(Math.Max(size.Width, fitted.Width), Math.Max(size.Height, fitted.Height)));
+            AppWindow.MoveTo(OnScreen(Handle, AppWindow.Position, new SizeInt32(Math.Max(size.Width, fitted.Width), Math.Max(size.Height, fitted.Height))));
             fitted = AppWindow.Size;
         }
     }
@@ -144,9 +182,10 @@ public sealed partial class ViewerWindow : Window
         Close();
     }
 
-    private SizeInt32 FitSize()
+    /// <param name="near">A window on the screen it is meant for.</param>
+    private SizeInt32 FitSize(nint near)
     {
-        var (workArea, scale) = MonitorLookup.FromWindow(panel.Handle);
+        var (workArea, scale) = MonitorLookup.FromWindow(near);
         double wide = workArea.Width / scale;
         double high = workArea.Height / scale;
         double widest = Math.Min(wide, view.IsPicture ? wide * PictureShare : MaxWidth);
@@ -157,7 +196,7 @@ public sealed partial class ViewerWindow : Window
     }
 
     /// <summary>Beside the panel where there is room, otherwise over the middle of it.</summary>
-    private PointInt32 Place(SizeInt32 size)
+    private RectInt32 Place(SizeInt32 size)
     {
         var (workArea, scale) = MonitorLookup.FromWindow(panel.Handle);
         int gap = (int)Math.Round(Gap * scale);
@@ -165,8 +204,17 @@ public sealed partial class ViewerWindow : Window
         int x = corner.X + own.Width + gap + size.Width <= workArea.Right ? corner.X + own.Width + gap
             : corner.X - gap - size.Width >= workArea.Left ? corner.X - gap - size.Width
             : corner.X + ((own.Width - size.Width) / 2);
-        return new PointInt32(
-            Math.Clamp(x, workArea.Left, Math.Max(workArea.Left, workArea.Right - size.Width)),
-            Math.Clamp(corner.Y, workArea.Top, Math.Max(workArea.Top, workArea.Bottom - size.Height)));
+        return OnScreen(panel.Handle, new PointInt32(x, corner.Y), size);
+    }
+
+    /// <summary>As close to a place as the edges of the screen allow.</summary>
+    private static RectInt32 OnScreen(nint near, PointInt32 place, SizeInt32 size)
+    {
+        var (workArea, _) = MonitorLookup.FromWindow(near);
+        return new RectInt32(
+            Math.Clamp(place.X, workArea.Left, Math.Max(workArea.Left, workArea.Right - size.Width)),
+            Math.Clamp(place.Y, workArea.Top, Math.Max(workArea.Top, workArea.Bottom - size.Height)),
+            size.Width,
+            size.Height);
     }
 }

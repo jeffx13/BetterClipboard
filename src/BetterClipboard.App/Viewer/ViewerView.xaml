@@ -8,16 +8,30 @@
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
             <RowDefinition />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
         <Grid x:Name="Header" Height="32">
+            <Grid.Resources>
+                <StaticResource x:Key="ButtonBackgroundDisabled" ResourceKey="SubtleFillColorDisabledBrush" />
+            </Grid.Resources>
             <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
                 <ColumnDefinition />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <Grid x:Name="DragArea" Padding="14,0,8,0" Background="Transparent" ColumnSpacing="10">
+            <!-- On this side they stay under the pointer when the window grows for the next item. -->
+            <StackPanel Margin="6,0,0,0" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button x:Name="PreviousButton" Style="{StaticResource StripButtonStyle}" Click="PreviousButton_Click">
+                    <FontIcon FontSize="11" Glyph="&#xE76B;" MirroredWhenRightToLeft="True" />
+                </Button>
+                <Button x:Name="NextButton" Style="{StaticResource StripButtonStyle}" Click="NextButton_Click">
+                    <FontIcon FontSize="11" Glyph="&#xE76C;" MirroredWhenRightToLeft="True" />
+                </Button>
+            </StackPanel>
+            <Grid x:Name="DragArea" Grid.Column="1" Padding="6,0,8,0" Background="Transparent" ColumnSpacing="10">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition />
@@ -25,7 +39,7 @@
                 <TextBlock x:Name="Heading" VerticalAlignment="Center" FontSize="14" FontWeight="SemiBold" />
                 <TextBlock x:Name="Caption" Grid.Column="1" VerticalAlignment="Center" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis" />
             </Grid>
-            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                 <ToggleButton x:Name="FormattedButton" Style="{StaticResource StripToggleStyle}" Click="FormattedButton_Click" Content="{l:Tr Text='Formatted'}" Visibility="Collapsed" />
                 <Button x:Name="EditButton" Style="{StaticResource StripButtonStyle}" Padding="8,0" Click="EditButton_Click" Content="{l:Tr Text='Edit'}" Visibility="Collapsed" />
                 <Button x:Name="MoreButton" Style="{StaticResource StripButtonStyle}" Click="MoreButton_Click" AutomationProperties.Name="{l:Tr Text='More'}" ToolTipService.ToolTip="{l:Tr Text='More'}">
@@ -34,9 +48,33 @@
             </StackPanel>
         </Grid>
 
-        <InfoBar x:Name="Notice" Grid.Row="1" Margin="14,0" IsOpen="False" />
+        <Grid x:Name="FindBar" Grid.Row="1" Margin="14,0,8,0" Visibility="Collapsed">
+            <Grid.Resources>
+                <StaticResource x:Key="ButtonBackgroundDisabled" ResourceKey="SubtleFillColorDisabledBrush" />
+            </Grid.Resources>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBox x:Name="FindBox" IsSpellCheckEnabled="False" PlaceholderText="{l:Tr Text='Find'}" TextChanged="FindBox_TextChanged" AutomationProperties.Name="{l:Tr Text='Find'}" />
+            <TextBlock x:Name="FindCount" Grid.Column="1" Margin="10,0,6,0" VerticalAlignment="Center" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" AutomationProperties.LiveSetting="Polite" />
+            <Button x:Name="PreviousHitButton" Grid.Column="2" Style="{StaticResource StripButtonStyle}" Click="PreviousHitButton_Click">
+                <FontIcon FontSize="11" Glyph="&#xE70E;" />
+            </Button>
+            <Button x:Name="NextHitButton" Grid.Column="3" Style="{StaticResource StripButtonStyle}" Click="NextHitButton_Click">
+                <FontIcon FontSize="11" Glyph="&#xE70D;" />
+            </Button>
+            <Button x:Name="CloseFindButton" Grid.Column="4" Style="{StaticResource StripButtonStyle}" Click="CloseFindButton_Click">
+                <FontIcon FontSize="10" Glyph="&#xE711;" />
+            </Button>
+        </Grid>
 
-        <TextBox x:Name="Box" Grid.Row="2" AcceptsReturn="True" BorderThickness="0" IsSpellCheckEnabled="False" MinHeight="0" Padding="14,2,14,4" TextChanged="Box_TextChanged" ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollBarVisibility="Auto" SelectionHighlightColorWhenNotFocused="{ThemeResource AccentFillColorDefaultBrush}" AutomationProperties.Name="{l:Tr Text='Text'}">
+        <InfoBar x:Name="Notice" Grid.Row="2" Margin="14,0" IsOpen="False" />
+
+        <TextBox x:Name="Box" Grid.Row="3" AcceptsReturn="True" BorderThickness="0" IsSpellCheckEnabled="False" MinHeight="0" Padding="14,2,14,4" TextChanged="Box_TextChanged" ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollBarVisibility="Auto" SelectionHighlightColorWhenNotFocused="{ThemeResource AccentFillColorSelectedTextBackgroundBrush}" AutomationProperties.Name="{l:Tr Text='Text'}">
             <TextBox.Resources>
                 <StaticResource x:Key="TextControlBackground" ResourceKey="SubtleFillColorTransparentBrush" />
                 <StaticResource x:Key="TextControlBackgroundPointerOver" ResourceKey="SubtleFillColorTransparentBrush" />
@@ -44,13 +82,15 @@
                 <Thickness x:Key="TextControlBorderThemeThicknessFocused">0</Thickness>
             </TextBox.Resources>
         </TextBox>
-        <Grid x:Name="RichHost" Grid.Row="2" />
-        <ScrollViewer x:Name="PictureScroller" Grid.Row="2" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" IsTabStop="True" MaxZoomFactor="16" MinZoomFactor="0.1" UseSystemFocusVisuals="False" Visibility="Collapsed" ZoomMode="Enabled">
-            <Image x:Name="Picture" Stretch="Fill" />
+        <Grid x:Name="RichHost" Grid.Row="3" />
+        <ScrollViewer x:Name="PictureScroller" Grid.Row="3" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" IsTabStop="True" MaxZoomFactor="16" UseSystemFocusVisuals="False" Visibility="Collapsed" ZoomMode="Enabled">
+            <Border x:Name="Ground" HorizontalAlignment="Center" VerticalAlignment="Center">
+                <Image x:Name="Picture" Stretch="Fill" />
+            </Border>
         </ScrollViewer>
-        <TextBlock x:Name="Problem" Grid.Row="2" Margin="14" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextAlignment="Center" TextWrapping="Wrap" Visibility="Collapsed" />
+        <TextBlock x:Name="Problem" Grid.Row="3" Margin="14" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextAlignment="Center" TextWrapping="Wrap" Visibility="Collapsed" />
 
-        <Grid Grid.Row="3" Margin="14,0" MinHeight="30" ColumnSpacing="8">
+        <Grid Grid.Row="4" Margin="14,0" MinHeight="30" ColumnSpacing="8">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition />
                 <ColumnDefinition Width="Auto" />

@@ -16,11 +16,13 @@ using Windows.Foundation;
 using Windows.Graphics;
 using Windows.System;
 using Windows.UI.Core;
+using DispatcherQueueTimer = Microsoft.UI.Dispatching.DispatcherQueueTimer;
 
 namespace BetterClipboard.App.Viewer;
 
 /// <param name="Encoded">The picture as a file: PNG or bitmap.</param>
-public sealed record FloatPicture(int Width, int Height, byte[] Encoded);
+/// <param name="Ground">What its see-through parts need behind them.</param>
+public sealed record FloatPicture(int Width, int Height, byte[] Encoded, Brush? Ground = null);
 
 /// <summary>An item that stays on the screen above the other windows until it is closed.</summary>
 public sealed partial class FloatWindow : Window
@@ -40,7 +42,10 @@ public sealed partial class FloatWindow : Window
     private readonly DoubleClickTracker clicks = new(6);
     private readonly CompositeTransform zoomed = new();
     private readonly Image? picture;
+    private readonly ToolTip note = new() { Placement = PlacementMode.Bottom };
+    private readonly DispatcherQueueTimer noteTimer;
     private double zoom = 1;
+    private Point? dragged;
     private bool closed;
 
     /// <param name="copy">Copies the item; gives back what went wrong.</param>
@@ -60,6 +65,10 @@ public sealed partial class FloatWindow : Window
         presenter.IsMinimizable = false;
         AppWindow.SetPresenter(presenter);
         SystemBackdrop = new MicaBackdrop();
+        noteTimer = DispatcherQueue.CreateTimer();
+        noteTimer.Interval = NoteTime;
+        noteTimer.IsRepeating = false;
+        noteTimer.Tick += (_, _) => UiCallbacks.Run(PutNoteAway);
 
         root.Content = viewport;
         Content = root;
@@ -72,8 +81,12 @@ public sealed partial class FloatWindow : Window
         else
         {
             picture = new Image { Stretch = Stretch.Uniform, RenderTransform = zoomed };
+            viewport.Background = shown.Ground;
             viewport.Children.Add(picture);
             root.PointerWheelChanged += OnPointerWheelChanged;
+            root.PointerMoved += OnPointerMoved;
+            root.PointerReleased += (_, _) => dragged = null;
+            root.PointerCaptureLost += (_, _) => dragged = null;
             size = FloatLayout.PictureSize(shown.Width, shown.Height, workArea, scale);
             _ = LoadPictureAsync(shown.Encoded);
         }
@@ -94,6 +107,7 @@ public sealed partial class FloatWindow : Window
         this.OnceClosed(() =>
         {
             closed = true;
+            noteTimer.Stop();
             Activated -= OnActivated;
         });
     }
@@ -164,7 +178,14 @@ public sealed partial class FloatWindow : Window
             picture!.Source = bitmap;
             if (bitmap is null)
             {
-                Tell(UiText.Translate("The picture could not be shown."), passing: false);
+                viewport.Children.Insert(0, new TextBlock
+                {
+                    Text = UiText.Translate("The picture could not be shown."),
+                    Margin = new Thickness(TextMargin),
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    TextWrapping = TextWrapping.Wrap,
+                });
             }
         }
     }
@@ -178,6 +199,23 @@ public sealed partial class FloatWindow : Window
         zoom = next;
         ApplyZoom(x, y);
         e.Handled = true;
+    }
+
+    private void ResetZoom()
+    {
+        zoom = 1;
+        ApplyZoom(0, 0);
+    }
+
+    private void OnPointerMoved(object sender, PointerRoutedEventArgs e)
+    {
+        if (dragged is { } from)
+        {
+            var now = e.GetCurrentPoint(root).Position;
+            dragged = now;
+            clicks.Cancel();
+            ApplyZoom(zoomed.TranslateX + now.X - from.X, zoomed.TranslateY + now.Y - from.Y);
+        }
     }
 
     private void ApplyZoom(double x, double y)
@@ -219,6 +257,14 @@ public sealed partial class FloatWindow : Window
             return;
         }
 
+        // A picture larger than its window is moved inside it. With Ctrl the window moves all the same.
+        if (zoom > 1 && !IsControlDown)
+        {
+            dragged = point.Position;
+            root.CapturePointer(e.Pointer);
+            return;
+        }
+
         var before = AppWindow.Position;
         WindowInterop.BeginCaptionDrag(handle);
         if (!closed && AppWindow.Position != before)
@@ -231,6 +277,11 @@ public sealed partial class FloatWindow : Window
     {
         var menu = new MenuFlyout();
         Add(UiText.Translate("Copy"), "\uE8C8", "Ctrl+C", () => _ = CopyAsync());
+        if (zoom != 1)
+        {
+            Add(UiText.Translate("Fit to the window"), "\uE9A6", "Ctrl+0", ResetZoom);
+        }
+
         Add(UiText.Translate("Close"), "\uE711", "Esc", Close);
         menu.ShowAt(root, new FlyoutShowOptions { Position = e.GetPosition(root) });
         e.Handled = true;
@@ -245,46 +296,46 @@ public sealed partial class FloatWindow : Window
 
     private void OnKeyDown(object sender, KeyRoutedEventArgs e)
     {
-        if (e.Key == VirtualKey.Escape)
+        e.Handled = true;
+        switch (e.Key)
         {
-            e.Handled = true;
-            Close();
-        }
-        else if (e.Key == VirtualKey.C && InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(CoreVirtualKeyStates.Down))
-        {
-            e.Handled = true;
-            _ = CopyAsync();
+            case VirtualKey.Escape:
+                Close();
+                break;
+            case VirtualKey.C when IsControlDown:
+                _ = CopyAsync();
+                break;
+            case VirtualKey.Number0 or VirtualKey.NumberPad0 when IsControlDown:
+                ResetZoom();
+                break;
+            default:
+                e.Handled = false;
+                break;
         }
     }
 
-    private async Task CopyAsync() => Tell(await copy() ?? UiText.Translate("Copied"), passing: true);
+    private static bool IsControlDown => InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(CoreVirtualKeyStates.Down);
 
-    private void Tell(string text, bool passing)
+    private async Task CopyAsync() => Tell(await copy() ?? UiText.Translate("Copied"));
+
+    /// <summary>Says something for a moment under the window, where it covers nothing of the item. The next message takes its place.</summary>
+    private void Tell(string text)
     {
         if (closed)
         {
             return;
         }
 
-        var note = new Border
-        {
-            Style = (Style)Application.Current.Resources["SolidNoteStyle"],
-            Margin = new Thickness(8),
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Bottom,
-            Child = new TextBlock { Text = text, FontSize = 12, TextWrapping = TextWrapping.Wrap },
-        };
-        AutomationProperties.SetLiveSetting(note, Microsoft.UI.Xaml.Automation.Peers.AutomationLiveSetting.Polite);
-        viewport.Children.Add(note);
-        if (passing)
-        {
-            _ = RemoveSoonAsync();
-        }
+        note.Content = text;
+        ToolTipService.SetToolTip(root, note);
+        note.IsOpen = true;
+        noteTimer.Stop();
+        noteTimer.Start();
+    }
 
-        async Task RemoveSoonAsync()
-        {
-            await Task.Delay(NoteTime);
-            viewport.Children.Remove(note);
-        }
+    private void PutNoteAway()
+    {
+        note.IsOpen = false;
+        ToolTipService.SetToolTip(root, null);
     }
 }

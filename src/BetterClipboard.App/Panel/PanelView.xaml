@@ -93,7 +93,7 @@
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <FontIcon FontSize="14" Glyph="&#xE721;" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                    <TextBox x:Name="SearchBox" Grid.Column="1" MinHeight="0" Padding="10,5,0,5" VerticalAlignment="Center" BorderThickness="0" MaxLength="4000" IsSpellCheckEnabled="False" TextChanged="SearchBox_TextChanged" SelectionHighlightColorWhenNotFocused="{ThemeResource AccentFillColorDefaultBrush}">
+                    <TextBox x:Name="SearchBox" Grid.Column="1" MinHeight="0" Padding="10,5,0,5" VerticalAlignment="Center" BorderThickness="0" MaxLength="4000" IsSpellCheckEnabled="False" TextChanged="SearchBox_TextChanged" SelectionHighlightColorWhenNotFocused="{ThemeResource AccentFillColorSelectedTextBackgroundBrush}">
                         <TextBox.Resources>
                             <StaticResource x:Key="TextControlBackground" ResourceKey="SubtleFillColorTransparentBrush" />
                             <StaticResource x:Key="TextControlBackgroundPointerOver" ResourceKey="SubtleFillColorTransparentBrush" />

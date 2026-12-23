@@ -32,6 +32,12 @@ public static class RtfWriter
     /// <summary>The share of the width a fitted table leaves free: a line that is a hair too long wraps.</summary>
     private const double FitMargin = 0.01;
 
+    /// <summary>
+    /// The letters of a link carry its number as the size from which they would be kerned, in half points: a text box gives it back
+    /// for any letter, and it changes nothing on the screen, as no text gets that large.
+    /// </summary>
+    private const int FirstLinkKerning = 200;
+
     public static string Code(string text, IReadOnlyList<SyntaxToken> tokens, SyntaxPalette palette, TextViewStyle style, CancellationToken cancellationToken = default)
     {
         var rtf = new RtfBuilder(palette, style, text.Length + (tokens.Count * 6) + 512);
@@ -40,10 +46,15 @@ public static class RtfWriter
         return rtf.Finish();
     }
 
+    /// <summary>The place in the list of links that a letter belongs to; -1 when it is part of none.</summary>
+    /// <param name="kerning">What the text box says of the letter, in points.</param>
+    public static int LinkOf(double kerning) => Math.Max(-1, (int)Math.Round(kerning * 2) - FirstLinkKerning);
+
     /// <summary>RichEdit draws no bar beside a paragraph, so a quote shows by its indentation, its color and italics.</summary>
-    public static string Markdown(IReadOnlyList<MarkdownBlock> blocks, Func<MarkdownCodeBlock, IReadOnlyList<SyntaxToken>> codeTokens, SyntaxPalette palette, TextViewStyle style, CancellationToken cancellationToken = default)
+    /// <param name="links">Gets the addresses of the links, for <see cref="LinkOf"/>.</param>
+    public static string Markdown(IReadOnlyList<MarkdownBlock> blocks, Func<MarkdownCodeBlock, IReadOnlyList<SyntaxToken>> codeTokens, SyntaxPalette palette, TextViewStyle style, IList<Uri> links, CancellationToken cancellationToken = default)
     {
-        var rtf = new RtfBuilder(palette, style, 4096);
+        var rtf = new RtfBuilder(palette, style, 4096) { Links = links };
         bool first = true;
         WriteBlocks(rtf, blocks, offset: 0, quoted: false, codeTokens, palette, style, ref first, cancellationToken);
         return rtf.Finish();
@@ -244,12 +255,13 @@ public static class RtfWriter
             bool header = r == 0;
             bool lastRow = r == cells.Length - 1;
             int height = cells[r].Max(lines => lines.Count);
+            var written = new int[columns];
             for (int line = 0; line < height; line++)
             {
                 bool lastLine = line == height - 1;
                 int after = header || !lastLine ? 0 : lastRow ? gap : spaced ? Twips(RowGapDip) : 0;
                 rtf.Raw($@"{paragraph}\sa{after}\f1\fs{size}\cf{textColor}{(header ? @"\b" : string.Empty)} ");
-                rtf.Text(TableLine(cells[r], line, widths, tabs));
+                WriteTableLine(rtf, table.Rows[r], rows[r], written, cells[r], line, widths, tabs);
                 if (!lastLine)
                 {
                     rtf.Raw("\\par\n");
@@ -524,7 +536,8 @@ public static class RtfWriter
     }
 
     /// <summary>Nothing after the last piece with text, so that a copied line has no blanks at its end.</summary>
-    private static string TableLine(IReadOnlyList<string>[] cells, int line, IReadOnlyList<int> widths, bool tabs)
+    /// <param name="written">How far the text of each cell is written.</param>
+    private static void WriteTableLine(RtfBuilder rtf, MarkdownTableRow row, string[] texts, int[] written, IReadOnlyList<string>[] cells, int line, IReadOnlyList<int> widths, bool tabs)
     {
         int last = -1;
         for (int c = 0; c < cells.Length; c++)
@@ -535,23 +548,37 @@ public static class RtfWriter
             }
         }
 
-        var text = new StringBuilder();
         for (int c = 0; c <= last; c++)
         {
             string piece = line < cells[c].Count ? cells[c][line] : string.Empty;
             if (c > 0 && tabs)
             {
-                text.Append('\t');
+                rtf.Text("\t");
             }
 
-            text.Append(piece);
+            if (piece.Length > 0)
+            {
+                // Wrapping leaves out only blanks, so the piece is the next one like it.
+                int start = texts[c].IndexOf(piece, written[c], StringComparison.Ordinal);
+                written[c] = start + piece.Length;
+                int from = 0;
+                foreach (var inline in row.Cells[c])
+                {
+                    int to = from + inline.Text.Length;
+                    if (from < written[c] && to > start)
+                    {
+                        rtf.Inlines([new MarkdownInline(texts[c][Math.Max(from, start)..Math.Min(to, written[c])], Link: inline.Link)]);
+                    }
+
+                    from = to;
+                }
+            }
+
             if (!tabs && c < last)
             {
-                text.Append(' ', Math.Max(0, widths[c] - CellWidth(piece)) + ColumnGapChars);
+                rtf.Text(new string(' ', Math.Max(0, widths[c] - CellWidth(piece)) + ColumnGapChars));
             }
         }
-
-        return text.ToString();
     }
 
     private static string TabStops(IReadOnlyList<int> widths, int levels, double charDip)
@@ -603,6 +630,8 @@ public static class RtfWriter
                 }
             }
         }
+
+        public IList<Uri> Links { private get; init; } = [];
 
         public int ColorIndex(uint color)
         {
@@ -700,9 +729,14 @@ public static class RtfWriter
                         .Append(@"\highlight").Append(ColorIndex(palette.CodeBackground).ToString(CultureInfo.InvariantCulture));
                 }
 
-                if (inline.Link is not null)
+                if (inline.Link is { } link)
                 {
-                    controls.Append(@"\ul\cf").Append(ColorIndex(palette.Link).ToString(CultureInfo.InvariantCulture));
+                    if (Links.LastOrDefault() != link)
+                    {
+                        Links.Add(link);
+                    }
+
+                    controls.Append(CultureInfo.InvariantCulture, $@"\ul\cf{ColorIndex(palette.Link)}\kerning{FirstLinkKerning + Links.Count - 1}");
                 }
 
                 if (controls.Length == 0)

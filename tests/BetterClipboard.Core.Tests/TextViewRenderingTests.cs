@@ -38,7 +38,7 @@ public sealed partial class TextViewRenderingTests
 
         Assert.StartsWith(@"{\rtf1", rtf, StringComparison.Ordinal);
         Assert.Equal(Text, RtfText(rtf));
-        Assert.Equal(Text, RtfText(view.ToRtf(SyntaxPalette.Light, Style, Token)));
+        Assert.Equal(Text, RtfText(view.ToRtf(SyntaxPalette.Light, Style, [], Token)));
         Assert.Contains(@"\fs20", rtf, StringComparison.Ordinal); // 13 pixels are 19.5 half-points
         Assert.Equal("a␁b␡", RtfText(RtfWriter.Code("a\u0001b\u007F", [], SyntaxPalette.Light, Style)));
     }
@@ -88,6 +88,24 @@ public sealed partial class TextViewRenderingTests
 
         const string Python = "TABLE = \"\"\"\n| A | Bee |\n|---|---|\n| 1 | 2 |\n\"\"\"";
         Assert.Equal(Python, RtfText(Draw("```python\n" + Python + "\n```")));
+    }
+
+    [Fact]
+    public void Markdown_ItsLinksCanBeFoundAgain()
+    {
+        var links = new List<Uri>();
+        string rtf = new TextViewRendering("[one](https://a.example)[two **bold**](https://b.example)\n\n| A |\n|---|\n| https://c.example |", Token)
+            .ToRtf(SyntaxPalette.Dark, Style, links, Token);
+
+        var numbered = LinkedText().Matches(rtf).Select(match => (match.Groups[2].Value, links[RtfWriter.LinkOf(Part(match, 1) / 2.0)].Host));
+        Assert.Equal([("one", "a.example"), ("two ", "b.example"), ("bold", "b.example"), ("https://c.example", "c.example")], numbered);
+        Assert.Equal(-1, RtfWriter.LinkOf(0));
+
+        // The rest of a wrapped cell belongs to the link, too.
+        links.Clear();
+        rtf = new TextViewRendering("| [one two three](https://d.example) four |\n|---|", Token).ToRtf(SyntaxPalette.Dark, Style with { TextWidth = 60 }, links, Token);
+        Assert.Equal(["one two", "three"], LinkedText().Matches(rtf).Select(match => match.Groups[2].Value));
+        Assert.Single(links);
     }
 
     [Fact]
@@ -219,7 +237,7 @@ public sealed partial class TextViewRenderingTests
         return text.ToString();
     }
 
-    private static string Draw(string markdown) => new TextViewRendering(markdown, Token).ToRtf(SyntaxPalette.Dark, Style, Token);
+    private static string Draw(string markdown) => new TextViewRendering(markdown, Token).ToRtf(SyntaxPalette.Dark, Style, [], Token);
 
     private static uint[] ColorTable(string rtf) =>
         [.. Colors().Matches(rtf).Select(match => (Part(match, 1) << 16) | (Part(match, 2) << 8) | Part(match, 3))];
@@ -233,6 +251,9 @@ public sealed partial class TextViewRenderingTests
 
     [GeneratedRegex(@"\\red(\d+)\\green(\d+)\\blue(\d+);")]
     private static partial Regex Colors();
+
+    [GeneratedRegex(@"\\kerning(\d+) ([^}]*)}")]
+    private static partial Regex LinkedText();
 
     [GeneratedRegex(@"\\fcharset\d+ ([^;]*);")]
     private static partial Regex Fonts();

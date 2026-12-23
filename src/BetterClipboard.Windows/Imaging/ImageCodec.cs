@@ -74,6 +74,32 @@ public static class ImageCodec
         return decoder.FrameCount;
     }
 
+    /// <summary>Whether what a see-through picture shows is dark, so that it needs a light ground; null for a picture without see-through parts.</summary>
+    public static async Task<bool?> IsDarkOnNothingAsync(byte[] encoded, CancellationToken cancellationToken)
+    {
+        using var input = await ToStreamAsync(encoded).ConfigureAwait(false);
+        var decoder = await BitmapDecoder.CreateAsync(input).AsTask(cancellationToken).ConfigureAwait(false);
+        if (decoder.BitmapAlphaMode == BitmapAlphaMode.Ignore)
+        {
+            return null;
+        }
+
+        var bgra = await ReadPixelsAsync(decoder, cancellationToken).ConfigureAwait(false);
+        const int FewPercent = 5;
+        long clear = 0;
+        double light = 0;
+        double solid = 0;
+        for (int i = 0; i < bgra.Length; i += 4)
+        {
+            clear += bgra[i + 3] < 128 ? 1 : 0;
+            solid += bgra[i + 3];
+            light += ((0.07 * bgra[i]) + (0.72 * bgra[i + 1]) + (0.21 * bgra[i + 2])) * bgra[i + 3];
+        }
+
+        // The rounded corners of a window are see-through, too, and need no ground.
+        return solid == 0 || clear * 100 < bgra.Length / 4 * FewPercent ? null : light / solid < 128;
+    }
+
     private static bool IsPng(byte[] encoded) => encoded.AsSpan().StartsWith((ReadOnlySpan<byte>)[0x89, (byte)'P', (byte)'N', (byte)'G']);
 
     /// <summary>In one color space and without the transparency worked in, so that a picture has the same pixels from every format.</summary>

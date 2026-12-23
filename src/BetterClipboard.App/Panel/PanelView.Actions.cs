@@ -8,8 +8,10 @@ using BetterClipboard.Core.Localization;
 using BetterClipboard.Core.Model;
 using BetterClipboard.Core.Presentation;
 using BetterClipboard.Core.Settings;
+using BetterClipboard.Windows.Imaging;
 using BetterClipboard.Windows.Input;
 using BetterClipboard.Windows.Shell;
+using Microsoft.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
@@ -73,7 +75,8 @@ public sealed partial class PanelView
     internal ToolTip CreatePicturePeek(ClipEntry entry)
     {
         var picture = new Image { Stretch = Stretch.Uniform };
-        var tip = new ToolTip { Content = picture, Padding = new Thickness(4), MaxWidth = PeekWidth + 10 };
+        var ground = new Border { Child = picture };
+        var tip = new ToolTip { Content = ground, Padding = new Thickness(4), MaxWidth = PeekWidth + 10 };
         tip.Opened += (_, _) => _ = ShowAsync();
         return tip;
 
@@ -81,7 +84,25 @@ public sealed partial class PanelView
         {
             var size = FitPicture(entry, PeekWidth, PeekHeight);
             (picture.Width, picture.Height) = (size.Width, size.Height);
+            ground.Background ??= await ReadGroundAsync(await GetThumbnailAsync(entry.Id));
             picture.Source ??= await ReadBitmapAsync(await app.GetPictureAsync(entry.Id));
+        }
+    }
+
+    /// <summary>What a see-through picture needs behind it to be readable in both themes: light behind dark writing, dark behind light.</summary>
+    /// <param name="encoded">The picture, or a small copy of it, which is faster.</param>
+    internal static async Task<Brush?> ReadGroundAsync(byte[]? encoded)
+    {
+        try
+        {
+            return encoded is { Length: > 0 } && await Task.Run(() => ImageCodec.IsDarkOnNothingAsync(encoded, CancellationToken.None)) is { } dark
+                ? new SolidColorBrush(dark ? ColorHelper.FromArgb(255, 0xF3, 0xF3, 0xF3) : ColorHelper.FromArgb(255, 0x20, 0x20, 0x20))
+                : null;
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn($"A picture cannot be read for its ground: {ex.Message}");
+            return null;
         }
     }
 
@@ -524,7 +545,7 @@ public sealed partial class PanelView
             await stream.WriteAsync(encoded.AsBuffer());
             stream.Seek(0);
             var decoder = await BitmapDecoder.CreateAsync(stream);
-            return new FloatPicture((int)decoder.PixelWidth, (int)decoder.PixelHeight, encoded);
+            return new FloatPicture((int)decoder.PixelWidth, (int)decoder.PixelHeight, encoded, await ReadGroundAsync(await GetThumbnailAsync(item.Id)));
         }
         catch (Exception ex)
         {

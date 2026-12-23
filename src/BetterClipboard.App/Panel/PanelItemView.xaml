@@ -21,7 +21,9 @@
                 <TextBlock x:Name="ItemTitle" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
                 <TextBlock x:Name="ItemText" Grid.Row="1" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" />
                 <Border x:Name="PictureFrame" Grid.Row="1" HorizontalAlignment="Left" CornerRadius="4" Background="{ThemeResource SubtleFillColorSecondaryBrush}">
-                    <Image x:Name="Picture" Stretch="UniformToFill" />
+                    <Border x:Name="PictureGround" CornerRadius="4">
+                        <Image x:Name="Picture" Stretch="UniformToFill" />
+                    </Border>
                 </Border>
                 <StackPanel x:Name="ColorRow" Grid.Row="1" Orientation="Horizontal" Spacing="10">
                     <Border x:Name="Swatch" Width="18" Height="18" CornerRadius="4" BorderThickness="1" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" />

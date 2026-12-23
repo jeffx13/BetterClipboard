@@ -96,11 +96,6 @@
                 <Setter Property="OnContent" Value="" />
             </Style>
             <!-- For what lies on a picture or on text and must stay readable there. -->
-            <Style x:Key="SolidNoteStyle" TargetType="Border">
-                <Setter Property="Background" Value="{ThemeResource SolidBackgroundFillColorBaseBrush}" />
-                <Setter Property="CornerRadius" Value="6" />
-                <Setter Property="Padding" Value="10,5,10,6" />
-            </Style>
             <Style x:Key="SolidButtonStyle" TargetType="Button" BasedOn="{StaticResource GlyphButtonStyle}">
                 <Setter Property="Width" Value="26" />
                 <Setter Property="Height" Value="26" />

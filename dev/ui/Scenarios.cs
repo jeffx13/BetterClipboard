@@ -11,10 +11,12 @@ using BetterClipboard.Core.Settings;
 using BetterClipboard.Core.Storage;
 using BetterClipboard.Windows.Diagnostics;
 using BetterClipboard.Windows.Input;
+using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
+using Windows.System;
 
 namespace BetterClipboard.App.Dev;
 
@@ -50,6 +52,8 @@ internal static class Scenarios
         ["beside-start"] = BesideStartAsync,
         ["closed-windows"] = ClosedWindowsAsync,
         ["reading"] = ReadingAsync,
+        ["finding"] = FindingAsync,
+        ["paging"] = PagingAsync,
         ["editing"] = EditingAsync,
         ["limits"] = LimitsAsync,
         ["boxes"] = h => BoxesAsync(h, ""),
@@ -736,6 +740,14 @@ internal static class Scenarios
         var floats = Harness.Member<List<Viewer.FloatWindow>>(h.App, "floats");
         await (Task)Harness.Call(floats[0], "CopyAsync")!;
         h.Check(h.TakeWritten()?.StartsWith("Line 1 of a note", StringComparison.Ordinal) == true, "a floating item does not copy what it shows");
+        await (Task)Harness.Call(floats[0], "CopyAsync")!;
+        await h.SettleAsync();
+        var root = (FrameworkElement)floats[0].Content;
+        var notes = VisualTreeHelper.GetOpenPopupsForXamlRoot(root.XamlRoot).Select(popup => popup.Child).OfType<ToolTip>().ToList();
+        double top = notes.Count == 0 ? 0 : notes[0].TransformToVisual(root).TransformPoint(default).Y;
+        h.Check(notes.Count == 1 && notes[0].Content as string == "Copied" && top >= root.ActualHeight, $"after copying twice there are {notes.Count} notes, '{notes.FirstOrDefault()?.Content}' at {top:0} of {root.ActualHeight:0}");
+        await Harness.UntilAsync(() => VisualTreeHelper.GetOpenPopupsForXamlRoot(root.XamlRoot).Count == 0);
+        h.Check(VisualTreeHelper.GetOpenPopupsForXamlRoot(root.XamlRoot).Count == 0, "the note of a floating item stays");
         await h.OpenPanelAsync();
         h.Key(F4);
         await h.ShotAsync("floats");
@@ -827,6 +839,168 @@ internal static class Scenarios
             settings.Close();
             floating.Close();
             await h.SettleAsync();
+        }
+    }
+
+    /// <summary>The view window goes from hit to hit in every look of a text, and knows its links.</summary>
+    private static async Task FindingAsync(Harness h)
+    {
+        const string Plan = "# Links\n\nThe [garden plan](https://garden.example/plan) shows the pond.\n\n| Plant | Page |\n|---|---|\n| Rose | [about roses](https://rose.example) |\n| Reed | grows at the pond |";
+        await h.AddTextAsync(Plan, minutesAgo: 2);
+        await h.AddTextAsync(string.Join('\n', Enumerable.Range(1, 200).Select(i => i % 60 == 0 ? $"Line {i}: the pond freezes." : $"Line {i} of a note.")), minutesAgo: 1);
+        var panel = await h.OpenPanelAsync();
+        h.Type("pond");
+        h.Key(0x72);
+        await h.SettleAsync(300);
+        Native.PretendFocus(panel.Viewer!.Handle);
+        await h.SettleAsync();
+        var view = panel.Viewer.View;
+        var box = Harness.Find<TextBox>(view, "Box");
+        CheckHit("opened from a search", "1 of 3", 60);
+        view.OnKey(VirtualKey.Enter, HotkeyModifiers.None, box);
+        await h.SettleAsync();
+        CheckHit("Enter", "2 of 3", 120);
+        await h.ShotAsync("finding");
+
+        view.OnKey(VirtualKey.F, HotkeyModifiers.Control, box);
+        await h.SettleAsync();
+        var find = Harness.Find<TextBox>(view, "FindBox");
+        h.Check(find.FocusState != FocusState.Unfocused && find.SelectedText == "pond", $"Ctrl+F leaves the keyboard elsewhere, with '{find.SelectedText}' selected");
+        view.OnKey(VirtualKey.Enter, HotkeyModifiers.None, find);
+        await h.SettleAsync();
+        CheckHit("Enter in the box", "3 of 3", 180);
+        view.OnKey(VirtualKey.Enter, HotkeyModifiers.None, find);
+        await h.SettleAsync();
+        CheckHit("Enter after the last hit", "1 of 3", 60);
+        view.OnKey(VirtualKey.Enter, HotkeyModifiers.Shift, find);
+        await h.SettleAsync();
+        CheckHit("Shift+Enter", "3 of 3", 180);
+        find.Text = "line 7";
+        await h.SettleAsync();
+        CheckHit("other words", "1 of 11", 7);
+        find.Text = "lake";
+        await h.SettleAsync();
+        h.Check(Count() == "No results", $"without a hit the bar says '{Count()}'");
+        await h.ShotAsync("finding-nothing");
+        box.Text = "";
+        find.Text = "nothing";
+        await h.SettleAsync();
+        h.Check(Count() == "No results", $"in an empty text the bar says '{Count()}'");
+        box.Text = Harness.Member<string>(view, "baseText");
+        view.OnKey(VirtualKey.Escape, HotkeyModifiers.None, find);
+        await h.SettleAsync();
+        h.Check(panel.Viewer.IsOpen && box.FocusState != FocusState.Unfocused, "Esc in the bar does not go back to the text");
+
+        // Editing goes on with the search, and counts what is typed.
+        find.Text = "pond";
+        view.OnKey(VirtualKey.F2, HotkeyModifiers.None, box);
+        await h.SettleAsync();
+        view.OnKey(VirtualKey.F, HotkeyModifiers.Control, box);
+        await h.SettleAsync();
+        CheckHit("editing", "1 of 3", 60);
+        box.Text = "a pond, " + box.Text;
+        box.Select(8, 0);
+        await h.SettleAsync();
+        h.Check(Count() == "2 of 4", $"after typing one more the bar says '{Count()}'");
+        await h.ShotAsync("finding-editing");
+        view.OnKey(VirtualKey.Escape, HotkeyModifiers.None, box);
+        await h.SettleAsync();
+
+        panel.OpenViewer(panel.View.List.Items[^1], edit: false);
+        await h.SettleAsync(250);
+        Harness.Click(Harness.Find<ToggleButton>(view, "FormattedButton"));
+        await h.SettleAsync(250);
+        var rich = Harness.Tree(view).OfType<RichEditBox>().Single();
+        h.Check(Count() == "1 of 2" && rich.Document.Selection.Text == "pond", $"the formatted look has '{rich.Document.Selection.Text}' selected, {Count()}");
+        await h.ShotAsync("finding-formatted");
+        rich.Document.GetText(TextGetOptions.None, out string text);
+        foreach (var (part, link) in new[] { ("garden plan", "https://garden.example/plan"), ("about roses", "https://rose.example/"), ("the pond", null), ("Page", null) })
+        {
+            var range = rich.Document.GetRange(text.IndexOf(part, StringComparison.Ordinal) + 4, text.IndexOf(part, StringComparison.Ordinal) + 5);
+            range.GetRect(PointOptions.ClientCoordinates, out var place, out _);
+            var found = (Uri?)Harness.Call(view, "LinkAt", new global::Windows.Foundation.Point(place.X + (place.Width / 2), place.Y + (place.Height / 2)));
+            h.Check(found?.AbsoluteUri == link, $"'{part}' at {place} opens {found}");
+        }
+
+        var first = rich.Document.GetRange(0, 1);
+        var before = first.CharacterFormat.ForegroundColor;
+        view.RequestedTheme = ElementTheme.Light;
+        await h.SettleAsync(250);
+        h.Check(rich.Document.GetRange(0, 1).CharacterFormat.ForegroundColor != before, "another theme keeps the colors of the old one");
+        view.RequestedTheme = ElementTheme.Dark;
+
+        await h.ChangeTextAsync(view.Item!.Id, "# Other links\n\n- the pond\n- a last point that is so long that it takes more than one line of this window, and stays indented");
+        await h.SettleAsync(400);
+        rich = Harness.Tree(view).OfType<RichEditBox>().Single();
+        rich.Document.GetText(TextGetOptions.None, out text);
+        h.Check(text.StartsWith("Other links\r", StringComparison.Ordinal), $"changed elsewhere, the formatted look still says '{Harness.Short(text)}'");
+        await h.ShotAsync("finding-changed");
+
+        string Count() => Harness.Find<TextBlock>(view, "FindCount").Text;
+
+        void CheckHit(string what, string count, int line)
+        {
+            var scroller = Harness.Tree(box).OfType<ScrollViewer>().First();
+            double high = scroller.ExtentHeight / 200;
+            double top = scroller.VerticalOffset / high;
+            double bottom = (scroller.VerticalOffset + scroller.ViewportHeight) / high;
+            h.Check(Count() == count && box.Text[..box.SelectionStart].Count(c => c == '\r') == line - 1 && top <= line - 0.9 && bottom >= line - 0.1,
+                $"{what}: {Count()}, '{box.SelectedText}' in line {box.Text[..box.SelectionStart].Count(c => c == '\r') + 1}, the lines {top:0.0} to {bottom:0.0} show");
+        }
+    }
+
+    /// <summary>The view window goes on with the next item, and the panel goes with it.</summary>
+    private static async Task PagingAsync(Harness h)
+    {
+        await h.AddTextAsync("The oldest one.", minutesAgo: 5);
+        await h.AddTextAsync("#336699", minutesAgo: 4);
+        await h.AddTextAsync(string.Join('\n', Enumerable.Range(1, 60).Select(i => $"Line {i} of a note.")), minutesAgo: 3);
+        await h.SeedPictureAsync(200, 12_000);
+        await Demo.AddWritingAsync(h.App, 0xFF202020);
+        await Demo.AddWritingAsync(h.App, 0xFFF0F0F0);
+        await h.SeedPictureAsync(1600, 900);
+        await h.AddTextAsync("The newest one.");
+        var panel = await h.OpenPanelAsync();
+        await h.ShotAsync("paging-panel");
+        h.Key(0x72);
+        await h.SettleAsync(250);
+        var viewer = panel.Viewer!;
+        var view = viewer.View;
+        var small = viewer.AppWindow.Size;
+        h.Check(!Harness.Find<Button>(view, "PreviousButton").IsEnabled && Harness.Find<Button>(view, "NextButton").IsEnabled, "the buttons are wrong at the newest item");
+        await StepAsync(VirtualKey.PageDown, HotkeyModifiers.Control, "paging-picture", picture: true);
+        var scroller = Harness.Find<ScrollViewer>(view, "PictureScroller");
+        var large = viewer.AppWindow.Size;
+        h.Check(large.Width > small.Width && large.Height > small.Height, $"for a picture the window stays {large.Width} x {large.Height}");
+        await StepAsync(VirtualKey.Right, HotkeyModifiers.None, "paging-light-writing", picture: true);
+        await StepAsync(VirtualKey.Down, HotkeyModifiers.None, "paging-dark-writing", picture: true);
+        await StepAsync(VirtualKey.PageDown, HotkeyModifiers.None, "paging-tall", picture: true);
+        h.Check(scroller.ScrollableHeight < 1, $"a tall picture is {scroller.ExtentHeight:0} high in {scroller.ViewportHeight:0}, zoom {scroller.ZoomFactor}");
+        var tall = viewer.AppWindow.Size;
+        view.OnKey(VirtualKey.C, HotkeyModifiers.Control, null);
+        await h.SettleAsync();
+        h.Check(Headless.Written is { Count: > 0 } && Harness.Find<TextBlock>(view, "Footer").Text == "Copied", $"Ctrl+C on a picture: {Harness.Find<TextBlock>(view, "Footer").Text}");
+        Headless.Written = null;
+        await StepAsync(VirtualKey.Right, HotkeyModifiers.None, "paging-text", picture: false);
+        h.Check(viewer.AppWindow.Size == tall, "for a small text the window gets smaller");
+
+        // A color cannot be viewed, so the item after it is next.
+        await StepAsync(VirtualKey.PageDown, HotkeyModifiers.Control, "paging-last", picture: false);
+        h.Check(Harness.Find<TextBox>(view, "Box").Text == "The oldest one." && !Harness.Find<Button>(view, "NextButton").IsEnabled, $"'{Harness.Find<TextBox>(view, "Box").Text}' is the last item");
+        view.OnKey(VirtualKey.PageDown, HotkeyModifiers.Control, null);
+        await h.SettleAsync();
+        h.Check(viewer.IsOpen && Harness.Find<TextBox>(view, "Box").Text == "The oldest one.", "behind the last item there is another one");
+        viewer.CloseByUser();
+        await h.SettleAsync(200);
+        h.Check(panel.IsOpen && panel.View.List.Selected?.Entry.Preview == "The oldest one.", $"the panel has '{panel.View.List.Selected?.Entry.Preview}' selected afterwards");
+
+        async Task StepAsync(VirtualKey key, HotkeyModifiers held, string name, bool picture)
+        {
+            var before = view.Item;
+            h.Check(view.OnKey(key, held, null), $"{key} does nothing");
+            await h.SettleAsync(300);
+            h.Check(view.Item != before && view.IsPicture == picture && panel.View.List.Selected == view.Item, $"{key} shows {Harness.Short(view.Item?.Entry.Preview)}, the panel has {Harness.Short(panel.View.List.Selected?.Entry.Preview)}");
+            await h.ShotAsync(name);
         }
     }
 

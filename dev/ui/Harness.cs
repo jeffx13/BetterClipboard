@@ -7,6 +7,7 @@ using BetterClipboard.App.Panel;
 using BetterClipboard.App.Settings;
 using BetterClipboard.Core;
 using BetterClipboard.Core.Content;
+using BetterClipboard.Core.Editing;
 using BetterClipboard.Core.Input;
 using BetterClipboard.Core.Model;
 using BetterClipboard.Core.Settings;
@@ -307,7 +308,7 @@ internal sealed class Harness
         var whole = Paper(page, 0, 0, (int)Math.Ceiling(page.ActualWidth * scale), (int)Math.Ceiling(page.ActualHeight * scale));
         foreach (var child in page.Children.OfType<FrameworkElement>().Where(c => c.Visibility == Visibility.Visible && c.ActualHeight > 0))
         {
-            var at = child.TransformToVisual(page).TransformPoint(default);
+            var at = CornerOf(child, page);
             var part = await RenderAsync(child, (int)Math.Round(at.X * scale), (int)Math.Round(at.Y * scale));
             Draw(whole, part, new Native.Rect { Left = part.Left, Top = part.Top, Right = Math.Min(whole.Width, part.Left + part.Width), Bottom = Math.Min(whole.Height, part.Top + part.Height) });
         }
@@ -444,22 +445,24 @@ internal sealed class Harness
     {
         var shown = new List<FrameworkElement?> { PanelIfAny is { IsOpen: true } panel ? panel.View : null, PanelIfAny?.Viewer?.View, SettingsIfAny?.View };
         shown.AddRange(Member<List<Viewer.FloatWindow>>(app, "floats").Select(window => window.Content as FrameworkElement));
-        var drawn = new List<Task<Picture>>();
+        var drawn = new List<(Picture Ground, List<Task<Picture>> Parts)>();
         foreach (var root in shown.Where(view => view?.XamlRoot is { IsHostVisible: true }).Select(view => view!.XamlRoot))
         {
             var content = (FrameworkElement)root.Content;
             var corner = PlaceOf(content);
-            DrawOn(Paper(content, corner.X, corner.Y, (int)Math.Ceiling(content.ActualWidth * root.RasterizationScale), (int)Math.Ceiling(content.ActualHeight * root.RasterizationScale)));
-            drawn.AddRange(PartsOf(content).Select(part => RenderAsync(part, PlaceOf(part).X, PlaceOf(part).Y)));
+            var ground = Paper(content, corner.X, corner.Y, (int)Math.Ceiling(content.ActualWidth * root.RasterizationScale), (int)Math.Ceiling(content.ActualHeight * root.RasterizationScale));
+            drawn.Add((ground, [.. PartsOf(content).Select(part => RenderAsync(part, PlaceOf(part).X, PlaceOf(part).Y))]));
 
             global::Windows.Graphics.PointInt32 PlaceOf(FrameworkElement part) =>
-                root.CoordinateConverter.ConvertLocalToScreen(part.TransformToVisual(content).TransformPoint(default));
+                root.CoordinateConverter.ConvertLocalToScreen(CornerOf(part, content));
         }
 
         // All at once, as each waits for a frame.
-        foreach (var picture in await Task.WhenAll(drawn))
+        await Task.WhenAll(drawn.SelectMany(window => window.Parts));
+        foreach (var (ground, parts) in drawn)
         {
-            DrawOn(picture);
+            DrawOn(ground);
+            parts.ForEach(part => DrawOn(part.Result));
         }
 
         void DrawOn(Picture picture) => Draw(canvas, picture, new Native.Rect
@@ -469,6 +472,13 @@ internal sealed class Harness
             Right = Math.Min(picture.Left + picture.Width, canvas.Left + canvas.Width),
             Bottom = Math.Min(picture.Top + picture.Height, canvas.Top + canvas.Height),
         });
+    }
+
+    /// <summary>The left upper corner of a part. A mirrored layout counts from the right.</summary>
+    private static global::Windows.Foundation.Point CornerOf(FrameworkElement part, FrameworkElement whole)
+    {
+        var place = part.TransformToVisual(whole).TransformBounds(new(0, 0, part.ActualWidth, part.ActualHeight));
+        return new(whole.FlowDirection == FlowDirection.RightToLeft ? whole.ActualWidth - place.Right : place.Left, place.Top);
     }
 
     /// <summary>The element itself, or its children where one lies far outside, such as a tab without room: a picture of all would hold that too.</summary>
@@ -562,12 +572,17 @@ internal sealed class Harness
 
     public Task SeedPictureAsync(int width = 640, int height = 360) => Demo.AddPictureAsync(app, width, height);
 
-    public Task<ClipEntry?> AddTextAsync(string text, string from = "Notepad", double minutesAgo = 0) => app.History.AddAsync(new ClipCapture
+    public Task<ClipEntry?> AddTextAsync(string text, string from = "Notepad", double minutesAgo = 0) => app.History.AddAsync(CopyOf(text, from, minutesAgo));
+
+    /// <summary>Changes an item as another window or bclip would.</summary>
+    public Task ChangeTextAsync(long id, string text) => app.History.SaveEditAsync(new ClipEditRequest(CopyOf(text, "Notepad", 0), id, AsCopy: false));
+
+    private static ClipCapture CopyOf(string text, string from, double minutesAgo) => new()
     {
         Formats = [new ClipFormatData(ClipFormatNames.UnicodeText, UnicodeTextCodec.Encode(text))],
         CapturedAtUtc = DateTimeOffset.UtcNow.AddMinutes(-minutesAgo),
         Source = new SourceAppInfo(from, null, from),
-    });
+    };
 
     private static void Draw(Picture canvas, Picture window, Native.Rect frame)
     {

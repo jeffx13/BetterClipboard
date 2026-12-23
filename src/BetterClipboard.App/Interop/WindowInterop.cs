@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using BetterClipboard.Windows.Diagnostics;
 using Microsoft.UI;
 using Microsoft.UI.Windowing;
+using Windows.Graphics;
 
 namespace BetterClipboard.App.Interop;
 
@@ -55,6 +56,16 @@ internal static partial class WindowInterop
             // It asks Explorer, which may have crashed or not be this desktop's shell.
             nint hwnd = Win32Interop.GetWindowFromWindowId(window.Id);
             SetWindowLongPtr(hwnd, GWL_EXSTYLE, (nint)(GetWindowLongPtr(hwnd, GWL_EXSTYLE) | WS_EX_TOOLWINDOW));
+        }
+    }
+
+    public static void MoveTo(this AppWindow window, RectInt32 bounds)
+    {
+        window.MoveAndResize(bounds);
+        if (window.Size.Width != bounds.Width || window.Size.Height != bounds.Height)
+        {
+            // WinUI scales a window that comes to a monitor with another scale once more by itself.
+            window.MoveAndResize(bounds);
         }
     }
 
