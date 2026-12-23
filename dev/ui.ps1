@@ -1,23 +1,28 @@
 <#
 .SYNOPSIS
-    Runs the app's screens unseen and saves pictures of them: no visible window, no focus, clipboard, key or tray icon of yours.
+    Runs the app's screens on a desktop that is never shown and saves pictures of them. Whoever works on this PC notices nothing.
 .EXAMPLE
     pwsh -NoProfile -File dev/ui.ps1 panel,settings
-    Builds the app, runs both scenarios (dev/ui/Scenarios.cs) side by side and leaves their pictures in artifacts/ui.
+    Builds the app, runs both scenarios (dev/ui/Scenarios.cs), leaves their pictures in artifacts/ui and names those that look
+    different from the last ones there.
 .EXAMPLE
     pwsh -NoProfile -File dev/ui.ps1 -NoBuild -Out artifacts/ui-before
     Runs every scenario on the last build.
 #>
-[CmdletBinding()]
+[CmdletBinding(PositionalBinding = $false)]
 param(
-    [string[]] $Scenario,
+    # PowerShell hands "panel,settings" on as two arguments, other shells as one.
+    [Parameter(ValueFromRemainingArguments)] [string[]] $Scenario,
     [string] $Out = 'artifacts/ui',
     [switch] $NoBuild,
-    [int] $TimeoutSeconds = 60
+    [int] $Processes = 4
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 $Out = [IO.Path]::GetFullPath($Out, $root)
+
+# What this script starts inherits it.
+[Diagnostics.Process]::GetCurrentProcess().PriorityClass = 'BelowNormal'
 if (-not $NoBuild) {
     # Through the solution, as in check.ps1: on its own, the app would build its libraries a second time for another platform.
     $errors = dotnet build "$root/BetterClipboard.sln" '-t:src\BetterClipboard_App;src\BetterClipboard_Cli' -c Debug -p:RunAnalyzers=false -nologo -clp:'ErrorsOnly;NoSummary'
@@ -29,38 +34,38 @@ if (-not $NoBuild) {
     }
 }
 
-$exe = "$root/src/BetterClipboard.App/bin/x64/Debug/net10.0-windows10.0.26100.0/win-x64/BetterClipboard.exe"
+$exe = [IO.Path]::GetFullPath("$root/src/BetterClipboard.App/bin/x64/Debug/net10.0-windows10.0.26100.0/win-x64/BetterClipboard.exe")
 $known = [regex]::Matches([IO.File]::ReadAllText("$PSScriptRoot/ui/Scenarios.cs"), '\["([\w-]+)"\] = ') | ForEach-Object { $_.Groups[1].Value }
 $names = @($Scenario ? ($Scenario -split ',') : $known)
 if ($unknown = $names | Where-Object { $_ -notin $known }) { throw "Unknown scenario: $unknown. Known: $known" }
 New-Item -ItemType Directory -Force $Out | Out-Null
-$scratch = Join-Path ([IO.Path]::GetTempPath()) "bc-ui-$PID"
 
+# The pictures of Settings show this path: under the same name each time, they stay the same.
+$scratch = 'bc-ui', "bc-ui-$PID" | ForEach-Object { Join-Path ([IO.Path]::GetTempPath()) $_ } | Where-Object { -not (Test-Path $_) } | Select-Object -First 1
+
+# A few programs share the scenarios, as starting one costs more than most scenarios do.
 $clock = [Diagnostics.Stopwatch]::StartNew()
+Add-Type -Path "$PSScriptRoot/unseen.cs"
+$running = 1..[Math]::Min($Processes, $names.Count) | ForEach-Object {
+    [UnseenDesktop]::Start($exe, '--background', @{ BETTERCLIPBOARD_DATA_DIR = "$scratch/$_"; BETTERCLIPBOARD_HEADLESS = $names -join ','; BETTERCLIPBOARD_HEADLESS_LAST = $Out })
+}
+$running.WaitForExit()
+
 $failed = 0
-# More at once make the PC so busy that they only wait for each other.
-$names | ForEach-Object -ThrottleLimit 12 -Parallel {
-    $start = [Diagnostics.ProcessStartInfo]::new($using:exe, '--background')
-    $start.UseShellExecute = $false
-    $start.Environment['BETTERCLIPBOARD_DATA_DIR'] = $data = New-Item -ItemType Directory -Force "$using:scratch/$_"
-    $start.Environment['BETTERCLIPBOARD_HEADLESS'] = $_
-    $process = [Diagnostics.Process]::Start($start)
-    $ended = $process.WaitForExit($using:TimeoutSeconds * 1000)
-    if (-not $ended) { $process.Kill($true); $process.WaitForExit() }
-    [pscustomobject]@{ Name = $_; Data = $data; Ended = $ended; Code = $process.ExitCode; Seconds = ($process.ExitTime - $process.StartTime).TotalSeconds }
-} | ForEach-Object {
-    $ok = $_.Ended -and $_.Code -eq 0
-    '{0,-4} {1} ({2:n1} s)' -f ($ok ? 'ok' : 'FAIL'), $_.Name, $_.Seconds
-    if (Test-Path "$($_.Data)/out") {
-        Copy-Item "$($_.Data)/out/*.png" $Out
-        Get-Content "$($_.Data)/out/log.txt" -ErrorAction Ignore | ForEach-Object { "     $_" }
-    }
+$changed = foreach ($name in $names) {
+    $folder = "$scratch/$name"
+    $log = @(Get-Content "$folder/log.txt" -ErrorAction Ignore)
+    $seconds = Get-Content "$folder/done.txt" -ErrorAction Ignore
+    $ok = $seconds -and -not ($log -match '^FAIL')
+    if (-not $ok) { $failed++ }
+    Write-Host "$($ok ? 'ok  ' : 'FAIL') $name $($seconds ? "($seconds s)" : '(did not finish)')"
+    $log | ForEach-Object { Write-Host "     $_" }
     if (-not $ok) {
-        $failed++
-        if ($_.Ended) { "     exit code $($_.Code)" } else { "     still running after $TimeoutSeconds s; stopped" }
-        Get-ChildItem $_.Data -Recurse -Filter *.log | Get-Content -Tail 25 | Where-Object { $_ -match '\[(WRN|ERR)\]|xception' } | ForEach-Object { "     $_" }
+        Get-ChildItem $folder -Recurse -Filter *.log -ErrorAction Ignore | Get-Content -Tail 25 | Where-Object { $_ -match '\[(WRN|ERR)\]|xception' } | ForEach-Object { Write-Host "     $_" }
     }
+    Copy-Item "$folder/*.png" $Out
+    Get-Content "$folder/changed.txt" -ErrorAction Ignore
 }
 Remove-Item -Recurse -Force $scratch -ErrorAction Ignore
-"$($names.Count) scenario(s), $failed failed, $([int]$clock.Elapsed.TotalSeconds) s; pictures in $Out"
+"$($names.Count) scenario(s), $failed failed, $([int]$clock.Elapsed.TotalSeconds) s; pictures in $Out; new or different: $($changed ? $changed -join ', ' : 'none')"
 exit [Math]::Min($failed, 1)

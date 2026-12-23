@@ -44,7 +44,7 @@ public sealed partial class ViewerWindow : Window
         presenter.IsAlwaysOnTop = true;
         AppWindow.SetPresenter(presenter);
         AppWindow.SetIcon(AppController.IconPath);
-        AppWindow.IsShownInSwitchers = false;
+        WindowInterop.HideFromTaskbar(AppWindow);
         SystemBackdrop = new MicaBackdrop();
         view = new ViewerView(app, this);
         app.ApplyTheme(view);

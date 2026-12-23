@@ -2,7 +2,7 @@ using BetterClipboard.Core.Model;
 
 namespace BetterClipboard.Windows.Diagnostics;
 
-/// <summary>A debug run nobody sees (dev/ui): its windows stay cloaked, and it never touches the real focus, keyboard, clipboard or tray.</summary>
+/// <summary>A debug run nobody sees (dev/ui.ps1): it never touches the real focus, keyboard, clipboard or tray.</summary>
 public static class Headless
 {
 #if DEBUG

@@ -10,14 +10,18 @@
     pwsh dev/check.ps1 -Full
     Also the analyzers, the translations and every screen of the app (pictures in artifacts/ui).
 #>
-[CmdletBinding()]
+[CmdletBinding(PositionalBinding = $false)]
 param(
-    [string[]] $Only,
+    # PowerShell hands "search,markdown" on as two arguments, other shells as one.
+    [Parameter(ValueFromRemainingArguments)] [string[]] $Only,
     [switch] $Full
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 $solution = "$root/BetterClipboard.sln"
+
+# For all it starts, too: whoever works on this PC goes first.
+[Diagnostics.Process]::GetCurrentProcess().PriorityClass = 'BelowNormal'
 
 # The analyzers get a configuration of their own: a build without them counts as up to date for one with them.
 $configuration = $Full ? 'Release' : 'Debug'

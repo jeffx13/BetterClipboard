@@ -18,9 +18,17 @@ internal static class Native
 
     private delegate nint HookProc(int code, nint wParam, nint lParam);
 
+    /// <summary>The window of another program that dev/unseen.cs puts on its desktop.</summary>
+    public static nint OtherWindow { get; } = FindWindow("STATIC", "Another program");
+
     /// <summary>From now on every window of this thread is cloaked before it shows, and none is activated.</summary>
     public static void HideThisThreadsWindows()
     {
+        if (OtherWindow == 0)
+        {
+            throw new InvalidOperationException("Start it with dev/ui.ps1: on the user's own desktop its windows would get buttons in the taskbar.");
+        }
+
         uint thread = GetCurrentThreadId();
         if (SetWindowsHookEx(WH_CALLWNDPROC, MessageHook, 0, thread) == 0 || SetWindowsHookEx(WH_CBT, ActivationHook, 0, thread) == 0)
         {
@@ -113,6 +121,14 @@ internal static class Native
         await stream.AsStreamForRead().CopyToAsync(file);
     }
 
+    /// <summary>The pixels of a picture saved here before.</summary>
+    public static async Task<byte[]> LoadPngAsync(string path)
+    {
+        using var file = File.OpenRead(path);
+        var decoder = await BitmapDecoder.CreateAsync(file.AsRandomAccessStream());
+        return (await decoder.GetPixelDataAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Ignore, new(), ExifOrientationMode.IgnoreExifOrientation, ColorManagementMode.DoNotColorManage)).DetachPixelData();
+    }
+
     private static nint OnMessage(int code, nint wParam, nint lParam)
     {
         if (code >= 0)
@@ -177,8 +193,7 @@ internal static class Native
     [DllImport("user32.dll")] private static extern bool PrintWindow(nint hwnd, nint dc, uint flags);
     [DllImport("user32.dll")] private static extern nint GetDC(nint hwnd);
     [DllImport("user32.dll")] private static extern int ReleaseDC(nint hwnd, nint dc);
-    [DllImport("user32.dll")] public static extern nint GetForegroundWindow();
-    [DllImport("user32.dll")] public static extern nint GetShellWindow();
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern nint FindWindow(string type, string name);
     [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
     [DllImport("gdi32.dll")] private static extern nint CreateCompatibleDC(nint dc);
     [DllImport("gdi32.dll")] private static extern nint CreateDIBSection(nint dc, ref BitmapHeader header, uint usage, out nint bits, nint section, uint offset);

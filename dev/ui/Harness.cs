@@ -1,7 +1,10 @@
+using System.Diagnostics;
+using System.Globalization;
 using System.Reflection;
 using System.Runtime.InteropServices.WindowsRuntime;
 using BetterClipboard.App.Panel;
 using BetterClipboard.App.Settings;
+using BetterClipboard.Core;
 using BetterClipboard.Core.Content;
 using BetterClipboard.Core.Input;
 using BetterClipboard.Core.Model;
@@ -19,20 +22,29 @@ using Microsoft.UI.Xaml.Media.Imaging;
 
 namespace BetterClipboard.App.Dev;
 
-/// <summary>Drives the app in a run nobody sees (dev/ui.ps1): invented clips, scratch folders, cloaked windows.</summary>
+/// <summary>
+/// Drives the app in a run nobody sees (dev/ui.ps1): invented clips, scratch folders, a desktop that is never shown. Every scenario gets
+/// an app of its own; the program goes on, because starting it takes longer than most scenarios.
+/// </summary>
 internal sealed class Harness
 {
+    private static readonly TimeSpan Limit = TimeSpan.FromSeconds(60);
+
+    private readonly Stopwatch time = Stopwatch.StartNew();
     private readonly AppController app;
-    private readonly string output;
+    private readonly string folder;
     private int failures;
 
-    private Harness(AppController app)
+    private Harness(AppController app, string folder)
     {
         this.app = app;
-        output = Directory.CreateDirectory(Path.Combine(app.Paths.DataDirectory, "out")).FullName;
+        this.folder = folder;
     }
 
     public AppController App => app;
+
+    /// <summary>The scenario closes the program, as another one would: that is how it ends well.</summary>
+    public bool EndsProgram { get; set; }
 
     public PanelWindow Panel => Member<PanelWindow>(app, "panel");
 
@@ -41,11 +53,56 @@ internal sealed class Harness
 
     public SettingsWindow Settings => Member<SettingsWindow>(app, "settingsWindow");
 
-    /// <summary>Before the app starts: hides its windows and points every source it reads at an empty scratch folder.</summary>
-    public static void Attach()
+    /// <summary>Several of these programs have the same list of scenarios: whoever writes a scenario's log first runs it.</summary>
+    public static async void Run(DispatcherQueue ui, StartupOptions options)
     {
+        string scratch = Path.GetDirectoryName(AppPaths.ResolveDefault().DataDirectory)!;
+        Harness? current = null;
+        AppDomain.CurrentDomain.ProcessExit += (_, _) =>
+        {
+            if (current is { EndsProgram: true })
+            {
+                current.Finish();
+            }
+        };
         Native.HideThisThreadsWindows();
-        string data = Environment.GetEnvironmentVariable("BETTERCLIPBOARD_DATA_DIR")!;
+        foreach (string name in Headless.Scenarios!.Split(','))
+        {
+            string folder = Directory.CreateDirectory(Path.Combine(scratch, name)).FullName;
+            try
+            {
+                File.Open(Path.Combine(folder, "log.txt"), FileMode.CreateNew).Dispose();
+            }
+            catch (IOException)
+            {
+                continue;
+            }
+
+            var app = new AppController(ui, options, PrepareData(Path.Combine(folder, "data")));
+            current = new Harness(app, folder);
+            using var limit = new Timer(harness => ((Harness)harness!).GiveUp(), current, Limit, Timeout.InfiniteTimeSpan);
+            try
+            {
+                app.Start();
+                await Scenarios.All[name](current);
+            }
+            catch (Exception ex)
+            {
+                current.Fail(ex.ToString());
+            }
+
+            await app.StopAsync();
+            current.Finish();
+        }
+
+        Environment.Exit(0);
+    }
+
+    /// <summary>Gives the next app a data folder of its own and points every source it reads at an empty one.</summary>
+    private static AppPaths PrepareData(string data)
+    {
+        (Headless.Foreground, Headless.Written, Headless.ClipboardIsHeld, Headless.KeysSent) = (0, null, false, 0);
+        Environment.SetEnvironmentVariable("BETTERCLIPBOARD_DATA_DIR", data);
         foreach (string source in new[] { "SHAREX", "SCREENSHOTS", "PSREADLINE", "CLAUDE", "CODEX", "NOTEPADPP" })
         {
             Environment.SetEnvironmentVariable($"BETTERCLIPBOARD_{source}_DIR", Path.Combine(data, "sources", source));
@@ -53,7 +110,8 @@ internal sealed class Harness
 
         Environment.SetEnvironmentVariable("BETTERCLIPBOARD_EVERYTHING_INSTANCE", "BetterClipboard-headless");
         Environment.SetEnvironmentVariable("BETTERCLIPBOARD_RUNMRU_KEY", @"Software\BetterClipboard-headless\RunMRU");
-        new SettingsStore(Path.Combine(data, "settings.json")).Update(s => s with
+        var paths = AppPaths.ResolveDefault();
+        new SettingsStore(paths.SettingsPath).Update(s => s with
         {
             InterfaceLanguage = "en",
             OpenHotkey = "Ctrl+Alt+Shift+F24",
@@ -61,29 +119,20 @@ internal sealed class Harness
             Placement = FlyoutPlacement.CenterScreen,
             Theme = AppTheme.Dark,
         });
+        return paths;
     }
 
-    public static async void Run(AppController app)
-    {
-        var harness = new Harness(app);
-        try
-        {
-            foreach (string name in Headless.Scenarios!.Split(','))
-            {
-                await Scenarios.All[name](harness);
-            }
-        }
-        catch (Exception ex)
-        {
-            harness.Fail(ex.ToString());
-        }
+    private void Finish() => File.WriteAllText(Path.Combine(folder, "done.txt"), time.Elapsed.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture));
 
-        Environment.Exit(harness.failures);
+    private void GiveUp()
+    {
+        Fail($"still running after {Limit.TotalSeconds:0} s");
+        Process.GetCurrentProcess().Kill();
     }
 
     public bool HasFailed => failures > 0;
 
-    public void Log(string line) => File.AppendAllText(Path.Combine(output, "log.txt"), line + Environment.NewLine);
+    public void Log(string line) => File.AppendAllText(Path.Combine(folder, "log.txt"), line + Environment.NewLine);
 
     public void Fail(string what)
     {
@@ -103,7 +152,7 @@ internal sealed class Harness
 
     public async Task<PanelWindow> OpenPanelAsync()
     {
-        app.ShowFlyout(ForegroundContext.ForWindow(Native.GetShellWindow()));
+        app.ShowFlyout(ForegroundContext.ForWindow(Native.OtherWindow));
         await SettleAsync();
         return Panel;
     }
@@ -118,7 +167,7 @@ internal sealed class Harness
     /// <summary>
     /// Gives timers and animations their time, then waits until what they started is stored, loaded and drawn, however busy the PC is.
     /// </summary>
-    public async Task SettleAsync(int milliseconds = 350)
+    public async Task SettleAsync(int milliseconds = 150)
     {
         await Task.Delay(milliseconds);
         await IdleAsync();
@@ -159,7 +208,7 @@ internal sealed class Harness
     /// <summary>Saves what is on screen, popups included, over a plain backdrop, once two pictures in a row are the same.</summary>
     public async Task ShotAsync(string name)
     {
-        await SettleAsync(150);
+        await SettleAsync(50);
         Picture? last = null;
         for (int i = 0; i < 25; i++)
         {
@@ -176,11 +225,35 @@ internal sealed class Harness
             }
 
             last = now;
-            await Task.Delay(100);
+            await Task.Delay(60);
         }
 
         Check(!IsFlat(last!), $"{name}: the window stayed empty");
-        await Native.SavePngAsync(Path.Combine(output, name + ".png"), last!);
+        await SaveAsync(name, last!);
+    }
+
+    /// <summary>Saves a picture, and notes its name when it looks different from the last run's.</summary>
+    private async Task SaveAsync(string name, Picture picture)
+    {
+        await Native.SavePngAsync(Path.Combine(folder, name + ".png"), picture);
+        string before = Path.Combine(Environment.GetEnvironmentVariable("BETTERCLIPBOARD_HEADLESS_LAST")!, name + ".png");
+        if (!File.Exists(before) || LooksDifferent(await Native.LoadPngAsync(before), picture.Bgra))
+        {
+            File.AppendAllText(Path.Combine(folder, "changed.txt"), name + Environment.NewLine);
+        }
+
+        static bool LooksDifferent(byte[] before, byte[] now)
+        {
+            int different = 0;
+            for (int i = 0; i < now.Length && before.Length == now.Length; i++)
+            {
+                // Every fourth byte is no color.
+                different += i % 4 != 3 && Math.Abs(now[i] - before[i]) > 16 ? 1 : 0;
+            }
+
+            // A blinking text cursor is no difference.
+            return before.Length != now.Length || different > 300;
+        }
     }
 
     /// <summary>The open dialog's or menu's button or choice of this name.</summary>
@@ -237,7 +310,7 @@ internal sealed class Harness
             Draw(whole, part, new Native.Rect { Left = part.Left, Top = part.Top, Right = Math.Min(whole.Width, part.Left + part.Width), Bottom = Math.Min(whole.Height, part.Top + part.Height) });
         }
 
-        await Native.SavePngAsync(Path.Combine(output, name + ".png"), whole);
+        await SaveAsync(name, whole);
     }
 
     /// <summary>Logs what a look at the picture may miss: nameless controls, cut text, tiny targets, parts out of the window.</summary>

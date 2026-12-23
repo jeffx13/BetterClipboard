@@ -282,9 +282,12 @@ internal static partial class NativeMethods
     [LibraryImport("user32.dll")]
     internal static partial short GetAsyncKeyState(int vKey);
 
-    [LibraryImport("user32.dll", SetLastError = true)]
+    internal static bool RegisterHotKey(nint hWnd, int id, uint fsModifiers, uint vk) =>
+        Headless.IsOn || RegisterRealHotKey(hWnd, id, fsModifiers, vk);
+
+    [LibraryImport("user32.dll", EntryPoint = "RegisterHotKey", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    internal static partial bool RegisterHotKey(nint hWnd, int id, uint fsModifiers, uint vk);
+    private static partial bool RegisterRealHotKey(nint hWnd, int id, uint fsModifiers, uint vk);
 
     [LibraryImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]

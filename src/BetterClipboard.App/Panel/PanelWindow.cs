@@ -62,7 +62,7 @@ public sealed partial class PanelWindow : Window
         presenter.SetBorderAndTitleBar(true, false);
         AppWindow.SetPresenter(presenter);
         AppWindow.SetIcon(AppController.IconPath);
-        AppWindow.IsShownInSwitchers = false;
+        WindowInterop.HideFromTaskbar(AppWindow);
         WindowInterop.UseRoundedCorners(Handle);
         WindowInterop.DisableTransitions(Handle);
         WindowInterop.SetCloaked(Handle, true);

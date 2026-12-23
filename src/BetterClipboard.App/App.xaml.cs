@@ -39,18 +39,16 @@ public partial class App : Application
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
         var ui = DispatcherQueue.GetForCurrentThread();
+#if DEBUG
+        if (BetterClipboard.Windows.Diagnostics.Headless.IsOn)
+        {
+            Dev.Harness.Run(ui, options);
+            return;
+        }
+#endif
         var controller = new AppController(ui, options, paths);
         try
         {
-#if DEBUG
-            if (BetterClipboard.Windows.Diagnostics.Headless.IsOn)
-            {
-                Dev.Harness.Attach();
-                controller.Start();
-                Dev.Harness.Run(controller);
-                return;
-            }
-#endif
             controller.Start();
         }
         catch (Exception ex)

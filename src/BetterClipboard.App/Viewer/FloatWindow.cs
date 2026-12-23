@@ -52,7 +52,7 @@ public sealed partial class FloatWindow : Window
         handle = WinRT.Interop.WindowNative.GetWindowHandle(this);
         Title = "BetterClipboard";
         AppWindow.SetIcon(AppController.IconPath);
-        AppWindow.IsShownInSwitchers = false;
+        WindowInterop.HideFromTaskbar(AppWindow);
         var presenter = OverlappedPresenter.Create();
         presenter.SetBorderAndTitleBar(true, false);
         presenter.IsAlwaysOnTop = true;

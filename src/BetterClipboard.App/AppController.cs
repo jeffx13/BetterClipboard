@@ -226,14 +226,19 @@ public sealed partial class AppController
 
     public async Task ExitAsync()
     {
-        if (IsExiting)
+        if (!IsExiting)
         {
-            return;
+            LimitExit();
+            await StopAsync();
+            Application.Current.Exit();
         }
+    }
 
+    /// <summary>Ends all that belongs to this controller. The program goes on: in dev/ui another one follows.</summary>
+    internal async Task StopAsync()
+    {
         IsExiting = true;
         AppLog.Info("Exiting.");
-        LimitExit();
         heartbeat?.Stop();
         crashWatch?.Dispose();
         hotkeys?.Dispose();
@@ -263,7 +268,6 @@ public sealed partial class AppController
 
         tray?.Dispose();
         AppLog.Shutdown();
-        Application.Current.Exit();
     }
 
     /// <summary>Gives the memory of closed windows and shown pictures back to Windows once the app has rested.</summary>

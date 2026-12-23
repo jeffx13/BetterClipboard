@@ -26,6 +26,8 @@ What cost time once, with the reason.
 - A program started without the shell inherits its starter's handles: `bclip status | grep …` then waits for the app to end.
 - `THREAD_MODE_BACKGROUND_BEGIN` makes work about five times slower on a busy PC.
 - A window owned by a cloaked window is cloaked too. `PrintWindow` draws cloaked windows.
+- A cloaked window still gets its taskbar button, and every started window program the busy pointer. Only a desktop of its own
+  (`dev/unseen.cs`) keeps a program out of the user's sight; WinUI draws there, and `PrintWindow` takes pictures of it.
 
 ## WinUI
 

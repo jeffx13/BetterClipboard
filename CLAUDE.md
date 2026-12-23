@@ -22,7 +22,8 @@ Related code lies together: a list's reader, watcher and rules share a folder, a
 
 - `pwsh dev/check.ps1`: build and test everything. `pwsh dev/check.ps1 search,markdown`: only the tests with one of these
   words in their names, in a few seconds. `-Full`: also the analyzers, the translations and all screens.
-- `pwsh dev/ui.ps1 panel,settings`: the scenarios of `dev/ui/Scenarios.cs`; look at their pictures in `artifacts/ui`.
+- `pwsh dev/ui.ps1 panel,settings`: the scenarios of `dev/ui/Scenarios.cs`, on a desktop that is never shown. Look at the pictures
+  in `artifacts/ui` that it names as new or different.
 - `python dev/catalog.py missing`: texts without a translation; `add` takes them.
 - `pwsh dev/package.ps1 0.2.17`: what a release holds. Pushing an annotated tag `v0.2.17` publishes one; its message is the
   release's notes.
@@ -30,7 +31,7 @@ Related code lies together: a list's reader, watcher and rules share a folder, a
 ## Never touch the owner's data
 
 - A run gets its own `BETTERCLIPBOARD_DATA_DIR`: it then has its own history, pipe and shortcuts, and `--exit` ends only it.
-  `BETTERCLIPBOARD_HEADLESS` (debug builds) also keeps it off the screen, the clipboard and the keys.
+  `BETTERCLIPBOARD_HEADLESS` (debug builds, only through `dev/ui.ps1`) also keeps it off the clipboard and the keys.
 - `BETTERCLIPBOARD_SHAREX_DIR`, `_SCREENSHOTS_DIR`, `_NOTEPADPP_DIR`, `_PSREADLINE_DIR`, `_CLAUDE_DIR`, `_CODEX_DIR`,
   `_EVERYTHING_INSTANCE` and `_RUNMRU_KEY` point it at stand-ins for the other programs.
 - Tests use the clipboard only through `IsolatedClipboard`: a copy on the real one pushes an entry out of Windows' own history

@@ -1,5 +1,7 @@
 using System.Runtime.InteropServices;
 using BetterClipboard.Windows.Diagnostics;
+using Microsoft.UI;
+using Microsoft.UI.Windowing;
 
 namespace BetterClipboard.App.Interop;
 
@@ -13,6 +15,7 @@ internal static partial class WindowInterop
     private const int GWL_EXSTYLE = -20;
     private const int GWLP_HWNDPARENT = -8;
     private const long WS_EX_TOPMOST = 0x00000008;
+    private const long WS_EX_TOOLWINDOW = 0x00000080;
     private const long WS_EX_NOACTIVATE = 0x08000000;
     private const nint HWND_TOPMOST = -1;
     private const uint SWP_NOSIZE = 0x0001;
@@ -38,6 +41,21 @@ internal static partial class WindowInterop
         // Read again, because the call answers the value before, which can be 0 without an error.
         SetWindowLongPtr(hwnd, GWL_EXSTYLE, (nint)wanted);
         return (GetWindowLongPtr(hwnd, GWL_EXSTYLE) & WS_EX_NOACTIVATE) == (noActivate ? WS_EX_NOACTIVATE : 0);
+    }
+
+    /// <summary>Neither a taskbar button nor a place in Alt+Tab.</summary>
+    public static void HideFromTaskbar(AppWindow window)
+    {
+        try
+        {
+            window.IsShownInSwitchers = false;
+        }
+        catch (NotImplementedException)
+        {
+            // It asks Explorer, which may have crashed or not be this desktop's shell.
+            nint hwnd = Win32Interop.GetWindowFromWindowId(window.Id);
+            SetWindowLongPtr(hwnd, GWL_EXSTYLE, (nint)(GetWindowLongPtr(hwnd, GWL_EXSTYLE) | WS_EX_TOOLWINDOW));
+        }
     }
 
     /// <summary>Keeps a window above its owner, and off the screen with it.</summary>

@@ -43,7 +43,6 @@ internal static class Scenarios
         ["staying"] = StayingAsync,
         ["floating"] = FloatingAsync,
         ["beside-start"] = BesideStartAsync,
-        ["closing"] = ClosingAsync,
         ["closed-windows"] = ClosedWindowsAsync,
         ["reading"] = ReadingAsync,
         ["editing"] = EditingAsync,
@@ -69,6 +68,9 @@ internal static class Scenarios
         ["settings-ru"] = h => SettingsAsync(In("ru", h), "-ru"),
         ["settings-es"] = h => SettingsAsync(In("es", h), "-es"),
         ["settings-zh"] = h => SettingsAsync(In("zh-Hans", h), "-zh"),
+
+        // The last one: it ends the program.
+        ["closing"] = ClosingAsync,
     };
 
     private static Harness Light(Harness h)
@@ -100,13 +102,13 @@ internal static class Scenarios
         await h.ShotAsync("panel-several" + look);
 
         h.Type("garden");
-        await h.SettleAsync(700);
+        await h.SettleAsync(250);
         await h.ShotAsync("panel-search" + look);
         h.Type("zzz");
-        await h.SettleAsync(700);
+        await h.SettleAsync(250);
         await h.ShotAsync("panel-search-none" + look);
         h.Key(0x1B);
-        await h.SettleAsync(500);
+        await h.SettleAsync(200);
 
         await h.ShotMenuAsync("panel-menu" + look, () => h.Key(0x5D));
         await h.ShotMenuAsync("panel-more" + look, () => h.Key(0x79));
@@ -128,9 +130,9 @@ internal static class Scenarios
         await h.AddTextAsync("copied while the panel was away");
         await CheckAsync("right after a copy", "copied while");
         h.Panel.CloseByUser();
-        await h.SettleAsync(1000);
+        await h.SettleAsync(400);
         await h.AddTextAsync("copied long before");
-        await h.SettleAsync(1000);
+        await h.SettleAsync(400);
         await CheckAsync("a while after a copy", "copied long");
         h.Key(End, HotkeyModifiers.Control);
         await h.SettleAsync();
@@ -141,7 +143,7 @@ internal static class Scenarios
         async Task CheckAsync(string when, string? start = null)
         {
             var list = (await h.OpenPanelAsync()).View.List;
-            await h.SettleAsync(500);
+            await h.SettleAsync(200);
             double top = h.TopOf(list.Selected!);
             h.Log($"{when}: '{list.Selected!.Entry.Preview}' at {top:0}, item {list.Items.IndexOf(list.Selected)} of {list.Items.Count}");
             h.Check(Math.Abs(top) < 2, $"{when}: the selected item stands {top:0} below the top");
@@ -158,7 +160,7 @@ internal static class Scenarios
         }
 
         var list = (await h.OpenPanelAsync()).View.List;
-        await h.SettleAsync(500);
+        await h.SettleAsync(200);
         h.Check(Name(list.Selected) == "qrow 1", $"'{Name(list.Selected)}' is selected at the start");
         return list;
     }
@@ -178,11 +180,11 @@ internal static class Scenarios
         h.Key(Delete);
         h.Check(Rows(list) == "3 4 5 6 7 8 9" && Name(list.Selected) == "qrow 3", $"after two deletes: {Rows(list)}, '{Name(list.Selected)}' selected");
         await h.AddTextAsync("copied meanwhile");
-        await h.SettleAsync(500);
+        await h.SettleAsync(200);
         h.Check(Rows(list) == "3 4 5 6 7 8 9" && Name(list.Selected) == "qrow 3", $"after a copy: {Rows(list)}, '{Name(list.Selected)}' selected");
         h.Check(await StoredRowsAsync(h) == "1 2 3 4 5 6 7 8 9", "deleted before the time to undo was over");
         h.Key('Z', HotkeyModifiers.Control);
-        await h.SettleAsync(500);
+        await h.SettleAsync(200);
         h.Check(Rows(list) == "1 2 3 4 5 6 7 8 9" && Name(list.Selected) == "qrow 1", $"after undo: {Rows(list)}, '{Name(list.Selected)}' selected");
 
         h.Key(Down, HotkeyModifiers.Shift);
@@ -198,10 +200,10 @@ internal static class Scenarios
         long before = (await h.App.History.GetStatsAsync()).Count;
         h.Type("qrow");
         h.Key('D', HotkeyModifiers.Control | HotkeyModifiers.Shift);
-        await h.SettleAsync(700);
+        await h.SettleAsync(250);
         h.Check(Rows(list) == "3 4", $"left by Delete listed: {Rows(list)}");
         h.Panel.CloseByUser();
-        await h.SettleAsync(700);
+        await h.SettleAsync(250);
         h.Check(await StoredRowsAsync(h) == "3 4", $"stored after the panel closed: {await StoredRowsAsync(h)}");
         h.Check((await h.App.History.GetStatsAsync()).Count == before - 7, $"{before - (await h.App.History.GetStatsAsync()).Count} deleted, not 7");
     }
@@ -265,19 +267,19 @@ internal static class Scenarios
         await h.SettleAsync();
 
         h.Key('P', HotkeyModifiers.Control);
-        await h.SettleAsync(500);
+        await h.SettleAsync(200);
         h.Check(!list.Selected!.Entry.IsPinned, "Ctrl+P still pins");
         h.Key(MenuKey);
-        await h.SettleAsync(500);
+        await h.SettleAsync(200);
         string menu = h.MenuText();
         h.Check(menu.Contains("Paste Ctrl+Shift+V |") && menu.Contains("Pin Ctrl+K") && menu.Contains("| View |") && menu.Contains("Delete Delete"), "keys in the menu: " + menu);
         h.Check(h.Panel.HasKeyboard, "a menu opened by key cannot be walked by key");
         view.ClosePopups();
-        await h.SettleAsync(500);
+        await h.SettleAsync(200);
         h.Check(((string)ToolTipService.GetToolTip(Harness.Find<Button>(view, "ViewButton"))) == "View", "a key in the tip of View");
 
         h.Key('K', HotkeyModifiers.Control);
-        await h.SettleAsync(500);
+        await h.SettleAsync(200);
         h.Check(list.Items.First(item => Name(item) == "qrow 1").Entry.IsPinned, "Ctrl+K does not pin");
         h.Key(F5 + 1);
         await PastedAsync(Name(list.Items[1]), "the second key for item 1 to 9");
@@ -299,7 +301,7 @@ internal static class Scenarios
         h.Check(!view.OnKey(0xBF, HotkeyModifiers.None, repeat: false), "/ cannot be searched for");
 
         h.Key(0x79);
-        await h.SettleAsync(500);
+        await h.SettleAsync(200);
         menu = h.MenuText();
         h.Check(menu.Contains("Pause recording") && menu.Contains("Clear history…"), "More by key: " + menu);
         view.ClosePopups();
@@ -321,7 +323,7 @@ internal static class Scenarios
 
         async Task PastedAsync(string? wanted, string how)
         {
-            await h.SettleAsync(700);
+            await h.SettleAsync(250);
             string? written = h.TakeWritten();
             h.Check(written?.ReplaceLineEndings() == wanted?.ReplaceLineEndings(), $"{how}: '{written}' instead of '{wanted}'");
         }
@@ -333,7 +335,7 @@ internal static class Scenarios
         var list = await RowsAsync(h, 3);
         Headless.ClipboardIsHeld = true;
         h.Key(Enter);
-        await h.SettleAsync(700);
+        await h.SettleAsync(250);
         h.Check(h.Panel.IsOpen && h.Note()?.StartsWith("The clipboard did not take it", StringComparison.Ordinal) == true, $"a refused paste: open {h.Panel.IsOpen}, '{h.Note()}'");
         h.Check(Headless.KeysSent == 0, "Ctrl+V was sent although the clipboard was refused");
         await h.ShotAsync("trouble-paste");
@@ -348,7 +350,7 @@ internal static class Scenarios
         await h.SettleAsync();
         h.Check(h.Panel.IsOpen && h.Note()?.StartsWith("Could not open it", StringComparison.Ordinal) == true, $"a file that is gone: open {h.Panel.IsOpen}, '{h.Note()}'");
         h.Panel.CloseByUser();
-        await h.SettleAsync(500);
+        await h.SettleAsync(200);
 
         // The text of a picture can take seconds to read. By then the panel may be closed, or open for something else.
         await h.SeedPictureAsync();
@@ -362,7 +364,7 @@ internal static class Scenarios
         await h.SettleAsync();
         await h.OpenPanelAsync();
         reading.SetResult("words in the picture");
-        await h.SettleAsync(700);
+        await h.SettleAsync(250);
         h.Check(h.Panel.IsOpen && h.TakeWritten() is null, "text read for an earlier opening was pasted");
 
         h.Panel.CloseByUser();
@@ -370,12 +372,12 @@ internal static class Scenarios
         File.SetAttributes(settings, FileAttributes.ReadOnly);
         var window = await h.OpenSettingsAsync("History");
         Harness.Click(Harness.Find<ToggleSwitch>(window.View, "Pause recording"));
-        await h.SettleAsync(700);
+        await h.SettleAsync(250);
         h.Check(h.App.Settings.Current.IsCapturePaused && Harness.Find<InfoBar>(window.View, "Problem").IsOpen, "a failed save is not told");
         await h.ShotAsync("trouble-settings");
         File.SetAttributes(settings, FileAttributes.Normal);
         Harness.Click(Harness.Find<ToggleSwitch>(window.View, "Pause recording"));
-        await h.SettleAsync(700);
+        await h.SettleAsync(250);
         h.Check(!Harness.Member<InfoBar>(window.View, "Problem").IsOpen, "the message stays after a save that worked");
     }
 
@@ -385,7 +387,7 @@ internal static class Scenarios
         h.Set(s => s with { KeepPanelOpen = true });
         var list = await RowsAsync(h, 3);
         await Task.WhenAll(h.AddTextAsync("quick one"), h.AddTextAsync("quick two"), h.AddTextAsync("quick three"));
-        await h.SettleAsync(600);
+        await h.SettleAsync(250);
         h.Check(list.Items.Count(item => Name(item)!.StartsWith("quick ", StringComparison.Ordinal)) == 3, $"after three quick copies: {string.Join(", ", list.Items.Take(4).Select(Name))}");
         for (int i = 0; i < 6; i++)
         {
@@ -393,7 +395,7 @@ internal static class Scenarios
             await Task.Delay(60);
         }
 
-        await h.SettleAsync(600);
+        await h.SettleAsync(250);
         h.Check(Name(list.Items.First(item => !item.Entry.IsPinned)) == "later 5" && list.Items.Count(item => Name(item)!.StartsWith("later ", StringComparison.Ordinal)) == 6, $"after copies during loading: {string.Join(", ", list.Items.Take(7).Select(Name))}");
 
         h.App.TogglePause();
@@ -416,7 +418,7 @@ internal static class Scenarios
         await Harness.UntilAsync(() => Headless.KeysSent > 0);
         await h.SettleAsync();
         h.Panel.View.OnKey('1', HotkeyModifiers.Control, repeat: true);
-        await h.SettleAsync(700);
+        await h.SettleAsync(250);
         h.Check(Headless.KeysSent == once, $"a held Ctrl+1 sent {Headless.KeysSent} keys, one paste {once}");
         h.TakeWritten();
 
@@ -440,7 +442,7 @@ internal static class Scenarios
         await RowsAsync(h, 3);
         h.Panel.CloseByUser();
         await h.SettleAsync();
-        nint shell = Native.GetShellWindow();
+        nint shell = Native.OtherWindow;
         var (screen, scale) = MonitorLookup.FromWindow(shell);
         var start = new ScreenRect(screen.Left, screen.Top + 100, screen.Right - (int)(400 * scale), screen.Bottom);
         var over = ForegroundContext.ForWindow(shell) with { IsShellSurface = true, SearchBounds = start };
@@ -475,7 +477,7 @@ internal static class Scenarios
         var list = (await h.OpenPanelAsync()).View.List;
         long note = list.Selected!.Id;
         h.Key(F4);
-        await h.SettleAsync(700);
+        await h.SettleAsync(250);
         h.Check(!h.Panel.IsOpen, "the panel stays when an item floats");
         await h.App.History.DeleteAsync([note]);
         var floats = Harness.Member<List<Viewer.FloatWindow>>(h.App, "floats");
@@ -499,12 +501,12 @@ internal static class Scenarios
         await h.SeedPictureAsync();
         await h.OpenPanelAsync();
         h.Key(0x72);
-        await h.SettleAsync(700);
+        await h.SettleAsync(250);
         var picture = h.Panel.Viewer!.View;
         var scroller = Harness.Find<ScrollViewer>(picture, "PictureScroller");
         float before = scroller.ZoomFactor;
         Harness.Call(picture, "ZoomPicture", 1.25, null);
-        await h.SettleAsync(300);
+        await h.SettleAsync(150);
         h.Check(scroller.ZoomFactor > before && scroller.IsTabStop, $"zoom {before} then {scroller.ZoomFactor}");
         await h.ShotAsync("viewer-zoomed");
     }
@@ -533,8 +535,10 @@ internal static class Scenarios
             return;
         }
 
+        h.EndsProgram = true;
         await Task.Run(() => Native.SendClose(panel.Handle));
         await Task.Delay(TimeSpan.FromSeconds(10));
+        h.EndsProgram = false;
         h.Fail("the app went on for 10 s after another program closed it");
     }
 
@@ -589,7 +593,7 @@ internal static class Scenarios
         {
             h.Type(search);
             h.Key(0x72);
-            await h.SettleAsync(1200);
+            await h.SettleAsync(500);
             Native.PretendFocus(panel.Viewer!.Handle);
             await h.SettleAsync();
             var view = panel.Viewer.View;
@@ -612,14 +616,14 @@ internal static class Scenarios
             await h.ShotAsync(colored ? "reading-code" : "reading");
             panel.Viewer.CloseByUser();
             h.Key(Escape);
-            await h.SettleAsync(500);
+            await h.SettleAsync(200);
 
             async Task ChangeSizeAsync()
             {
                 foreach (double step in new[] { 0.1, 0.1, -0.1 })
                 {
                     Harness.Call(view, "ChangeTextSize", step);
-                    await h.SettleAsync(300);
+                    await h.SettleAsync(150);
                 }
             }
 
@@ -636,13 +640,13 @@ internal static class Scenarios
         }
 
         panel.OpenViewer(panel.View.List.Items.First(item => item.Entry.Preview.StartsWith("# A title", StringComparison.Ordinal)), edit: false);
-        await h.SettleAsync(700);
+        await h.SettleAsync(250);
         foreach (string look in new[] { nameof(TextBox), nameof(RichEditBox), nameof(TextBox) })
         {
             var focused = Focused(panel.Viewer!.View);
             h.Check(focused?.GetType().Name == look, $"with the formatted look switched, the keyboard is at {focused} instead of a {look}");
             Harness.Click(Harness.Find<ToggleButton>(panel.Viewer.View, "FormattedButton"));
-            await h.SettleAsync(500);
+            await h.SettleAsync(200);
         }
 
         // What WinUI does with a click on a tooltip or anything else that takes no keyboard.
@@ -671,7 +675,7 @@ internal static class Scenarios
         box.Text = "qrow 1 changed";
         await h.SettleAsync();
         Harness.Click(Harness.Find<Button>(h.Panel.Viewer!.View, "SaveButton"));
-        await h.SettleAsync(700);
+        await h.SettleAsync(250);
         h.Check(!h.Panel.Viewer.IsOpen && h.Panel.IsOpen, "saving did not go back to the panel");
         h.Check(Name(list.Selected) == "qrow 1 changed", $"'{Name(list.Selected)}' is selected after saving");
         h.Check(Rows(list) == "1 changed 2 3", $"after saving: {Rows(list)}");
@@ -687,16 +691,16 @@ internal static class Scenarios
         await h.ShotAsync("editor-draft");
 
         await h.App.History.DeleteAsync([item.Id]);
-        await h.SettleAsync(500);
+        await h.SettleAsync(200);
         await h.ShotAsync("editor-deleted");
         h.Panel.Viewer.CloseByUser();
-        await h.SettleAsync(700);
+        await h.SettleAsync(250);
         h.Check(await StoredRowsAsync(h) == "1 not saved 2 3", $"typed into a deleted item: {await StoredRowsAsync(h)}");
 
         async Task<TextBox> OpenAsync()
         {
             h.Panel.OpenViewer(item, edit: true);
-            await h.SettleAsync(500);
+            await h.SettleAsync(200);
             return Harness.Find<TextBox>(h.Panel.Viewer!.View, "Box");
         }
     }
@@ -709,16 +713,16 @@ internal static class Scenarios
         var window = await h.OpenSettingsAsync("History");
         var age = Harness.Find<ComboBox>(window.View, "Keep items for");
         age.SelectedItem = "30 days";
-        await h.SettleAsync(700);
+        await h.SettleAsync(250);
         await h.ShotAsync("settings-limit");
         Harness.Click(Harness.InPopup(window.View.XamlRoot, "Cancel"));
-        await h.SettleAsync(500);
+        await h.SettleAsync(200);
         h.Check(h.App.Settings.Current.RetentionDays == 0 && (string)age.SelectedItem == "Forever", $"after Cancel: {h.App.Settings.Current.RetentionDays} days, '{age.SelectedItem}'");
         h.Check(await StoredRowsAsync(h) == "new old", "Cancel deleted something");
         age.SelectedItem = "30 days";
-        await h.SettleAsync(700);
+        await h.SettleAsync(250);
         Harness.Click(Harness.InPopup(window.View.XamlRoot, "Delete"));
-        await h.SettleAsync(1000);
+        await h.SettleAsync(400);
         h.Check(h.App.Settings.Current.RetentionDays == 30 && await StoredRowsAsync(h) == "new", $"after Delete: {h.App.Settings.Current.RetentionDays} days, {await StoredRowsAsync(h)}");
 
         await h.OpenSettingsAsync("Privacy");
@@ -741,7 +745,7 @@ internal static class Scenarios
         var input = VisualTreeHelper.GetOpenPopupsForXamlRoot(view.XamlRoot).SelectMany(popup => Harness.Tree(popup.Child)).OfType<TextBox>().Single();
         input.Text = "Files for the garden";
         Harness.Click(Named("Save"));
-        await h.SettleAsync(500);
+        await h.SettleAsync(200);
         h.Check(view.List.Selected!.Entry.Title == "Files for the garden", $"the title is '{view.List.Selected.Entry.Title}'");
 
         await PanelBoxAsync("group", () => h.Key('G', HotkeyModifiers.Control), "New group…");
@@ -759,7 +763,7 @@ internal static class Scenarios
         await CancelAsync();
 
         await h.OpenSettingsAsync("Apps");
-        await h.SettleAsync(500);
+        await h.SettleAsync(200);
         Harness.Click(Harness.Find<DropDownButton>(settings, UiText.Translate("Choose a list")));
         await h.SettleAsync();
         await h.ShotAsync("box-stored-lists" + look);
@@ -794,7 +798,7 @@ internal static class Scenarios
         async Task CancelAsync()
         {
             Harness.Click(Named("Cancel"));
-            await h.SettleAsync(500);
+            await h.SettleAsync(200);
         }
     }
 
@@ -875,7 +879,7 @@ internal static class Scenarios
         var panel = await h.OpenPanelAsync();
         var items = panel.View.List.Items.Reverse().ToList();
         panel.OpenViewer(items[0], edit: false);
-        await h.SettleAsync(1000);
+        await h.SettleAsync(400);
         foreach (var item in items)
         {
             foreach (bool edit in new[] { false, true })
@@ -885,7 +889,7 @@ internal static class Scenarios
                 long shown = time.ElapsedMilliseconds;
                 await h.SettleAsync(1);
                 h.Log($"{item.Entry.SizeBytes / 2:N0} characters, {(edit ? "edit" : "view")}: open after {shown} ms, idle after {time.ElapsedMilliseconds} ms");
-                await h.SettleAsync(500);
+                await h.SettleAsync(200);
                 if (edit)
                 {
                     time.Restart();
@@ -919,12 +923,12 @@ internal static class Scenarios
 
         h.Type("limits");
         h.Key(0x72);
-        await h.SettleAsync(1200);
+        await h.SettleAsync(500);
         string found = Harness.Tree(panel.Viewer!.View).OfType<RichEditBox>().Single().Document.Selection.Text;
         h.Check(found == "limits", $"View does not show the match in colored text: '{found}'");
         panel.Viewer.CloseByUser();
         h.Key(Escape);
-        await h.SettleAsync(500);
+        await h.SettleAsync(200);
 
         panel.OpenViewer(panel.View.List.Items.First(i => i.Kind == ClipKind.Image), edit: false);
         await h.ShotAsync("viewer-picture" + look);
