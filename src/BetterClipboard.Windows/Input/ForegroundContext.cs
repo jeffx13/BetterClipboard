@@ -36,7 +36,7 @@ public sealed record ForegroundContext(nint TargetWindow, uint TargetProcessId, 
     /// <summary>Where Start or Search is, when one of them was in front: a paste goes into its search box.</summary>
     public ScreenRect? SearchBounds { get; init; }
 
-    /// <summary>No window to paste into: the tray's and the menus' way in.</summary>
+    /// <summary>No window to paste into.</summary>
     public static ForegroundContext CursorOnly() => ForWindow(0);
 
     /// <summary>A window to paste into, without its text cursor.</summary>
@@ -50,6 +50,30 @@ public sealed record ForegroundContext(nint TargetWindow, uint TargetProcessId, 
         }
 
         return new ForegroundContext(window, processId, null, new ScreenPoint(cursor.X, cursor.Y));
+    }
+
+    /// <summary>The window the user was in before they clicked the taskbar: the highest one but for those that float above all others.</summary>
+    public static ForegroundContext LastUsed()
+    {
+        nint window = GetTopWindow(0);
+        while (window != 0 && !IsAppWindow(window))
+        {
+            window = GetWindow(window, GW_HWNDNEXT);
+        }
+
+        return ForWindow(window);
+    }
+
+    private static bool IsAppWindow(nint window)
+    {
+        if (!IsWindowVisible(window) || IsIconic(window) || (GetWindowLongPtr(window, GWL_EXSTYLE) & (WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)) != 0
+            || (DwmGetWindowAttribute(window, DWMWA_CLOAKED, out int cloaked, sizeof(int)) >= 0 && cloaked != 0) || ShellSurfaces.IsShellWindow(window))
+        {
+            return false;
+        }
+
+        GetWindowThreadProcessId(window, out uint process);
+        return process != (uint)Environment.ProcessId && GetWindowRect(window, out var bounds) && bounds.Right > bounds.Left && bounds.Bottom > bounds.Top;
     }
 
     /// <summary>The window in front. Call it before the panel shows. Never waits for another app.</summary>

@@ -131,6 +131,27 @@ internal static partial class NativeMethods
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static partial bool IsWindowVisible(nint hWnd);
 
+    [LibraryImport("user32.dll")]
+    internal static partial nint GetTopWindow(nint hWnd);
+
+    internal const uint GW_HWNDNEXT = 2;
+
+    [LibraryImport("user32.dll")]
+    internal static partial nint GetWindow(nint hWnd, uint uCmd);
+
+    internal const int GWL_EXSTYLE = -20;
+    internal const long WS_EX_TOPMOST = 0x00000008;
+    internal const long WS_EX_TOOLWINDOW = 0x00000080;
+    internal const long WS_EX_NOACTIVATE = 0x08000000;
+
+    [LibraryImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
+    internal static partial nint GetWindowLongPtr(nint hWnd, int nIndex);
+
+    internal const uint DWMWA_CLOAKED = 14;
+
+    [LibraryImport("dwmapi.dll")]
+    internal static partial int DwmGetWindowAttribute(nint hwnd, uint dwAttribute, out int pvAttribute, int cbAttribute);
+
     [LibraryImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static partial bool GetWindowRect(nint hWnd, out RECT lpRect);

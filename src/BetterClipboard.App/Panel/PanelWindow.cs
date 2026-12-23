@@ -49,6 +49,8 @@ public sealed partial class PanelWindow : Window
     private bool finishing;
     private bool watchingLeave;
     private bool closing;
+    private bool hadKeys;
+    private long putAwayAt;
 
     public PanelWindow(AppController app)
     {
@@ -81,6 +83,9 @@ public sealed partial class PanelWindow : Window
     public nint Handle { get; }
 
     public bool IsOpen { get; private set; }
+
+    /// <summary>A click on the tray icon is a click outside the panel, too: that click must not open it again.</summary>
+    internal bool WasJustPutAway => !IsOpen && putAwayAt != 0 && Stopwatch.GetElapsedTime(putAwayAt) < TimeSpan.FromMilliseconds(500);
 
     /// <summary>Grows with every opening, so that what was asked for in one is not done in the next.</summary>
     internal int TimesOpened { get; private set; }
@@ -132,6 +137,7 @@ public sealed partial class PanelWindow : Window
 
                 TakeKeysFrom(context);
                 BecomeActiveUnlessAppKeepsIt();
+                ComeToThisDesktop();
                 view.AfterOpening();
                 return;
             }
@@ -173,14 +179,7 @@ public sealed partial class PanelWindow : Window
             }
 
             WindowInterop.SetCloaked(Handle, false);
-            if (WindowInterop.IsCloaked(Handle))
-            {
-                // Windows cloaks a window of another virtual desktop. Shown anew, it comes to this one.
-                AppWindow.Hide();
-                AppWindow.Show(HasKeyboard);
-                BecomeActiveUnlessAppKeepsIt();
-            }
-
+            ComeToThisDesktop();
             FollowForeground();
             view.AfterOpening();
         }
@@ -190,11 +189,23 @@ public sealed partial class PanelWindow : Window
         }
     }
 
+    private void ComeToThisDesktop()
+    {
+        if (WindowInterop.IsCloaked(Handle))
+        {
+            // Windows cloaks a window of another virtual desktop. Shown anew, it comes to this one.
+            AppWindow.Hide();
+            AppWindow.Show(HasKeyboard);
+            BecomeActiveUnlessAppKeepsIt();
+        }
+    }
+
     public void CloseByUser() => PutAway(app.PasteTarget?.TargetWindow ?? 0);
 
     /// <summary>Leaves the screen for a paste. A pinned panel stays, and gives the keys back.</summary>
     public void StepAside()
     {
+        hadKeys = HasKeys;
         if (StaysOpen)
         {
             StopTakingKeys();
@@ -207,18 +218,22 @@ public sealed partial class PanelWindow : Window
 
     public void FinishStepAside() => FinishPuttingAway();
 
-    /// <summary>Comes back when the paste did not happen.</summary>
+    /// <summary>Comes back when the paste did not happen, with the keys if it had them: Enter tries again.</summary>
     public void StepBack()
     {
-        if (IsOpen || closing || app.PasteTarget is not { } context)
+        if (closing || (IsOpen && !hadKeys) || app.PasteTarget is not { } context)
         {
             return;
         }
 
-        opening++;
-        IsOpen = true;
-        finishing = false;
-        app.NotePanelOpen(true);
+        if (!IsOpen)
+        {
+            opening++;
+            IsOpen = true;
+            finishing = false;
+            app.NotePanelOpen(true);
+        }
+
         TakeKeysFrom(context);
         BecomeActiveUnlessAppKeepsIt();
         WindowInterop.SetCloaked(Handle, false);
@@ -451,6 +466,7 @@ public sealed partial class PanelWindow : Window
         opening++;
         IsOpen = false;
         finishing = true;
+        putAwayAt = Stopwatch.GetTimestamp();
         StopTakingKeys();
         keepsAppActive = false;
         viewer?.PutAway();

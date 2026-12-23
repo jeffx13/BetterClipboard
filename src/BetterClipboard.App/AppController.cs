@@ -9,6 +9,7 @@ using BetterClipboard.Core;
 using BetterClipboard.Core.Diagnostics;
 using BetterClipboard.Core.Input;
 using BetterClipboard.Core.Localization;
+using BetterClipboard.Core.Model;
 using BetterClipboard.Core.Presentation;
 using BetterClipboard.Core.Security;
 using BetterClipboard.Core.Services;
@@ -21,6 +22,7 @@ using BetterClipboard.Windows.Import;
 using BetterClipboard.Windows.Input;
 using BetterClipboard.Windows.Security;
 using BetterClipboard.Windows.Shell;
+using Microsoft.Data.Sqlite;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
@@ -43,6 +45,7 @@ public sealed partial class AppController
     private readonly List<FloatWindow> floats = [];
     private ClipHistoryService? history;
     private bool historyIsNew;
+    private bool toldNotKept;
     private WindowsHistoryImporter? importer;
     private ClipboardMonitor? monitor;
     private TrimWriteBack? trimWriteBack;
@@ -319,6 +322,30 @@ public sealed partial class AppController
         }
     }
 
+    private void OnTrayClicked()
+    {
+        if (panel is { IsOpen: true } open)
+        {
+            open.CloseByUser();
+        }
+        else if (panel?.WasJustPutAway != true)
+        {
+            OpenFromTray();
+        }
+    }
+
+    /// <summary>The panel pastes into the window the user came from, as when it opens by its shortcut.</summary>
+    private void OpenFromTray()
+    {
+        var last = ForegroundContext.LastUsed();
+        if (last.TargetWindow != 0)
+        {
+            ForegroundHelper.Activate(last.TargetWindow);
+        }
+
+        ShowFlyout(last);
+    }
+
     private void StartHistory()
     {
         history = new ClipHistoryService(OpenStore(), pictures, () => rules) { FileRecycler = new ShellFileRecycler() };
@@ -329,9 +356,9 @@ public sealed partial class AppController
         });
         history.GroupsChanged += (_, _) => ui.TryEnqueueGuarded(() => GroupsChanged?.Invoke(this, EventArgs.Empty));
         history.ForgottenChanged += (_, _) => ui.TryEnqueueGuarded(() => ForgottenChanged?.Invoke(this, EventArgs.Empty));
-        history.RecyclingFailed += (_, files) => ui.TryEnqueueGuarded(() => panel?.Notify(ScreenshotFilesText.NotMoved(files)));
+        history.RecyclingFailed += (_, files) => ui.TryEnqueueGuarded(() => Tell(ScreenshotFilesText.NotMoved(files)));
         history.BudgetWarning += (_, warning) => ui.TryEnqueueGuarded(() =>
-            tray?.ShowNotification(HistoryLimitsText.NotificationTitle(warning), HistoryLimitsText.NotificationText(warning),
+            Notify(HistoryLimitsText.NotificationTitle(warning), HistoryLimitsText.NotificationText(warning),
                 () => ui.TryEnqueueGuarded(() => ShowSettings(SettingsWindow.HistoryPage))));
         history.Start();
         appliedRetention = rules.Retention;
@@ -373,7 +400,14 @@ public sealed partial class AppController
                 MaxItemBytes = rules.MaxItemBytes,
             },
             new SourceAppResolver());
-        monitor.Captured += (_, capture) => _ = History.AddAsync(capture);
+        monitor.Captured += (_, capture) => _ = RecordAsync(capture);
+        monitor.TooLarge += (_, _) => ui.TryEnqueueGuarded(() =>
+        {
+            if (!Settings.Current.IsCapturePaused)
+            {
+                Notify(UiText.Translate("This copy is too large to keep"), UiText.Translate("Copies of up to 1 GB are kept. It is still on the clipboard."));
+            }
+        });
         trimWriteBack = new TrimWriteBack(History, monitor);
 
         // Asked before the first copy is seen, which moves it on.
@@ -387,10 +421,54 @@ public sealed partial class AppController
         }
     }
 
+    /// <summary>A copy that cannot be kept must not get lost in silence. Until copies are kept again, once is enough.</summary>
+    private async Task RecordAsync(ClipCapture capture)
+    {
+        try
+        {
+            await History.AddAsync(capture);
+            toldNotKept = false;
+        }
+        catch (Exception ex) when (!IsExiting)
+        {
+            AppLog.Error("A copy could not be kept.", ex);
+            string reason = ex is SqliteException { SqliteErrorCode: SQLitePCL.raw.SQLITE_FULL }
+                ? UiText.Translate("The disk with the history is full. Once there is room, copies are kept again.")
+                : UiText.Format($"The history could not be written: {ex.Message}");
+            ui.TryEnqueueGuarded(() =>
+            {
+                if (!toldNotKept)
+                {
+                    toldNotKept = true;
+                    Notify(UiText.Translate("Copies are not being kept"), reason);
+                }
+            });
+        }
+    }
+
+    /// <summary>Says something in the panel, or once that is gone, as a notification.</summary>
+    internal void Tell(string text)
+    {
+        if (panel is { IsOpen: true } open)
+        {
+            open.Notify(text);
+        }
+        else
+        {
+            Notify("BetterClipboard", text);
+        }
+    }
+
+    private void Notify(string title, string text, Action? clicked = null)
+    {
+        Headless.Notified = $"{title}: {text}";
+        tray?.ShowNotification(title, text, clicked);
+    }
+
     private void StartTrayIcon()
     {
         tray = new TrayIcon(IconPath, TrayTooltip);
-        tray.Invoked += (_, _) => ui.TryEnqueueGuarded(() => ShowFlyout(ForegroundContext.CursorOnly()));
+        tray.Invoked += (_, _) => ui.TryEnqueueGuarded(OnTrayClicked);
         tray.MenuProvider = BuildTrayMenu;
         tray.CloseRequested += (_, _) =>
         {
@@ -415,7 +493,7 @@ public sealed partial class AppController
     {
         List<TrayMenuItem> items =
         [
-            Item(UiText.Format($"Open clipboard\t{Settings.Current.OpenHotkey}"), () => ShowFlyout(ForegroundContext.CursorOnly())),
+            Item(UiText.Format($"Open clipboard\t{Settings.Current.OpenHotkey}"), OpenFromTray),
             Item(UiText.Translate("Settings…"), () => ShowSettings()),
             TrayMenuItem.Separator,
             Item(UiText.Translate("Pause recording"), TogglePause) with { IsChecked = Settings.Current.IsCapturePaused },

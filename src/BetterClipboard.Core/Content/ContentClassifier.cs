@@ -54,7 +54,10 @@ public static class ContentClassifier
         var textFormat = capture.Find(ClipFormatNames.UnicodeText);
         var text = textFormat is null ? null : UnicodeTextCodec.Decode(textFormat.Data);
         bool hasRich = capture.Find(ClipFormatNames.Html) is not null || capture.Find(ClipFormatNames.Rtf) is not null;
-        if (!string.IsNullOrEmpty(text))
+        var image = FindPrimaryImage(capture);
+
+        // Office and browsers add a blank text to some pictures.
+        if (!string.IsNullOrEmpty(text) && (image is null || !string.IsNullOrWhiteSpace(text)))
         {
             var kind = LinkDetector.TryGetLink(text, out _) ? ClipKind.Link
                 : ColorLiteral.TryParse(text, out _) ? ClipKind.Color
@@ -73,7 +76,6 @@ public static class ContentClassifier
                 pathCount);
         }
 
-        var image = FindPrimaryImage(capture);
         if (image is not null)
         {
             return new ClassifiedClip(ClipKind.Image, DescribeImage(null, null), string.Empty, ContentHasher.ForImage(image.Data), null, []);
@@ -88,14 +90,7 @@ public static class ContentClassifier
         return null;
     }
 
-    /// <summary>Office and browsers add a picture of some copies: one with a blank text is still worth keeping.</summary>
-    public static bool IsWhitespaceOnly(ClassifiedClip classified, ClipCapture capture)
-    {
-        return classified.Kind is ClipKind.Text or ClipKind.RichText
-            && classified.PlainText is { Length: > 0 } text
-            && string.IsNullOrWhiteSpace(text)
-            && FindPrimaryImage(capture) is null;
-    }
+    public static bool IsWhitespaceOnly(ClassifiedClip classified) => classified.PlainText is { Length: > 0 } text && string.IsNullOrWhiteSpace(text);
 
     /// <summary>In the order of <c>FindPrimaryImage</c>, so that the DIB beside a PNG is never read.</summary>
     public static IReadOnlyList<string> PrimaryImageFormats { get; } =

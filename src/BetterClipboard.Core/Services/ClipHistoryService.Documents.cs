@@ -57,7 +57,7 @@ public sealed partial class ClipHistoryService
         var capture = document.Capture;
         if ((rules.IsPaused && !isImport) || rules.IsIgnored(capture.Source) || capture.TotalBytes > rules.MaxItemBytes
             || ContentClassifier.Classify(capture) is not { PlainText: not null } classified
-            || ContentClassifier.IsWhitespaceOnly(classified, capture)
+            || ContentClassifier.IsWhitespaceOnly(classified)
             || IsForgotten(classified, capture))
         {
             // The document keeps the text last stored; the next one is compared with that.

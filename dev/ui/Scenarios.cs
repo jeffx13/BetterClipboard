@@ -367,7 +367,27 @@ internal static class Scenarios
         h.Key(Down, HotkeyModifiers.Shift);
         string second = Name(list.Selected)!;
         h.Key(Enter);
-        await PastedAsync($"{first}\r\n{second}", "two items");
+        await PastedAsync($"{second}\r\n{first}", "two items, the one copied first on top");
+
+        // Pictures and files go in as files, and a text among them leaves the pictures out.
+        await h.SeedPictureAsync();
+        await h.App.History.AddAsync(new ClipCapture { Formats = ReplayFormats.ForFiles([@"C:\Garden\map.pdf", @"C:\Garden\gate.jpg"], plainTextOnly: false) });
+        await h.OpenPanelAsync();
+        h.Key(Down, HotkeyModifiers.Shift);
+        h.Key(Enter);
+        await Harness.UntilAsync(() => Headless.KeysSent > 0);
+        await h.SettleAsync();
+        var files = DropFilesCodec.Decode(Headless.Written!.Single(format => format.Name == ClipFormatNames.HDrop).Data);
+        h.Check(files is [var png, @"C:\Garden\map.pdf", @"C:\Garden\gate.jpg"] && File.Exists(png), $"a picture and files: {string.Join(", ", files)}");
+        h.TakeWritten();
+
+        await h.AddTextAsync("beside a picture");
+        await h.OpenPanelAsync();
+        h.Key(Down, HotkeyModifiers.Shift);
+        h.Key(Down, HotkeyModifiers.Shift);
+        h.Key(Enter);
+        await PastedAsync("C:\\Garden\\map.pdf\r\nC:\\Garden\\gate.jpg\r\nbeside a picture", "texts and a picture");
+        h.Check(Headless.Notified?.EndsWith("Texts only: 1 picture was left out", StringComparison.Ordinal) == true, $"told: '{Headless.Notified}'");
 
         h.Set(s => s with { KeepPanelOpen = true });
         await h.OpenPanelAsync();
@@ -375,6 +395,12 @@ internal static class Scenarios
         h.Key(Enter);
         await PastedAsync(kept, "a pinned panel");
         h.Check(h.Panel.IsOpen, "the pinned panel closed after a paste");
+
+        // With only a copy nothing else shows that something happened.
+        await h.OpenPanelAsync();
+        h.Key('C', HotkeyModifiers.Control);
+        await h.SettleAsync(200);
+        h.Check(h.Notes() == "Copied" && h.TakeWritten() is not null, $"copied from a pinned panel: '{h.Notes()}'");
 
         async Task PastedAsync(string wanted, string how)
         {
@@ -488,6 +514,41 @@ internal static class Scenarios
         h.Check(h.Panel.IsOpen && h.Notes().StartsWith("Could not open it", StringComparison.Ordinal), $"a file that is gone: open {h.Panel.IsOpen}, '{h.Notes()}'");
         h.Panel.CloseByUser();
         await h.SettleAsync(200);
+
+        // A pinned panel has the keys again, so that Enter tries once more and does not go into the document.
+        h.Set(s => s with { KeepPanelOpen = true });
+        await h.OpenPanelAsync();
+        Headless.ClipboardIsHeld = true;
+        h.Key(Enter);
+        await h.SettleAsync(250);
+        h.Check(h.Panel.HasKeys, "after a refused paste the pinned panel has no keys");
+        Headless.ClipboardIsHeld = false;
+        h.Panel.CloseByUser();
+
+        // The click on the tray icon that takes the panel away must not open it again.
+        Harness.Call(h.App, "OnTrayClicked");
+        await h.SettleAsync();
+        h.Check(!h.Panel.IsOpen, "the click on the tray icon opened the panel again");
+        await Task.Delay(500);
+        Harness.Call(h.App, "OnTrayClicked");
+        await h.SettleAsync();
+        h.Check(h.Panel.IsOpen, "a click on the tray icon does not open the panel");
+
+        // Read for one window, the text of a picture is not typed into another.
+        await h.SeedPictureAsync();
+        await h.OpenPanelAsync();
+        var slow = new TaskCompletionSource<string>();
+        h.App.History.PictureReader = (_, _) => slow.Task;
+        h.Key('T', HotkeyModifiers.Control);
+        await h.SettleAsync();
+        h.App.PasteTarget = ForegroundContext.ForWindow(h.Panel.Handle);
+        slow.SetResult("read late");
+        await Harness.UntilAsync(() => Headless.Written is not null);
+        await h.SettleAsync(200);
+        h.Check(Headless.KeysSent == 0 && h.TakeWritten() == "read late" && h.Notes().StartsWith("The picture's text is on the clipboard", StringComparison.Ordinal), $"in another window by then: {Headless.KeysSent} keys, '{h.Notes()}'");
+        h.Set(s => s with { KeepPanelOpen = false });
+        h.Panel.CloseByUser();
+        await h.App.History.ClearAsync(includePinned: true);
 
         // The text of a picture can take seconds to read. By then the panel may be closed, or open for something else.
         await h.SeedPictureAsync();

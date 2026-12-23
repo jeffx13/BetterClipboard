@@ -358,7 +358,7 @@ public sealed partial class PanelView : UserControl
 
     private void OnHistoryChanged(object? sender, ClipChangedEventArgs change)
     {
-        List.NoteHistoryChange(change, atNewest: !window.HasKeys && !List.HasSeveralSelected && ShowsNewest);
+        List.NoteHistoryChange(change, atNewest: !window.HasKeys && !HasOpenPopup && !List.HasSeveralSelected && ShowsNewest);
         UpdatePlaceholder();
     }
 
@@ -654,7 +654,7 @@ public sealed partial class PanelView : UserControl
         EndUndo();
         if (!await List.CommitDeletesAsync())
         {
-            Notify(UiText.Translate("The item could not be deleted. Try again."));
+            app.Tell(UiText.Translate("The item could not be deleted. Try again."));
             _ = List.RefreshAsync();
         }
     }

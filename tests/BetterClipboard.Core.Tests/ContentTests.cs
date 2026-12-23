@@ -211,8 +211,9 @@ public sealed class ContentTests
             formats.Add(new ClipFormatData(ClipFormatNames.Png, [1, 2, 3, 4]));
         }
 
-        var capture = new ClipCapture { Formats = formats, CapturedAtUtc = TestData.Now };
-        Assert.Equal(expected, ContentClassifier.IsWhitespaceOnly(ContentClassifier.Classify(capture)!, capture));
+        var classified = ContentClassifier.Classify(new ClipCapture { Formats = formats, CapturedAtUtc = TestData.Now })!;
+        Assert.Equal(expected, ContentClassifier.IsWhitespaceOnly(classified));
+        Assert.Equal(withPicture, classified.Kind == ClipKind.Image);
     }
 
     public static TheoryData<string, bool, bool, bool> WhitespaceCases => new()
@@ -234,12 +235,11 @@ public sealed class ContentTests
     [Fact]
     public void IsWhitespaceOnly_NotForOtherKinds()
     {
-        var picture = TestData.Image(3);
-        Assert.False(ContentClassifier.IsWhitespaceOnly(ContentClassifier.Classify(picture)!, picture));
-        var files = TestData.Files(@"C:\a b\c.txt");
-        Assert.False(ContentClassifier.IsWhitespaceOnly(ContentClassifier.Classify(files)!, files));
         var richOnly = new ClipCapture { Formats = [new ClipFormatData(ClipFormatNames.Html, Encoding.UTF8.GetBytes("<p> </p>"))] };
-        Assert.False(ContentClassifier.IsWhitespaceOnly(ContentClassifier.Classify(richOnly)!, richOnly));
+        foreach (var capture in new[] { TestData.Image(3), TestData.Files(@"C:\a b\c.txt"), richOnly })
+        {
+            Assert.False(ContentClassifier.IsWhitespaceOnly(ContentClassifier.Classify(capture)!));
+        }
     }
 
     [Fact]

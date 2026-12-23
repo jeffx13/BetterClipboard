@@ -1,3 +1,5 @@
+using BetterClipboard.Core.Services;
+
 namespace BetterClipboard.Windows.Clipboard;
 
 public sealed record CaptureOptions
@@ -12,5 +14,5 @@ public sealed record CaptureOptions
     public bool CaptureFiles { get; init; } = true;
 
     /// <summary>A larger format is left out before it is copied from the other program's memory.</summary>
-    public long MaxItemBytes { get; init; } = 64L * 1024 * 1024;
+    public long MaxItemBytes { get; init; } = CaptureRules.LargestItem;
 }

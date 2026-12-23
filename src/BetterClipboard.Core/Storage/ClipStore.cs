@@ -237,11 +237,12 @@ public sealed partial class ClipStore : IDisposable
             ("$pinned", pinned), ("$now", now), ("$id", id)) > 0;
     }
 
-    /// <summary>Counts a use and moves the entry to the top.</summary>
-    public bool Touch(long id, DateTimeOffset now)
+    /// <summary>Counts a use and moves the entry to the top. One that stays in its place still counts as young for the age limit.</summary>
+    public bool Touch(long id, DateTimeOffset now, bool toTop = true)
     {
         using var connection = Open();
-        return connection.Run("UPDATE clips SET last_used_utc = max(last_used_utc, $now), use_count = use_count + 1 WHERE id = $id;", ("$now", now), ("$id", id)) > 0;
+        string moment = toTop ? "last_used_utc = max(last_used_utc, $now)" : "retain_from_utc = $now";
+        return connection.Run($"UPDATE clips SET {moment}, use_count = use_count + 1 WHERE id = $id;", ("$now", now), ("$id", id)) > 0;
     }
 
     /// <summary>Gives the entry a title of the user's, or takes it away.</summary>

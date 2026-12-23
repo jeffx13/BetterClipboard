@@ -5,7 +5,8 @@ using static BetterClipboard.Windows.Interop.NativeMethods;
 
 namespace BetterClipboard.Windows.Clipboard;
 
-internal sealed record ClipboardReadResult(IReadOnlyList<ClipFormatData> Formats, bool ExcludedByProducer, bool PlainTextOnly = false);
+/// <param name="TooLarge">Its text, files or picture did not fit, and nothing else in it is worth keeping.</param>
+internal sealed record ClipboardReadResult(IReadOnlyList<ClipFormatData> Formats, bool ExcludedByProducer, bool PlainTextOnly = false, bool TooLarge = false);
 
 /// <summary>Copies the clipboard's content. The clipboard must be open and stays open; other programs cannot copy meanwhile.</summary>
 internal static class ClipboardReader
@@ -49,11 +50,12 @@ internal static class ClipboardReader
 
         var chosen = new List<(int Order, ClipFormatData Data)>();
         long budget = options.MaxItemBytes;
+        bool leftOut = false;
 
         // Pass 1: portable formats, in priority order (text first — it is what most pastes use).
         foreach (var (order, format) in Prioritized(available, hasHDrop, dibFlavor, options))
         {
-            if (TryCopy(format.Id, format.Name, ref budget) is { } data)
+            if (TryCopy(format.Id, format.Name, ref budget, ref leftOut) is { } data)
             {
                 chosen.Add((order, data));
             }
@@ -75,7 +77,8 @@ internal static class ClipboardReader
                     continue;
                 }
 
-                if (TryCopy(id, name, ref budget) is { } data)
+                bool ignored = false;
+                if (TryCopy(id, name, ref budget, ref ignored) is { } data)
                 {
                     chosen.Add((i, data));
                 }
@@ -83,7 +86,8 @@ internal static class ClipboardReader
         }
 
         var formats = chosen.OrderBy(c => c.Order).Select(c => c.Data).ToList();
-        return new ClipboardReadResult(formats, ExcludedByProducer: false, plainTextOnly);
+        bool tooLarge = leftOut && !formats.Exists(format => format.Name is ClipFormatNames.UnicodeText or ClipFormatNames.HDrop || ClipFormatNames.IsImage(format.Name));
+        return new ClipboardReadResult(tooLarge ? [] : formats, ExcludedByProducer: false, plainTextOnly, tooLarge);
     }
 
     private static bool IsExcludedByProducer()
@@ -143,7 +147,7 @@ internal static class ClipboardReader
             or ClipFormatNames.PngMime or ClipFormatNames.PreferredDropEffect;
 
     /// <returns>Null when there is nothing to copy or it is too large.</returns>
-    private static ClipFormatData? TryCopy(uint id, string name, ref long budget)
+    private static ClipFormatData? TryCopy(uint id, string name, ref long budget, ref bool leftOut)
     {
         // GetClipboardData renders delayed formats synchronously in the producer; 0 means it declined.
         nint handle = GetClipboardData(id);
@@ -152,6 +156,7 @@ internal static class ClipboardReader
             return null;
         }
 
+        leftOut |= (long)GlobalSize(handle) > budget;
         var bytes = CopyHandle(handle, budget);
         if (bytes is null || bytes.Length == 0)
         {

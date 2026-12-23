@@ -52,9 +52,9 @@ public sealed partial class AppController
             }
 
             var problem = await DeliverAsync(formats, paste, timeline);
-            if (problem is null && Settings.Current.MoveToTopOnPaste)
+            if (problem is null)
             {
-                _ = History.MarkUsedAsync(entry.Id);
+                _ = History.MarkUsedAsync(entry.Id, Settings.Current.MoveToTopOnPaste);
             }
 
             return problem;
@@ -96,6 +96,10 @@ public sealed partial class AppController
             return problem;
         });
 
+    /// <summary>Pastes or copies several files at once.</summary>
+    public async Task<string?> PasteFilesAsync(IReadOnlyList<string> paths, bool paste) =>
+        await GuardAsync(() => DeliverAsync(ClipEdits.FileFormats(paths), paste, timeline: null));
+
     /// <summary>Puts formats on the clipboard and leaves the windows as they are.</summary>
     public async Task<string?> CopyAsync(IReadOnlyList<ClipFormatData> formats) =>
         await GuardAsync(async () =>
@@ -106,9 +110,9 @@ public sealed partial class AppController
 
     /// <summary>Keeps an item of another app's list in the history.</summary>
     public async Task<ClipEntry?> KeepAsync(OutsideItem item, bool pin) =>
-        await StoreAsync(item, await item.FormatsAsync(History, plainText: false), pin);
+        await StoreAsync(item, await item.FormatsAsync(History, plainText: false), pin, byUser: true);
 
-    private async Task<ClipEntry?> StoreAsync(OutsideItem item, IReadOnlyList<ClipFormatData> formats, bool pin)
+    private async Task<ClipEntry?> StoreAsync(OutsideItem item, IReadOnlyList<ClipFormatData> formats, bool pin, bool byUser = false)
     {
         try
         {
@@ -119,6 +123,7 @@ public sealed partial class AppController
                 Origin = item.Entry.Origin,
                 Source = item.Source,
                 Pin = pin,
+                IsKept = byUser,
             });
         }
         catch (Exception ex)
@@ -216,7 +221,7 @@ public sealed partial class AppController
 
         if (outcome is { } way && way != PasteOutcome.Pasted && (way != PasteOutcome.TargetElevated || toldAboutAdministrator.Add(target)))
         {
-            tray?.ShowNotification(
+            Notify(
                 UiText.Translate("Copied: press Ctrl+V to paste"),
                 way == PasteOutcome.TargetElevated
                     ? UiText.Translate("That window runs as administrator, and Windows does not let BetterClipboard type into it. The item is on the clipboard.")

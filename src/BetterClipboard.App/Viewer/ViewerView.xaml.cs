@@ -852,7 +852,9 @@ public sealed partial class ViewerView : UserControl
     {
         const VirtualKey Plus = (VirtualKey)187;
         const VirtualKey Minus = (VirtualKey)189;
-        bool control = IsDown(VirtualKey.Control);
+
+        // AltGr counts as Ctrl+Alt and types characters: AltGr+S is a letter in Polish.
+        bool control = IsDown(VirtualKey.Control) && !IsDown(VirtualKey.Menu);
         e.Handled = true;
         switch (e.Key)
         {

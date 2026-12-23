@@ -67,27 +67,7 @@ public sealed class CmdHistorySource : IAsyncDisposable
         {
             await timer.DisposeAsync();
             timer = null;
-            await gate.WaitAsync();
-            try
-            {
-                kept = [];
-                lastReads.Clear();
-                openWindowCommands = [];
-                await history.SetStateValueAsync(CmdHistory.KeptStateName, string.Empty);
-
-                // The reader's memory goes too: on again, open windows are read as new ones, as on a first activation.
-                await history.SetStateValueAsync(CmdHistory.WindowsStateName, string.Empty);
-                savedWindows = string.Empty;
-                AppLog.Info("Cmd tab switched off; the kept Command Prompt commands were deleted.");
-            }
-            catch (Exception ex) when (ex is InvalidOperationException or Microsoft.Data.Sqlite.SqliteException)
-            {
-                AppLog.Warn($"Deleting the kept Command Prompt commands failed ({ex.GetType().Name}).");
-            }
-            finally
-            {
-                gate.Release();
-            }
+            AppLog.Info("Cmd tab switched off; the kept Command Prompt commands stay.");
         }
 
         StatusChanged?.Invoke(this, EventArgs.Empty);

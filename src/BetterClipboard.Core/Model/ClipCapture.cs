@@ -25,6 +25,9 @@ public sealed class ClipCapture
     /// <summary>Only ever adds a pin: an import cannot unpin.</summary>
     public bool Pin { get; init; }
 
+    /// <summary>The user asked to keep this very item, by a pin, a group or a title: a pause and what is not recorded do not count then.</summary>
+    public bool IsKept { get; init; }
+
     /// <summary>Brought over from what Windows remembers of earlier times, not something that happens now.</summary>
     public bool IsImport => Origin is ClipOrigin.WindowsHistory or ClipOrigin.WindowsPinned or ClipOrigin.RunDialogHistory;
 
@@ -37,6 +40,7 @@ public sealed class ClipCapture
         SourceTitle = SourceTitle,
         File = File,
         Pin = Pin,
+        IsKept = IsKept,
         PlainTextOnly = PlainTextOnly,
         ClipboardSequence = ClipboardSequence,
     };

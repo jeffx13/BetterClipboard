@@ -197,8 +197,8 @@ public sealed partial class PanelView
             AutomationProperties.SetName(label, label.Text.Replace('\n', ' '));
         }
 
-        Action(UiText.Translate("Copy path"), "\uE62F", async path => Report(await app.CopyAsync(Core.Editing.ClipEdits.TextFormats(path))));
-        Action(UiText.Translate("Copy image as a file"), "\uE8A5", async path => Report(await app.CopyAsync(ReplayFormats.ForFiles([path], plainTextOnly: false))));
+        Action(UiText.Translate("Copy path"), "\uE62F", async path => Report(await app.CopyAsync(Core.Editing.ClipEdits.TextFormats(path)), copied: true));
+        Action(UiText.Translate("Copy image as a file"), "\uE8A5", async path => Report(await app.CopyAsync(ReplayFormats.ForFiles([path], plainTextOnly: false)), copied: true));
         Action(UiText.Translate("Open file"), "\uE8E5", OpenAsync);
         Action(UiText.Translate("Open folder"), "\uE838", ShowInExplorerAsync);
         return menu;

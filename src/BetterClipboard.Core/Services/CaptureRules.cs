@@ -1,3 +1,4 @@
+using BetterClipboard.Core.Content;
 using BetterClipboard.Core.Model;
 using BetterClipboard.Core.Settings;
 using BetterClipboard.Core.Storage;
@@ -15,7 +16,10 @@ public sealed record CaptureRules
 
     public bool TrimCopiedText { get; init; }
 
-    public long MaxItemBytes { get; init; } = 64L * 1024 * 1024;
+    /// <summary>1 GB: SQLite takes no more in one row.</summary>
+    public const long LargestItem = 999_000_000;
+
+    public long MaxItemBytes { get; init; } = LargestItem;
 
     public IReadOnlySet<string> IgnoredProcessNames { get; init; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -36,6 +40,15 @@ public sealed record CaptureRules
             Retention = RetentionPolicy.From(settings.RetentionDays, settings.MaxTotalSizeMB),
         };
     }
+
+    /// <summary>A picture copied in a browser comes with markup but no text: without pictures, nothing of it is left to keep.</summary>
+    public bool Records(ClassifiedClip classified) => classified.Kind switch
+    {
+        ClipKind.Image => CaptureImages,
+        ClipKind.Files => CaptureFiles,
+        ClipKind.RichText => CaptureImages || classified.PlainText is not null,
+        _ => true,
+    };
 
     public bool IsIgnored(SourceAppInfo? source) =>
         source is not null && IgnoredProcessNames.Contains(NormalizeProcessName(source.ProcessName));

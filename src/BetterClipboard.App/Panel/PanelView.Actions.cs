@@ -107,11 +107,16 @@ public sealed partial class PanelView
         }
     }
 
-    private void Report(string? problem)
+    /// <param name="copied">It went to the clipboard only: a panel that stays says so, as nothing else shows it.</param>
+    private void Report(string? problem, bool copied = false)
     {
         if (problem is not null)
         {
             Notify(problem);
+        }
+        else if (copied && window.IsOpen)
+        {
+            Notify(UiText.Translate("Copied"));
         }
     }
 
@@ -160,15 +165,35 @@ public sealed partial class PanelView
     private async Task PasteAsync(PanelItem item, bool plainText, bool paste = true, PasteTimeline? timeline = null) =>
         Report(item.Outside is { } outside
             ? await app.PasteAsync(outside, plainText, paste, timeline)
-            : await app.PasteAsync(item.Entry, plainText, paste, timeline));
+            : await app.PasteAsync(item.Entry, plainText, paste, timeline), copied: !paste);
 
     private Task CopyChosenAsync() => List.HasSeveralSelected
         ? PasteTogetherAsync(tidy: false, paste: false)
         : PasteAsync(List.Selected!, plainText: false, paste: false);
 
+    /// <summary>In the order they were copied in. Pictures and files go in as files; among texts, only the texts do.</summary>
     private async Task PasteTogetherAsync(bool tidy, bool paste)
     {
-        var items = List.Chosen;
+        var items = List.Chosen.Reverse().OrderBy(item => item.Entry.LastUsedUtc).ToList();
+        if (!tidy && items.All(item => item.Kind is ClipKind.Image or ClipKind.Files))
+        {
+            var files = new List<string>();
+            foreach (var item in items)
+            {
+                if (item.Kind == ClipKind.Files)
+                {
+                    files.AddRange(await PathsOfAsync(item));
+                }
+                else if (await app.SavePictureAsync(item.Entry) is { Path: { } saved })
+                {
+                    files.Add(saved);
+                }
+            }
+
+            Report(files.Count > 0 ? await app.PasteFilesAsync(files, paste) : UiText.Translate("There is nothing to paste in this item."), copied: !paste);
+            return;
+        }
+
         var texts = new List<string?>(items.Count);
         foreach (var item in items)
         {
@@ -176,18 +201,19 @@ public sealed partial class PanelView
         }
 
         string joined = CardSelection.JoinTexts(texts);
-        if (joined.Length == 0 && !tidy)
-        {
-            await PasteAsync(items[0], plainText: false, paste);
-        }
-        else if (joined.Length == 0)
+        if (joined.Length == 0)
         {
             Notify(UiText.Translate("This item has no text to paste."));
+            return;
         }
-        else
+
+        var only = texts.Where(text => !string.IsNullOrEmpty(text)).ToList() is [var one] ? one : null;
+        var problem = await app.PasteTextAsync(tidy ? TextTransforms.Tidy(joined) : joined, tidy ? joined : only, paste);
+        Report(problem, copied: !paste);
+        int pictures = items.Count(item => item.Kind == ClipKind.Image);
+        if (problem is null && pictures > 0)
         {
-            var only = texts.Where(text => !string.IsNullOrEmpty(text)).ToList() is [var one] ? one : null;
-            Report(await app.PasteTextAsync(tidy ? TextTransforms.Tidy(joined) : joined, tidy ? joined : only, paste));
+            app.Tell(UiText.Plural(pictures, $"Texts only: {pictures:N0} picture was left out", $"Texts only: {pictures:N0} pictures were left out"));
         }
     }
 
@@ -205,6 +231,10 @@ public sealed partial class PanelView
         {
             await TransformAsync(item, TextTransform.Tidy, paste);
         }
+        else
+        {
+            Notify(UiText.Translate("There is nothing to tidy in this item."));
+        }
     }
 
     private async Task TransformAsync(PanelItem item, TextTransform transform, bool paste)
@@ -219,7 +249,7 @@ public sealed partial class PanelView
         }
         else
         {
-            Report(await app.PasteTextAsync(result, text, paste));
+            Report(await app.PasteTextAsync(result, text, paste), copied: !paste);
         }
     }
 
@@ -237,13 +267,20 @@ public sealed partial class PanelView
 
         reading = item.Id;
         int opening = window.TimesOpened;
+        nint target = app.PasteTarget?.TargetWindow ?? 0;
         var (text, problem) = await app.ReadPictureTextAsync(item.Entry);
         reading = null;
 
         // Reading can take seconds. The user may be in another app by then, where nothing may be typed.
         if (window.IsOpen && window.TimesOpened == opening)
         {
-            Report(text is null ? problem : await app.PasteTextAsync(tidy ? TextTransforms.Tidy(text) : text, madeFrom: null, paste));
+            EndMessage();
+            bool there = app.PasteTarget?.TargetWindow == target;
+            Report(text is null ? problem : await app.PasteTextAsync(tidy ? TextTransforms.Tidy(text) : text, madeFrom: null, paste && there), copied: !paste);
+            if (text is not null && paste && !there)
+            {
+                Notify(UiText.Translate("The picture's text is on the clipboard: you were in another window by then."));
+            }
         }
     }
 
@@ -364,7 +401,7 @@ public sealed partial class PanelView
         catch (Exception ex)
         {
             AppLog.Error($"Forgetting entry {item.Id} failed.", ex);
-            Notify(UiText.Translate("The item could not be deleted. Try again."));
+            app.Tell(UiText.Translate("The item could not be deleted. Try again."));
             _ = List.RefreshAsync();
         }
     }
@@ -414,7 +451,9 @@ public sealed partial class PanelView
 
     private Task OpenAsync(string target) => LaunchAsync(() => AppController.OpenAsync(target));
 
-    private Task ShowInExplorerAsync(string path) => LaunchAsync(() => AppController.OpenAsync("explorer.exe", $"/select,\"{path}\""));
+    private Task ShowInExplorerAsync(string path) => LaunchAsync(async () => FileOnDisk.Check(path) == FilePresence.Missing
+        ? UiText.Translate("The file was moved or deleted.")
+        : await AppController.OpenAsync("explorer.exe", $"/select,\"{path}\""));
 
     private Task ShowInEverythingAsync(string path) =>
         LaunchAsync(async () => await app.ShowInEverythingAsync(path) ? null : UiText.Translate("Everything is not running."));
@@ -468,7 +507,7 @@ public sealed partial class PanelView
             new FloatRect(workArea.Left, workArea.Top, workArea.Width, workArea.Height),
             scale,
             new FloatRect(position.X, position.Y, size.Width, size.Height));
-        window.CloseByUser();
+        window.PutAwayAfterLaunch();
     }
 
     private async Task<FloatPicture?> FloatPictureOfAsync(PanelItem item)

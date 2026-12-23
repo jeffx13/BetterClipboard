@@ -25,7 +25,7 @@ public sealed partial class ClipHistoryService
             return new ClipEditOutcome(ClipEditOutcomeKind.NotStorable);
         }
 
-        if (ContentClassifier.IsWhitespaceOnly(classified, capture))
+        if (ContentClassifier.IsWhitespaceOnly(classified))
         {
             return new ClipEditOutcome(ClipEditOutcomeKind.Empty);
         }

@@ -126,6 +126,32 @@ public sealed class ClipHistoryServiceTests : IAsyncLifetime
         rules = rules with { CaptureImages = false, CaptureFiles = false };
         Assert.Null(await service.AddAsync(TestData.Image(1)));
         Assert.Null(await service.AddAsync(TestData.Files(@"C:\x.txt")));
+
+        // What is left of a picture copied in a browser.
+        var markup = new ClipFormatData(ClipFormatNames.Html, "<img src='a.png'>"u8.ToArray());
+        Assert.Null(await service.AddAsync(new ClipCapture { Formats = [markup] }));
+    }
+
+    [Fact]
+    public async Task WhatTheUserKeeps_IsStoredWhateverIsRecorded()
+    {
+        rules = rules with { IsPaused = true, CaptureFiles = false, IgnoredProcessNames = new HashSet<string> { "Notepad" } };
+        var files = TestData.Files(@"C:\x.txt");
+        Assert.Null(await service.AddAsync(files));
+        var kept = await service.AddAsync(new ClipCapture { Formats = files.Formats, Source = files.Source, Pin = true, IsKept = true });
+        Assert.True(kept!.IsPinned);
+    }
+
+    [Fact]
+    public async Task UsedWithoutMoving_CountsAndStaysYoung()
+    {
+        var old = await service.AddAsync(TestData.Text("daily", DateTimeOffset.UtcNow.AddDays(-40)));
+        await service.AddAsync(TestData.Text("never used", DateTimeOffset.UtcNow.AddDays(-40)));
+        await service.MarkUsedAsync(old!.Id, toTop: false);
+        rules = rules with { Retention = RetentionPolicy.From(30, 0) };
+        await service.PruneAsync();
+        var left = (await service.QueryAsync(new ClipQuery(), TestContext.Current.CancellationToken)).Single();
+        Assert.Equal((old.Id, 2, old.LastUsedUtc), (left.Id, left.UseCount, left.LastUsedUtc));
     }
 
     [Fact]

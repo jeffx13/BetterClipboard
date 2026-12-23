@@ -74,6 +74,9 @@ public sealed class ClipboardMonitor : IDisposable, IClipboardWriter
 
     public event EventHandler<ClipCapture>? Captured;
 
+    /// <summary>Something was copied that is larger than <see cref="CaptureOptions.MaxItemBytes"/>.</summary>
+    public event EventHandler? TooLarge;
+
     public event EventHandler<DateTimeOffset>? Seen;
 
     public ClipboardMonitorStatistics Statistics => new(
@@ -285,6 +288,12 @@ public sealed class ClipboardMonitor : IDisposable, IClipboardWriter
         {
             AppLog.Info($"Skipped a copy marked private by '{source?.Name ?? "unknown"}'.");
             return;
+        }
+
+        if (result.TooLarge)
+        {
+            AppLog.Info("A copy was too large to keep.");
+            TooLarge?.Invoke(this, EventArgs.Empty);
         }
 
         if (result.Formats.Count == 0)

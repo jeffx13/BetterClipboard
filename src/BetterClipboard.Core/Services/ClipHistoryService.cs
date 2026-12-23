@@ -132,9 +132,10 @@ public sealed partial class ClipHistoryService : IAsyncDisposable
     });
 
     /// <summary>Counts a use: the entry moves to the top.</summary>
-    public Task MarkUsedAsync(long id) => EnqueueAsync(() =>
+    /// <param name="toTop">Also moves it above the others, as a new copy of it would.</param>
+    public Task MarkUsedAsync(long id, bool toTop = true) => EnqueueAsync(() =>
     {
-        if (store.Touch(id, time.GetUtcNow()))
+        if (store.Touch(id, time.GetUtcNow(), toTop))
         {
             RaiseUpdated(id);
         }
@@ -241,7 +242,7 @@ public sealed partial class ClipHistoryService : IAsyncDisposable
     private async Task<UpsertResult?> StoreAsync(ClipCapture copied)
     {
         var rules = rulesProvider();
-        if ((rules.IsPaused && !copied.IsImport) || rules.IsIgnored(copied.Source))
+        if (!copied.IsKept && ((rules.IsPaused && !copied.IsImport) || rules.IsIgnored(copied.Source)))
         {
             return null;
         }
@@ -254,9 +255,8 @@ public sealed partial class ClipHistoryService : IAsyncDisposable
         }
 
         if (ContentClassifier.Classify(capture) is not { } classified
-            || (classified.Kind == ClipKind.Image && !rules.CaptureImages)
-            || (classified.Kind == ClipKind.Files && !rules.CaptureFiles)
-            || ContentClassifier.IsWhitespaceOnly(classified, capture))
+            || (!copied.IsKept && !rules.Records(classified))
+            || ContentClassifier.IsWhitespaceOnly(classified))
         {
             return null;
         }

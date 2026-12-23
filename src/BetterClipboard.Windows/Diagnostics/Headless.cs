@@ -27,6 +27,9 @@ public static class Headless
     /// <summary>Another program holds the clipboard.</summary>
     public static bool ClipboardIsHeld { get; set; }
 
+    /// <summary>The text of the last notification there would have been.</summary>
+    public static string? Notified { get; set; }
+
     /// <summary>How many key presses would have been sent to another app.</summary>
     public static int KeysSent { get; set; }
 }

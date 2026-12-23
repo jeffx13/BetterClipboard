@@ -105,6 +105,22 @@ public sealed class ClipboardCaptureTests : IDisposable
     }
 
     [Fact]
+    public async Task TooLargeCopy_IsTold()
+    {
+        int told = 0;
+        using var monitor = StartMonitor(maxItemBytes: 100);
+        monitor.TooLarge += (_, _) => Interlocked.Increment(ref told);
+        using var producer = new ClipboardProducer(isolation);
+        await producer.WriteBurstAsync([new string('x', 100)]);
+        await WaitUntil(monitor, () => Volatile.Read(ref told) == 1);
+        Assert.Empty(captured);
+
+        await producer.WriteBurstAsync(["small"]);
+        await WaitUntil(monitor, () => captured.Contains("small"));
+        Assert.Equal(1, Volatile.Read(ref told));
+    }
+
+    [Fact]
     public async Task OwnWrite_IsIgnoredButForeignCopyIsCaptured()
     {
         using var monitor = StartMonitor();
@@ -242,9 +258,9 @@ public sealed class ClipboardCaptureTests : IDisposable
         Assert.Equal(["an ordinary copy"], captured);
     }
 
-    private ClipboardMonitor StartMonitor(uint watchdogMilliseconds = 2000, TimeSpan? maxLockWait = null)
+    private ClipboardMonitor StartMonitor(uint watchdogMilliseconds = 2000, TimeSpan? maxLockWait = null, long maxItemBytes = 1_000_000)
     {
-        var monitor = new ClipboardMonitor(() => new CaptureOptions(), new SourceAppResolver())
+        var monitor = new ClipboardMonitor(() => new CaptureOptions { MaxItemBytes = maxItemBytes }, new SourceAppResolver())
         {
             IsolatedDesktop = isolation.Desktop,
             WatchdogMilliseconds = watchdogMilliseconds,
