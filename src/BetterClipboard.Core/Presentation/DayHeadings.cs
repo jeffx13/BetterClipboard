@@ -7,14 +7,12 @@ public enum DaySection
     Pinned,
     Today,
     Yesterday,
-    ThisWeek,
+    LastSevenDays,
     Older,
 }
 
 public static class DayHeadings
 {
-    private const int WeekDays = 7;
-
     public static DaySection SectionOf(DateTimeOffset time, bool pinned, bool pinnedFirst, DateTimeOffset now, TimeZoneInfo? zone = null)
     {
         if (pinned && pinnedFirst)
@@ -27,7 +25,7 @@ public static class DayHeadings
         int days = (TimeZoneInfo.ConvertTime(now, zone).Date - TimeZoneInfo.ConvertTime(time, zone).Date).Days;
         return days <= 0 ? DaySection.Today
             : days == 1 ? DaySection.Yesterday
-            : days <= 1 + WeekDays ? DaySection.ThisWeek
+            : days <= 7 ? DaySection.LastSevenDays
             : DaySection.Older;
     }
 
@@ -50,7 +48,7 @@ public static class DayHeadings
         DaySection.Pinned => UiText.Translate("Pinned"),
         DaySection.Today => UiText.Translate("Today"),
         DaySection.Yesterday => UiText.Translate("Yesterday"),
-        DaySection.ThisWeek => UiText.Translate("This week"),
+        DaySection.LastSevenDays => UiText.Translate("Last 7 days"),
         _ => UiText.Translate("Older"),
     };
 }

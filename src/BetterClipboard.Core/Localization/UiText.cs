@@ -80,6 +80,9 @@ public static class UiText
         return RightToLeftText.Finish(string.Format(provider, text ?? (PluralForm(EnglishTag, count) == "one" ? one : other).Format, other.GetArguments()));
     }
 
+    /// <summary>A number with its unit, such as "23.7 KB" or "1280 × 720": a right-to-left line would turn it around.</summary>
+    public static string Measure(string text) => Current.IsRightToLeft ? RightToLeftText.KeepLeftToRight(text) : text;
+
     /// <summary>Joins the parts of one line, in the order the language reads.</summary>
     public static string JoinLine(string separator, IEnumerable<string> parts)
     {

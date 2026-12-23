@@ -148,7 +148,7 @@ public sealed partial class PanelView
                 AfterSearch(() => List.Move(-List.Items.Count));
                 break;
             case PanelShortcuts.Last:
-                AfterSearch(() => List.Move(List.Items.Count));
+                AfterSearch(() => _ = List.SelectLastAsync());
                 break;
             case PanelShortcuts.ExtendDown:
                 AfterSearch(() => List.Extend(1));

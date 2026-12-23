@@ -26,7 +26,7 @@ public sealed class PanelList(AppController app)
     private bool waitingForTyping;
     private bool toNewest;
     private bool refreshing;
-    private bool loadingMore;
+    private Task loadingMore = Task.CompletedTask;
     private int historyVersion;
     private (PanelQuery Query, int Version)? loaded;
     private HashSet<PanelItem> stayed = [];
@@ -50,7 +50,7 @@ public sealed class PanelList(AppController app)
     public SearchMatcher? Matcher { get; private set; }
 
     /// <summary>Why the search cannot run, in the user's language.</summary>
-    public string? SearchProblem { get; private set; }
+    public (string Title, string Text, bool IsPattern)? SearchProblem { get; private set; }
 
     /// <summary>Whether the rows are those of <see cref="Query"/> as the history is now.</summary>
     public bool IsCurrent => loaded is { } state && state.Query == Query && state.Version == historyVersion && !Query.IsOutside;
@@ -98,17 +98,46 @@ public sealed class PanelList(AppController app)
         }
     }
 
-    public async Task LoadMoreAsync()
+    public void LoadMore()
     {
-        if (loadingMore || pages is not { HasMore: true } more || loading is not { } current || !load.IsCompleted)
+        if (loadingMore.IsCompleted)
+        {
+            loadingMore = LoadMoreAsync(all: false);
+        }
+    }
+
+    /// <summary>Selects the oldest item, for which the rest of the list is loaded.</summary>
+    public async Task SelectLastAsync()
+    {
+        var query = Query;
+        while (!loadingMore.IsCompleted)
+        {
+            await loadingMore;
+        }
+
+        await (loadingMore = LoadMoreAsync(all: true));
+        if (query == Query)
+        {
+            Select(Items.LastOrDefault());
+        }
+    }
+
+    private async Task LoadMoreAsync(bool all)
+    {
+        if (pages is not { HasMore: true } more || loading is not { } current || !load.IsCompleted)
         {
             return;
         }
 
-        loadingMore = true;
         try
         {
-            var rows = await more.NextAsync(current.Token);
+            var rows = new List<ListRow>();
+            do
+            {
+                rows.AddRange(await more.NextAsync(current.Token, all ? ListPages.LargePageSize : ListPages.PageSize));
+            }
+            while (all && more.HasMore && !current.IsCancellationRequested);
+
             if (ReferenceEquals(more, pages) && !current.IsCancellationRequested)
             {
                 var known = Items.Select(item => item.Id).ToHashSet();
@@ -126,10 +155,6 @@ public sealed class PanelList(AppController app)
         }
         catch (OperationCanceledException)
         {
-        }
-        finally
-        {
-            loadingMore = false;
         }
     }
 
@@ -340,7 +365,7 @@ public sealed class PanelList(AppController app)
             }
 
             bool same = loaded?.Query == query;
-            int wanted = same ? Items.Count : 0;
+            int wanted = same && !toFirst ? Items.Count : 0;
             int version;
             ListPages next;
             var rows = new List<ListRow>();
@@ -351,7 +376,7 @@ public sealed class PanelList(AppController app)
                 rows.Clear();
                 do
                 {
-                    rows.AddRange(await next.NextAsync(cancel));
+                    rows.AddRange(await next.NextAsync(cancel, Math.Clamp(wanted - rows.Count, ListPages.PageSize, ListPages.LargePageSize)));
                     cancel.ThrowIfCancellationRequested();
                 }
                 while (next.HasMore && rows.Count < wanted);
@@ -372,11 +397,11 @@ public sealed class PanelList(AppController app)
         }
         catch (SearchPatternException ex)
         {
-            ShowProblem(query, UiText.Format($"{ex.Reason} Turn off .* (Alt+E) to search for these characters as they are."));
+            ShowProblem(query, UiText.Translate("This is not a regular expression"), ex.Reason, isPattern: true);
         }
         catch (SearchTooSlowException)
         {
-            ShowProblem(query, UiText.Translate("This regular expression is too slow"));
+            ShowProblem(query, UiText.Translate("This regular expression is too slow"), isPattern: true);
         }
         catch (Exception ex)
         {
@@ -385,14 +410,14 @@ public sealed class PanelList(AppController app)
         }
     }
 
-    private void ShowProblem(PanelQuery query, string problem)
+    private void ShowProblem(PanelQuery query, string title, string text = "", bool isPattern = false)
     {
-        Replace(null, query, historyVersion, [], problem);
+        Replace(null, query, historyVersion, [], (title, text, isPattern));
         Select(null);
         Loaded?.Invoke(true);
     }
 
-    private void Replace(ListPages? next, PanelQuery query, int version, IReadOnlyList<ListRow> rows, string? problem)
+    private void Replace(ListPages? next, PanelQuery query, int version, IReadOnlyList<ListRow> rows, (string Title, string Text, bool IsPattern)? problem)
     {
         pages = next;
         loaded = (query, version);
@@ -496,7 +521,7 @@ public sealed class PanelList(AppController app)
         Loaded?.Invoke(false);
         if (Items.Count < ListPages.PageSize)
         {
-            _ = LoadMoreAsync();
+            LoadMore();
         }
     }
 

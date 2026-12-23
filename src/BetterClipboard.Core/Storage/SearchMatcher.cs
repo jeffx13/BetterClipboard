@@ -288,6 +288,13 @@ public sealed class SearchMatcher
             : 0;
     }
 
+    /// <summary>The better of both; words may also be found some in the title and some in the text.</summary>
+    public double Quality(string title, string? text, CancellationToken cancellationToken)
+    {
+        double best = Math.Max(Quality(text, cancellationToken), Quality(title, cancellationToken));
+        return best > 0 || title.Length == 0 || regex is not null ? best : Quality($"{title}\n{text}", cancellationToken);
+    }
+
     /// <summary>Where the word itself starts or ends with a sign, that side is always free: "-v" is a word in "run -v".</summary>
     public static bool IsWholeWord(string text, int index, int length)
     {

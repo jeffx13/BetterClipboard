@@ -133,7 +133,7 @@ public sealed partial class PanelView : UserControl
         BuildTabs();
         EndMessage();
         ShowTyped();
-        if (List.IsCurrent && List.Query == CurrentQuery())
+        if (List.IsCurrent && List.Query == CurrentQuery() && List.Items.Count <= 2 * ListPages.PageSize)
         {
             List.SelectFirst();
             ScrollToSelected(atTop: true);
@@ -241,16 +241,20 @@ public sealed partial class PanelView : UserControl
         FrameworkElementAutomationPeer.CreatePeerForElement(SearchBox)?.RaiseNotificationEvent(
             AutomationNotificationKind.Other, AutomationNotificationProcessing.MostRecent, text, "BetterClipboard.Panel");
 
-    /// <summary>How large a picture is drawn: at most as high as given, never larger than it is.</summary>
-    internal global::Windows.Foundation.Size FitPicture(ClipEntry entry, double height, double sidePadding)
+    /// <summary>How large a picture is drawn: within these bounds, never larger than it is.</summary>
+    internal global::Windows.Foundation.Size FitPicture(ClipEntry entry, double width, double height)
     {
         double scale = XamlRoot?.RasterizationScale ?? 1;
         double wide = Math.Max(1, (entry.ImageWidth ?? 160) / scale);
         double high = Math.Max(1, (entry.ImageHeight ?? 90) / scale);
-        double room = Math.Max(40, ItemsList.ActualWidth - ItemsList.Padding.Right - sidePadding);
-        double fit = Math.Min(1, Math.Min(height / high, room / wide));
+        double fit = Math.Min(1, Math.Min(height / high, width / wide));
         return new(Math.Max(8, wide * fit), Math.Max(8, high * fit));
     }
+
+    internal double WidthInItem(double sidePadding) => Math.Max(40, ItemsList.ActualWidth - ItemsList.Padding.Right - sidePadding);
+
+    /// <summary>About how many characters fit into a line of an item: of Windows' text font, one takes 7 on average.</summary>
+    internal int CharactersPerLine(double sidePadding) => (int)(WidthInItem(sidePadding) / 7);
 
     private SearchOptions Options =>
         (Current.SearchMatchCase ? SearchOptions.MatchCase : 0) | (Current.SearchWholeWord ? SearchOptions.WholeWord : 0)
@@ -268,7 +272,7 @@ public sealed partial class PanelView : UserControl
             {
                 if (scroller.VerticalOffset >= scroller.ScrollableHeight - scroller.ViewportHeight)
                 {
-                    _ = List.LoadMoreAsync();
+                    List.LoadMore();
                 }
             };
         }
@@ -703,7 +707,9 @@ public sealed partial class PanelView : UserControl
     {
         if (List.SearchProblem is { } problem)
         {
-            return (UiText.Translate("Not found"), problem, null, null);
+            return problem.IsPattern
+                ? (problem.Title, problem.Text, UiText.Translate("Search for it as typed"), () => ToggleSearch(s => s with { SearchUseRegex = false }))
+                : (problem.Title, problem.Text, null, null);
         }
 
         if (List.Query.IsSearching)
@@ -721,7 +727,7 @@ public sealed partial class PanelView : UserControl
         return tab switch
         {
             ClipFilter.All => (UiText.Translate("Nothing here yet"), UiText.Translate("What you copy shows up here, also after a restart."), null, null),
-            ClipFilter.Pinned => (UiText.Translate("Nothing pinned yet"), UiText.Format($"Pinned items stay for good. Pin the selected one with {Keys(PanelShortcuts.Pin)}."), null, null),
+            ClipFilter.Pinned => (UiText.Translate("Nothing pinned yet"), UiText.Translate("Pinned items stay for good. Every item has a pin at its right end."), null, null),
             ClipFilter.Everything when app.Everything is { CanStart: true, State: EverythingState.NotRunning } =>
                 (UiText.Translate("Everything is not running"), string.Empty, UiText.Translate("Start Everything"), () => _ = app.StartEverythingAsync()),
             ClipFilter.Everything => (UiText.Translate("Nothing opened yet"), UiText.Translate("Files and folders you open from Everything show up here."), null, null),

@@ -20,6 +20,7 @@ public sealed class CardSelection
         Anchor = id;
     }
 
+    /// <returns>The item the selection rests on now: one of those selected.</returns>
     public long Toggle(IList<long> order, long? current, long clicked)
     {
         if (marked.Count == 0)
@@ -42,7 +43,9 @@ public sealed class CardSelection
         if (marked.Count > 1)
         {
             Anchor = clicked;
-            return clicked;
+            return marked.Contains(clicked) ? clicked
+                : current is { } resting && marked.Contains(resting) ? resting
+                : marked.MinBy(id => Math.Abs(order.IndexOf(id) - order.IndexOf(clicked)));
         }
 
         long rest = marked.Single();

@@ -132,7 +132,8 @@ public sealed class CardTitleTests : IAsyncLifetime
         Assert.Equal([titled.Id], Find("alpha"));
         Assert.Equal([titled.Id], Find("Qu"));
         Assert.Equal([titled.Id], Find("qu numbers"));
-        Assert.Empty(Find("quarterly alpha"));
+        Assert.Equal([titled.Id], Find("quarterly alpha"));
+        Assert.Empty(Find("quarterly beta"));
         Assert.Empty(store.Query(new ClipQuery { SearchText = "quarterly", Filter = ClipFilter.Images }));
 
         // One found by its title does not hide the ones found by their text.

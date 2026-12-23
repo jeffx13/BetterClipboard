@@ -402,7 +402,7 @@ public sealed partial class PanelView
 
         icons.Loaded += (_, _) => icons.ScrollIntoView(icons.SelectedItem);
         Ask(
-            MoreButton,
+            items is [var first, ..] ? ContainerOf(first) : MoreButton,
             existing is null ? UiText.Translate("New group") : UiText.Translate("Edit group"),
             note: null,
             UiText.Translate("Save"),
@@ -423,6 +423,11 @@ public sealed partial class PanelView
         {
             var created = await app.History.CreateGroupAsync(name, glyph);
             await SetInGroupAsync(items, created, member: true);
+            if (items.Count == 0)
+            {
+                await LoadGroupsAsync();
+                ShowGroup(created.Id);
+            }
         }
     }
 

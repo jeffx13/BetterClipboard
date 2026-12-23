@@ -23,6 +23,7 @@ internal static class Scenarios
     private const uint Right = 0x27;
     private const uint Up = 0x26;
     private const uint Down = 0x28;
+    private const uint Home = 0x24;
     private const uint End = 0x23;
     private const uint Delete = 0x2E;
     private const uint Enter = 0x0D;
@@ -42,6 +43,7 @@ internal static class Scenarios
         ["pinning"] = PinningAsync,
         ["pasting"] = PastingAsync,
         ["keys"] = KeysAsync,
+        ["searching"] = SearchingAsync,
         ["trouble"] = TroubleAsync,
         ["staying"] = StayingAsync,
         ["floating"] = FloatingAsync,
@@ -490,6 +492,59 @@ internal static class Scenarios
             string? written = h.TakeWritten();
             h.Check(written?.ReplaceLineEndings() == wanted?.ReplaceLineEndings(), $"{how}: '{written}' instead of '{wanted}'");
         }
+    }
+
+    /// <summary>An item shows what the search found in it, and the end of a long list can be reached.</summary>
+    private static async Task SearchingAsync(Harness h)
+    {
+        for (int i = 150; i > 0; i--)
+        {
+            await h.AddTextAsync($"note {i}", minutesAgo: i);
+        }
+
+        await h.AddTextAsync(string.Join('\n', Enumerable.Range(1, 40).Select(i => i == 30 ? "the beehive stands by the pond" : $"log entry {i}")), minutesAgo: 0.9);
+        await h.AddTextAsync(string.Concat(Enumerable.Repeat("one long paragraph goes on and on, ", 12)) + "until it comes to the beehive and ends", minutesAgo: 0.8);
+        await h.SeedPictureAsync(2400, 300);
+        var invoice = await h.AddTextAsync("number 4711", minutesAgo: 0.7);
+        await h.App.History.SetTitleAsync(invoice!.Id, "Invoice of the garden shed");
+        var view = (await h.OpenPanelAsync()).View;
+        var list = view.List;
+
+        h.Key(End, HotkeyModifiers.Control);
+        await h.SettleAsync(250);
+        h.Check(Name(list.Selected) == "note 150" && h.TopOf(list.Selected!) > 0, $"Ctrl+End goes to '{Name(list.Selected)}'");
+        h.Key(Home, HotkeyModifiers.Control);
+
+        h.Type("shed 4711");
+        await h.SettleAsync(250);
+        h.Check(list.Items.Count == 1, $"words of the title and the text together find {list.Items.Count} items");
+        h.Key(0x1B);
+        h.Type("beehive");
+        await h.SettleAsync(250);
+        var shown = list.Items.Select(item => Harness.Find<TextBlock>(Harness.Find<ListView>(view, "ItemsList").ContainerFromItem(item), "ItemText").Text).ToList();
+        h.Check(shown.Count == 2 && shown.All(text => text.StartsWith("… ", StringComparison.Ordinal) && text.Contains("beehive")), "shown of two hits further down: " + string.Join(" / ", shown));
+        await h.ShotAsync("searching");
+        h.Key(0x1B);
+
+        h.Set(s => s with { SearchUseRegex = true });
+        h.Type("[a-");
+        await h.SettleAsync(250);
+        h.Check(Harness.Find<TextBlock>(view, "EmptyTitle").Text == "This is not a regular expression", $"a wrong pattern: '{Harness.Find<TextBlock>(view, "EmptyTitle").Text}'");
+        await h.ShotAsync("searching-pattern");
+        Harness.Click(Harness.Find<Button>(view, "EmptyButton"));
+        await h.SettleAsync(250);
+        h.Check(!h.App.Settings.Current.SearchUseRegex && Harness.Find<TextBlock>(view, "EmptyTitle").Text == "No matches", "the pattern is not searched for as typed");
+        h.Key(0x1B);
+        await h.SettleAsync(250);
+
+        ToolTip? Peek() => ToolTipService.GetToolTip(Harness.Tree(view).OfType<Border>().First(border => border.Name == "PictureFrame" && border.ActualWidth > 0)) as ToolTip;
+        Peek()!.IsOpen = true;
+        await h.SettleAsync(400);
+        await h.ShotAsync("searching-peek");
+        Peek()!.IsOpen = false;
+        h.Set(s => s with { PeekPicturesOnHover = false });
+        await h.SettleAsync();
+        h.Check(Peek() is null, "switched off, the large picture still comes up over items already drawn");
     }
 
     /// <summary>What goes wrong is told, and nothing is lost by it.</summary>
@@ -948,6 +1003,15 @@ internal static class Scenarios
 
         await PanelBoxAsync("group", () => h.Key('G', HotkeyModifiers.Control), "New group…");
         await PanelBoxAsync("forget", () => h.Key(MenuKey), "Forget forever…");
+
+        Harness.Call(view, "AskForGroup", null, Array.Empty<PanelItem>());
+        await h.SettleAsync();
+        await h.ShotAsync("box-new-group" + look);
+        VisualTreeHelper.GetOpenPopupsForXamlRoot(view.XamlRoot).SelectMany(popup => Harness.Tree(popup.Child)).OfType<TextBox>().Single().Text = "Seeds";
+        Harness.Click(Named("Save"));
+        await h.SettleAsync(250);
+        h.Check(view.List.Query.Group is not null && view.List.Items.Count == 0, "a new group is not opened");
+        await h.ShotAsync("box-new-group-open" + look);
 
         h.Panel.CloseByUser();
         settings = (await h.OpenSettingsAsync("History")).View;

@@ -34,7 +34,7 @@ public sealed class CardSelectionTests
         selection.Toggle(Order, 40, 50);
         Assert.Equal([20L, 40L, 50L], Marked(selection));
 
-        Assert.Equal(50, selection.Toggle(Order, 50, 50));
+        Assert.Equal(40, selection.Toggle(Order, 50, 50));
         Assert.Equal([20L, 40L], Marked(selection));
 
         Assert.Equal(20, selection.Toggle(Order, 40, 40));

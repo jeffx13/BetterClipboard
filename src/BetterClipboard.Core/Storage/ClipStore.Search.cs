@@ -133,7 +133,7 @@ public sealed partial class ClipStore
                 return memo.Known(id, SearchMemo.StampOf(stamp, title));
             }));
             connection.CreateFunction("bc_quality", (long id, string stamp, string title, string text) => Guard(() =>
-                memo.Keep(id, SearchMemo.StampOf(stamp, title), Math.Max(matcher.Quality(text, cancel), matcher.Quality(title, cancel)))));
+                memo.Keep(id, SearchMemo.StampOf(stamp, title), matcher.Quality(title, text, cancel))));
             connection.CreateFunction("bc_rank", (long id, long pinned, long time) =>
                 ranking.Key(memo.QualityOf(id) ?? 0, pinned != 0, DateTimeOffset.FromUnixTimeMilliseconds(time)));
         }

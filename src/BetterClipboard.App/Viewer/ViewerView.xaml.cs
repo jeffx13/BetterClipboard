@@ -681,7 +681,7 @@ public sealed partial class ViewerView : UserControl
         double scale = XamlRoot?.RasterizationScale ?? 1;
         Picture.Width = (shown.Entry.ImageWidth ?? 640) / scale;
         Picture.Height = (shown.Entry.ImageHeight ?? 400) / scale;
-        var parts = new List<string> { $"{shown.Entry.ImageWidth:N0} × {shown.Entry.ImageHeight:N0}", ByteSizeText.Format(shown.Entry.SizeBytes) };
+        var parts = new List<string> { UiText.Measure($"{shown.Entry.ImageWidth:N0} × {shown.Entry.ImageHeight:N0}"), ByteSizeText.Format(shown.Entry.SizeBytes) };
         if (shown.Entry.File is { } file)
         {
             parts.Add(file.Path);

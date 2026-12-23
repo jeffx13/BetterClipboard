@@ -28,7 +28,8 @@ internal sealed class ListPages(AppController app, PanelQuery query, ClearedEntr
 {
     public const int PageSize = 60;
 
-    private const int WholePageSize = 1000;
+    /// <summary>For a list that is read to its end.</summary>
+    public const int LargePageSize = 1000;
 
     private readonly IReadOnlyList<string>? alternates = AlternatesOf(query);
     private readonly SearchMatcher? matcher = SearchMatcher.Create(query.Search, query.Options, AlternatesOf(query));
@@ -38,25 +39,25 @@ internal sealed class ListPages(AppController app, PanelQuery query, ClearedEntr
 
     public bool HasMore { get; private set; } = true;
 
-    public async Task<IReadOnlyList<ListRow>> NextAsync(CancellationToken cancel)
+    public async Task<IReadOnlyList<ListRow>> NextAsync(CancellationToken cancel, int size = PageSize)
     {
         if (query is { IsOutside: true, Tab: ClipFilter.ClaudeCode or ClipFilter.Codex })
         {
-            return await NextPromptsAsync(cancel);
+            return await NextPromptsAsync(cancel, size);
         }
 
         if (query.IsOutside)
         {
             rows ??= query.Tab == ClipFilter.Everything ? await OpenedFilesAsync(cancel) : await CommandsAsync(cancel);
-            var page = rows.Skip(offset).Take(PageSize).ToList();
+            var page = rows.Skip(offset).Take(size).ToList();
             offset += page.Count;
             HasMore = offset < rows.Count;
             return page;
         }
 
-        var entries = await app.History.QueryAsync(EntryQuery with { Offset = offset, Limit = PageSize, PinnedFirst = query.PinnedFirst }, cancel);
+        var entries = await app.History.QueryAsync(EntryQuery with { Offset = offset, Limit = size, PinnedFirst = query.PinnedFirst }, cancel);
         offset += entries.Count;
-        HasMore = entries.Count == PageSize;
+        HasMore = entries.Count == size;
         return [.. entries.Select(entry => new ListRow(entry, null, null))];
     }
 
@@ -83,9 +84,9 @@ internal sealed class ListPages(AppController app, PanelQuery query, ClearedEntr
         var kept = new List<ClipEntry>();
         while (true)
         {
-            var page = await app.History.QueryAsync(entries with { Offset = kept.Count, Limit = WholePageSize }, cancel);
+            var page = await app.History.QueryAsync(entries with { Offset = kept.Count, Limit = LargePageSize }, cancel);
             kept.AddRange(page);
-            if (page.Count < WholePageSize)
+            if (page.Count < LargePageSize)
             {
                 return [.. kept.DistinctBy(entry => entry.Id)];
             }
@@ -126,7 +127,7 @@ internal sealed class ListPages(AppController app, PanelQuery query, ClearedEntr
     private List<(ShellCommand Command, double Quality)> Matching(IReadOnlyList<ShellCommand> typed, CancellationToken cancel) =>
         [.. typed.Select(command => (Command: command, Quality: matcher?.Quality(command.ClipboardText, cancel) ?? 1)).Where(found => found.Quality > 0)];
 
-    private async Task<IReadOnlyList<ListRow>> NextPromptsAsync(CancellationToken cancel)
+    private async Task<IReadOnlyList<ListRow>> NextPromptsAsync(CancellationToken cancel, int size)
     {
         if (prompts is null)
         {
@@ -142,12 +143,12 @@ internal sealed class ListPages(AppController app, PanelQuery query, ClearedEntr
                 SearchOptions = query.Options,
                 SearchAlternates = alternates,
                 Offset = offset,
-                Limit = PageSize,
+                Limit = size,
             },
             includeText: false,
             cancel);
         offset += page.Count;
-        HasMore = page.Count == PageSize;
+        HasMore = page.Count == size;
         return [.. prompts.Next(page, last: !HasMore)
             .Select(row => new ListRow(row.Entry, row.Item is { } prompt ? SentPrompt.From(prompt) : null, row.Time))];
     }

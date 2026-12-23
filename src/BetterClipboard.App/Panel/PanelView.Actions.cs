@@ -22,7 +22,8 @@ namespace BetterClipboard.App.Panel;
 /// <summary>What the panel does with the items the user chose.</summary>
 public sealed partial class PanelView
 {
-    private const double PeekSize = 480;
+    private const double PeekWidth = 640;
+    private const double PeekHeight = 480;
 
     private bool pasting;
     private long? reading;
@@ -72,13 +73,13 @@ public sealed partial class PanelView
     internal ToolTip CreatePicturePeek(ClipEntry entry)
     {
         var picture = new Image { Stretch = Stretch.Uniform };
-        var tip = new ToolTip { Content = picture, Padding = new Thickness(4), MaxWidth = PeekSize + 10 };
+        var tip = new ToolTip { Content = picture, Padding = new Thickness(4), MaxWidth = PeekWidth + 10 };
         tip.Opened += (_, _) => _ = ShowAsync();
         return tip;
 
         async Task ShowAsync()
         {
-            var size = FitPicture(entry, PeekSize, double.NegativeInfinity);
+            var size = FitPicture(entry, PeekWidth, PeekHeight);
             (picture.Width, picture.Height) = (size.Width, size.Height);
             picture.Source ??= await ReadBitmapAsync(await app.GetPictureAsync(entry.Id));
         }

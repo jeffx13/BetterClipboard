@@ -14,6 +14,8 @@ internal static class RightToLeftText
 
     public static string Embed(string text) => StartRightToLeft + KeepTrailingSignsWithTheirWord(text) + End;
 
+    public static string KeepLeftToRight(string text) => LeftToRightMark + text + LeftToRightMark;
+
     /// <summary>The same care for values put into a text that is embedded already.</summary>
     public static string Finish(string formatted) => formatted.Contains(StartRightToLeft) ? KeepTrailingSignsWithTheirWord(formatted) : formatted;
 

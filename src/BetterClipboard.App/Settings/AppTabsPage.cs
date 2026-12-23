@@ -24,7 +24,7 @@ public sealed partial class AppTabsPage : SettingsPage
 
         Group(null, [.. rows.Select(r => r.Row)]);
         delete = new DropDownButton { Content = UiText.Translate("Choose a list"), Flyout = stored };
-        Group(UiText.Translate("Cleaning"), new SettingsRow(UiText.Translate("Delete what a list stored"), UiText.Translate("The other app's own files stay as they are."), delete));
+        Group(UiText.Translate("Clean up"), new SettingsRow(UiText.Translate("Delete what a list stored"), UiText.Translate("The other app's own files stay as they are."), delete));
     }
 
     public override void Refresh()

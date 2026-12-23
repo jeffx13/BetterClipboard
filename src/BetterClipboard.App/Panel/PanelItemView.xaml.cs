@@ -5,6 +5,7 @@ using BetterClipboard.Core.Input;
 using BetterClipboard.Core.Localization;
 using BetterClipboard.Core.Model;
 using BetterClipboard.Core.Presentation;
+using BetterClipboard.Core.Storage;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -93,7 +94,9 @@ public sealed partial class PanelItemView : UserControl
         int lines = panel!.LinesPerItem;
         bool code = shown.IsCode;
         ItemText.MaxLines = lines;
-        ItemText.Text = CardPreview.For(shown.Text, lines).Text;
+        ItemText.Text = panel.List.Matcher is { } search && !HitsTitle(shown, search)
+            ? CardPreview.For(shown.Text, lines, search, panel.CharactersPerLine(SidePadding))
+            : CardPreview.For(shown.Text, lines);
         ItemText.FontFamily = code ? panel.CodeFont : FontFamily.XamlAutoFontFamily;
         ItemText.FontSize = code ? 12.5 : 14;
 
@@ -103,6 +106,8 @@ public sealed partial class PanelItemView : UserControl
         ItemText.SetCodeDirection(code);
         Highlight(ItemText);
     }
+
+    private static bool HitsTitle(PanelItem shown, SearchMatcher search) => shown.Entry.Title is { } title && search.MatchSpans(title).Count > 0;
 
     private void ShowColor(PanelItem shown)
     {
@@ -132,19 +137,18 @@ public sealed partial class PanelItemView : UserControl
             return;
         }
 
-        var size = panel!.FitPicture(entry, PictureHeight, SidePadding);
+        var size = panel!.FitPicture(entry, panel.WidthInItem(SidePadding), PictureHeight);
         PictureFrame.Width = size.Width;
         PictureFrame.Height = size.Height;
-        if (pictureOf == entry.Id)
+        if (pictureOf != entry.Id || panel.PeeksAtPictures == ToolTipService.GetToolTip(PictureFrame) is null)
         {
-            return;
+            ToolTipService.SetToolTip(PictureFrame, panel.PeeksAtPictures ? panel.CreatePicturePeek(entry) : null);
         }
 
-        pictureOf = entry.Id;
-        _ = LoadPictureAsync(entry.Id);
-        if (panel.PeeksAtPictures)
+        if (pictureOf != entry.Id)
         {
-            ToolTipService.SetToolTip(PictureFrame, panel.CreatePicturePeek(entry));
+            pictureOf = entry.Id;
+            _ = LoadPictureAsync(entry.Id);
         }
     }
 

@@ -11,9 +11,9 @@ public sealed class DayHeadingsTests
     [InlineData(0, 0, DaySection.Today)]
     [InlineData(0, 12, DaySection.Today)]
     [InlineData(1, 23, DaySection.Yesterday)]
-    [InlineData(2, 12, DaySection.ThisWeek)]
-    [InlineData(8, 12, DaySection.ThisWeek)]
-    [InlineData(9, 12, DaySection.Older)]
+    [InlineData(2, 12, DaySection.LastSevenDays)]
+    [InlineData(7, 12, DaySection.LastSevenDays)]
+    [InlineData(8, 12, DaySection.Older)]
     [InlineData(-3, 12, DaySection.Today)]
     public void Section_FollowsTheCalendarDay(int daysAgo, int hour, DaySection expected)
     {
@@ -36,10 +36,10 @@ public sealed class DayHeadingsTests
         (bool, DateTimeOffset)[] items = [(true, Ago(40)), (true, Ago(5)), (false, Ago(0, 1)), (false, Ago(0, 0)), (false, Ago(1)), (false, Ago(3)), (false, Ago(4)), (false, Ago(20))];
 
         Assert.Equal(
-            [DaySection.Pinned, null, DaySection.Today, null, DaySection.Yesterday, DaySection.ThisWeek, null, DaySection.Older],
+            [DaySection.Pinned, null, DaySection.Today, null, DaySection.Yesterday, DaySection.LastSevenDays, null, DaySection.Older],
             DayHeadings.FirstOfSections(items, pinnedFirst: true, Now, Zone));
         Assert.Equal(
-            [DaySection.Older, DaySection.ThisWeek, DaySection.Today],
+            [DaySection.Older, DaySection.LastSevenDays, DaySection.Today],
             DayHeadings.FirstOfSections(items[..3], pinnedFirst: false, Now, Zone));
     }
 

@@ -17,18 +17,6 @@ public sealed class LinesPerCardTests : IDisposable
 
     public void Dispose() => temp.Dispose();
 
-    public static TheoryData<int, int> LineCounts => new()
-    {
-        { 1, 2 },
-        { 4, 5 },
-        { 17, 18 },
-        { 40, 41 },
-        { 0, 2 },        // below the bounds: one line, as the settings would keep it
-        { -3, 2 },
-        { 41, 41 },      // above the bounds: forty lines
-        { int.MaxValue, 41 },
-    };
-
     [Fact]
     public void Bounds_HoldTogether()
     {
@@ -39,60 +27,44 @@ public sealed class LinesPerCardTests : IDisposable
     }
 
     [Theory]
-    [MemberData(nameof(LineCounts))]
-    public void CardPreview_KeepsOneLineMoreThanTheCardShows(int lines, int kept)
+    [InlineData(1, 1)]
+    [InlineData(4, 4)]
+    [InlineData(40, 40)]
+    [InlineData(0, 1)]
+    [InlineData(int.MaxValue, 40)]
+    public void CardPreview_ShowsTheLinesThatFit_AndThatMoreFollow(int lines, int kept)
     {
-        var fifty = string.Join('\n', Enumerable.Range(1, 50).Select(i => $"BC-TEST line {i}"));
-        var part = CardPreview.For(fifty, lines);
-        Assert.True(part.IsCut);
-        Assert.Equal(string.Join('\n', Enumerable.Range(1, kept).Select(i => $"BC-TEST line {i}")), part.Text);
-
-        // Exactly the lines kept, or fewer: handed over whole.
-        var fits = string.Join('\n', Enumerable.Range(1, kept).Select(i => $"line {i}"));
-        Assert.Equal(new CardPreviewPart(fits, false), CardPreview.For(fits, lines));
-        Assert.Equal(new CardPreviewPart(string.Empty, false), CardPreview.For(string.Empty, lines));
+        static string Lines(int count) => string.Join('\n', Enumerable.Range(1, count).Select(i => $"line {i}"));
+        Assert.Equal(Lines(kept) + " …", CardPreview.For(Lines(50), lines));
+        Assert.Equal(Lines(kept), CardPreview.For(Lines(kept), lines));
+        Assert.Equal(Lines(kept), CardPreview.For(Lines(kept) + "\n \n", lines));
+        Assert.Equal(string.Empty, CardPreview.For(string.Empty, lines));
     }
 
     [Fact]
     public void CardPreview_CutsALongLineByCharacters()
     {
         var paragraph = new string('x', ContentClassifier.PreviewMaxChars);
-        var four = CardPreview.For(paragraph, 4);
-        Assert.Equal((5 * CardPreview.MaxCharsPerLine, true), (four.Text.Length, four.IsCut));
-        Assert.Equal(new CardPreviewPart(paragraph, false), CardPreview.For(paragraph, 40));
+        Assert.Equal(5 * CardPreview.MaxCharsPerLine, CardPreview.For(paragraph, 4).Length);
+        Assert.Equal(paragraph, CardPreview.For(paragraph, 40));
 
         // A surrogate pair across the cut: the cut steps back before it.
-        var emoji = new string('a', (2 * CardPreview.MaxCharsPerLine) - 1) + "😀😀";
-        var one = CardPreview.For(emoji, 1);
-        Assert.True(one.IsCut);
-        Assert.Equal((2 * CardPreview.MaxCharsPerLine) - 1, one.Text.Length);
-        Assert.False(char.IsHighSurrogate(one.Text[^1]));
+        var one = CardPreview.For(new string('a', (2 * CardPreview.MaxCharsPerLine) - 1) + "😀😀", 1);
+        Assert.Equal(new string('a', (2 * CardPreview.MaxCharsPerLine) - 1), one);
     }
 
     [Fact]
-    public void CardPreview_RandomPreviews_KeepEveryRule()
+    public void CardPreview_OfASearch_StartsAtAHitTheCardWouldNotShow()
     {
-        var random = new Random(20261120);
-        string[] pieces = ["BC", "-", "TEST", " ", "\n", "\n\n", "😀", "שלום", "表格", new string('w', 300), "\t"];
-        for (int round = 0; round < 2_000; round++)
-        {
-            var builder = new StringBuilder();
-            int count = random.Next(0, 120);
-            for (int i = 0; i < count; i++)
-            {
-                builder.Append(pieces[random.Next(pieces.Length)]);
-            }
+        static string Shown(string preview, string search) => CardPreview.For(preview, 4, SearchMatcher.Create(search, SearchOptions.None)!, width: 50);
+        var log = string.Join('\n', Enumerable.Range(1, 20).Select(i => $"entry {i}"));
+        Assert.Equal("entry 1\nentry 2\nentry 3\nentry 4 …", Shown(log, "4"));
+        Assert.Equal("… entry 5\nentry 6\nentry 7\nentry 8 …", Shown(log, "5"));
+        Assert.Equal("entry 1\nentry 2\nentry 3\nentry 4 …", Shown(log, "not there"));
 
-            var preview = builder.ToString();
-            int lines = random.Next(-2, 45);
-            var part = CardPreview.For(preview, lines);
-            int kept = Math.Clamp(lines, 1, 40) + 1;
-            Assert.StartsWith(part.Text, preview, StringComparison.Ordinal);
-            Assert.Equal(part.Text.Length < preview.Length, part.IsCut);
-            Assert.True(part.Text.Count(c => c == '\n') < kept);
-            Assert.True(part.Text.Length <= kept * CardPreview.MaxCharsPerLine);
-            Assert.False(part.Text.Length > 0 && char.IsHighSurrogate(part.Text[^1]));
-        }
+        var paragraph = string.Concat(Enumerable.Repeat("word ", 100));
+        Assert.Equal("… word word word word word needle at the end", Shown(paragraph + "needle at the end", "needle"));
+        Assert.Equal(paragraph[..190] + "needle", Shown(paragraph[..190] + "needle", "needle"));
     }
 
     [Fact]

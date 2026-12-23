@@ -57,7 +57,7 @@ public static class CardCaption
     {
         if (entry.Kind == ClipKind.Image)
         {
-            return entry is { ImageWidth: > 0, ImageHeight: > 0 } ? $"{entry.ImageWidth} × {entry.ImageHeight}" : null;
+            return entry is { ImageWidth: > 0, ImageHeight: > 0 } ? UiText.Measure($"{entry.ImageWidth} × {entry.ImageHeight}") : null;
         }
 
         if (entry.Kind == ClipKind.Files)

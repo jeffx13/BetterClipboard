@@ -20,7 +20,7 @@ public static class RelativeTimeFormatter
 
         if (age < TimeSpan.FromHours(1))
         {
-            return UiText.Format(culture, $"{Math.Max(1, (int)Math.Round(age.TotalMinutes))} min ago");
+            return UiText.Format(culture, $"{Math.Max(1, (int)age.TotalMinutes)} min ago");
         }
 
         var local = TimeZoneInfo.ConvertTime(timestamp, zone);
