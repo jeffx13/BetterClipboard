@@ -22,6 +22,11 @@ public sealed partial class ClipStore
 {
     private const string Unprotected = "(c.is_pinned = 0 AND NOT EXISTS (SELECT 1 FROM clip_groups cg WHERE cg.clip_id = c.id))";
 
+    /// <summary>All but what the user deleted and can still bring back.</summary>
+    private const string Listed = "c.id NOT IN (SELECT clip_id FROM pending_deletes)";
+
+    private const string Due = "FROM pending_deletes WHERE batch = coalesce($batch, batch)";
+
     /// <summary>When an entry's age begins: at its last use, or when it lost its pin or its last group.</summary>
     private const string Aging = "max(c.last_used_utc, coalesce(c.retain_from_utc, 0))";
 
@@ -57,31 +62,11 @@ public sealed partial class ClipStore
     public int Clear(bool everything, DateTimeOffset now)
     {
         using var connection = Open();
-        return Clear(connection, everything ? "1" : Unprotected, now);
-    }
-
-    /// <summary>What clearing would delete now: everything that is neither pinned nor in a group.</summary>
-    public ClearedEntries FindClearable(DateTimeOffset now)
-    {
-        using var connection = Open();
-        return new ClearedEntries(
-            connection.Read($"SELECT c.id, c.last_used_utc FROM clips c WHERE {Unprotected};", row => KeyValuePair.Create(row.GetInt64(0), row.GetInt64(1))).ToDictionary(), now);
-    }
-
-    /// <summary>Deletes what <see cref="FindClearable"/> found, but for what was pinned or put into a group since.</summary>
-    public int Clear(ClearedEntries entries)
-    {
-        using var connection = Open();
-        return Clear(connection, $"{Unprotected} AND {IsAmong(connection, entries)}", entries.At);
-    }
-
-    private static int Clear(SqliteConnection connection, string condition, DateTimeOffset at)
-    {
         int removed;
         using (var transaction = connection.BeginTransaction())
         {
-            removed = connection.Run($"DELETE FROM clips AS c WHERE {condition};");
-            connection.Run("INSERT OR REPLACE INTO meta (key, value) VALUES ('last_clear_utc', $at);", ("$at", at));
+            removed = connection.Run($"DELETE FROM clips AS c WHERE {(everything ? "1" : Unprotected)};");
+            RememberCleared(connection, now.ToUnixTimeMilliseconds());
             transaction.Commit();
         }
 
@@ -89,11 +74,62 @@ public sealed partial class ClipStore
         return removed;
     }
 
-    private static string IsAmong(SqliteConnection connection, ClearedEntries entries)
+    /// <summary>
+    /// Takes entries off every list until <see cref="DeletePending"/> deletes them or <see cref="BringBack"/> brings them back.
+    /// One that is used, edited, titled, pinned or put into a group before that stays: the tables see to it.
+    /// </summary>
+    /// <param name="batch">What is deleted or brought back together.</param>
+    public void DeleteLater(IReadOnlyList<long> ids, long batch)
     {
-        connection.CreateFunction("bc_cleared", (long id, long lastUsed) => entries.Contains(id, lastUsed));
-        return "bc_cleared(c.id, c.last_used_utc)";
+        using var connection = Open();
+        using var transaction = connection.BeginTransaction();
+        foreach (long id in ids)
+        {
+            connection.Run("INSERT OR IGNORE INTO pending_deletes (clip_id, batch) SELECT id, $batch FROM clips WHERE id = $id;", ("$id", id), ("$batch", batch));
+        }
+
+        transaction.Commit();
     }
+
+    /// <summary>The same for everything that is neither pinned nor in a group.</summary>
+    /// <returns>How many entries went off the lists.</returns>
+    public int ClearLater(long batch, DateTimeOffset now)
+    {
+        using var connection = Open();
+        return connection.Run($"INSERT OR IGNORE INTO pending_deletes (clip_id, batch, cleared_utc) SELECT c.id, $batch, $now FROM clips c WHERE {Unprotected};", ("$batch", batch), ("$now", now));
+    }
+
+    public void BringBack(long batch)
+    {
+        using var connection = Open();
+        connection.Run("DELETE FROM pending_deletes WHERE batch = $batch;", ("$batch", batch));
+    }
+
+    /// <param name="batch">Null for all there are.</param>
+    /// <returns>The entries that were deleted.</returns>
+    public IReadOnlyList<long> DeletePending(long? batch, DateTimeOffset now)
+    {
+        using var connection = Open();
+        List<long> deleted;
+        using (var transaction = connection.BeginTransaction())
+        {
+            connection.Run($"INSERT OR REPLACE INTO deleted_hashes (content_hash, deleted_utc) SELECT content_hash, $now FROM clips WHERE id IN (SELECT clip_id {Due} AND cleared_utc IS NULL);",
+                ("$batch", batch), ("$now", now));
+            if (connection.Value($"SELECT max(cleared_utc) {Due};", ("$batch", batch)) is long cleared)
+            {
+                RememberCleared(connection, cleared);
+            }
+
+            deleted = connection.Read($"DELETE FROM clips WHERE id IN (SELECT clip_id {Due}) RETURNING id;", row => row.GetInt64(0), ("$batch", batch));
+            transaction.Commit();
+        }
+
+        Shrink(connection, deleted.Count);
+        return deleted;
+    }
+
+    private static void RememberCleared(SqliteConnection connection, long at) =>
+        connection.Run("INSERT OR REPLACE INTO meta (key, value) VALUES ('last_clear_utc', $at);", ("$at", at));
 
     /// <summary>Deletes what the limits leave no room for: first what is too old, then pictures and files, then the oldest rest.</summary>
     /// <param name="onlyCount">Tells what would go and leaves everything as it is.</param>
@@ -112,8 +148,8 @@ public sealed partial class ClipStore
 
             if (policy.MaxTotalBytes > 0)
             {
-                counted = (long)connection.Value($"SELECT coalesce(sum(c.size_bytes), 0) FROM clips c WHERE {Unprotected};")!;
-                foreach (var (id, size) in counted > policy.MaxTotalBytes ? InDeletionOrder(connection) : [])
+                counted = (long)connection.Value($"SELECT coalesce(sum(c.size_bytes), 0) FROM clips c WHERE {Unprotected} AND {Listed};")!;
+                foreach (var (id, size) in counted > policy.MaxTotalBytes ? InDeletionOrder(connection, policy.MaxTotalBytes) : [])
                 {
                     if (counted <= policy.MaxTotalBytes)
                     {
@@ -139,23 +175,27 @@ public sealed partial class ClipStore
         return new PruneResult(removed + removedForSize, removedForSize, counted);
     }
 
-    /// <summary>The newest entry comes last, so that a copy larger than the whole limit still stays until the next one.</summary>
-    private static List<(long Id, long Size)> InDeletionOrder(SqliteConnection connection) => connection.Read(
+    /// <summary>
+    /// First what is larger than the whole limit: nothing else would make room for it. Then pictures and files, the oldest
+    /// first, then the rest. The newest entry comes last, so that a picture just copied does not go before old texts.
+    /// </summary>
+    private static List<(long Id, long Size)> InDeletionOrder(SqliteConnection connection, long limit) => connection.Read(
         $"""
-        SELECT c.id, c.size_bytes FROM clips c WHERE {Unprotected}
-        ORDER BY c.id = (SELECT c.id FROM clips c WHERE {Unprotected} ORDER BY {Aging} DESC, c.id DESC LIMIT 1),
+        SELECT c.id, c.size_bytes FROM clips c WHERE {Unprotected} AND {Listed}
+        ORDER BY c.size_bytes > $limit DESC, c.id = (SELECT c.id FROM clips c WHERE {Unprotected} AND {Listed} ORDER BY {Aging} DESC, c.id DESC LIMIT 1),
                  {Kinds(ClipKind.Image, ClipKind.Files)} DESC, {Aging}, c.id;
         """,
-        row => (row.GetInt64(0), row.GetInt64(1)));
+        row => (row.GetInt64(0), row.GetInt64(1)),
+        ("$limit", limit));
 
     public StoreStats GetStats()
     {
         using var connection = Open();
         return connection.Read(
-            """
-            SELECT count(*), coalesce(sum(is_pinned), 0), coalesce(sum(size_bytes), 0),
-                   (SELECT count(DISTINCT clip_id) FROM clip_groups), (SELECT count(*) FROM forgotten)
-            FROM clips;
+            $"""
+            SELECT count(*), coalesce(sum(c.is_pinned), 0), coalesce(sum(c.size_bytes), 0),
+                   coalesce(sum(EXISTS (SELECT 1 FROM clip_groups cg WHERE cg.clip_id = c.id)), 0), (SELECT count(*) FROM forgotten)
+            FROM clips c WHERE {Listed};
             """,
             row => new StoreStats(row.GetInt64(0), row.GetInt64(1), row.GetInt64(2), row.GetInt64(3), row.GetInt64(4)))[0];
     }
@@ -168,7 +208,7 @@ public sealed partial class ClipStore
             $"""
             SELECT coalesce(sum(u), 0), coalesce(sum(iif(u, size_bytes, 0)), 0), coalesce(sum(NOT u), 0), coalesce(sum(iif(u, 0, size_bytes)), 0),
                    coalesce(max(size_bytes), 0)
-            FROM (SELECT c.size_bytes, {Unprotected} AS u FROM clips c);
+            FROM (SELECT c.size_bytes, {Unprotected} AS u FROM clips c WHERE {Listed});
             """,
             row => new RetentionStats(row.GetInt64(0), row.GetInt64(1), row.GetInt64(2), row.GetInt64(3), row.GetInt64(4), fileBytes))[0];
     }

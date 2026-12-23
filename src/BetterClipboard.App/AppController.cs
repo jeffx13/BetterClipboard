@@ -367,6 +367,7 @@ public sealed partial class AppController
         _ = history.PruneAsync();
     }
 
+        _ = history.DeletePendingAsync();
     private WindowsHistoryImporter WindowsHistory => importer ??= new WindowsHistoryImporter(History);
 
     private ClipStore OpenStore()
@@ -407,7 +408,8 @@ public sealed partial class AppController
         {
             if (!Settings.Current.IsCapturePaused)
             {
-                Notify(UiText.Translate("This copy is too large to keep"), UiText.Translate("Copies of up to 1 GB are kept. It is still on the clipboard."));
+                string largest = ByteSizeText.Format(rules.MaxItemBytes < CaptureRules.LargestItem ? rules.MaxItemBytes : 1L << 30);
+                Notify(UiText.Translate("This copy is too large to keep"), UiText.Format($"Copies of up to {largest} are kept. It is still on the clipboard."));
             }
         });
         trimWriteBack = new TrimWriteBack(History, monitor);

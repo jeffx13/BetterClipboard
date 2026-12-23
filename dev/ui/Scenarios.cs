@@ -188,8 +188,11 @@ internal static class Scenarios
 
     private static string Rows(PanelList list) => string.Join(' ', list.Items.Select(Name).Where(name => name!.StartsWith("qrow ", StringComparison.Ordinal)).Select(name => name![5..]));
 
-    private static async Task<string> StoredRowsAsync(Harness h) =>
-        string.Join(' ', (await h.App.History.GetSearchTextsAsync(new() { Limit = 1000 })).Select(row => row.Text.Trim()).Where(text => text.StartsWith("qrow ", StringComparison.Ordinal)).Select(text => text[5..]).Order());
+    private static async Task<string> StoredRowsAsync(Harness h)
+    {
+        var entries = await Task.WhenAll(Enumerable.Range(1, 300).Select(id => h.App.History.GetEntryAsync(id)));
+        return string.Join(' ', entries.Select(entry => entry?.Preview ?? string.Empty).Where(text => text.StartsWith("qrow ", StringComparison.Ordinal)).Select(text => text[5..]).Order());
+    }
 
     /// <summary>Deletes can be undone for a while, also after the panel was closed; pinned and grouped items and what a search does not show are safe.</summary>
     private static async Task DeletingAsync(Harness h)
@@ -231,6 +234,50 @@ internal static class Scenarios
         h.Check((await h.App.History.GetStatsAsync()).Count == before - 7, $"{before - (await h.App.History.GetStatsAsync()).Count} deleted, not 7");
     }
 
+
+        // What the user does with an item after deleting it keeps it.
+        var edited = list.Items.First(item => Name(item) == "qrow 4");
+        list.Select(edited);
+        h.Key(Delete);
+        await h.SettleAsync(200);
+        h.Check(Rows(list) == "3", $"after one more delete: {Rows(list)}");
+        await h.ChangeTextAsync(edited.Id, "qrow 4 typed on");
+        await h.SettleAsync(250);
+        h.Check(Rows(list) == "3 4 typed on", $"after its text was edited: {Rows(list)}");
+        await UndoIsOverAsync(h);
+        h.Check(await StoredRowsAsync(h) == "3 4 typed on", $"stored after an edit: {await StoredRowsAsync(h)}");
+        await DeletingInAnotherAppsTabAsync(h);
+    }
+
+    /// <summary>A kept command does not come back from PowerShell's own list while its deletion can be undone, nor after.</summary>
+    private static async Task DeletingInAnotherAppsTabAsync(Harness h)
+    {
+        string folder = Path.Combine(h.App.Paths.DataDirectory, "sources", "PSREADLINE");
+        Directory.CreateDirectory(folder);
+        await File.WriteAllTextAsync(Path.Combine(folder, "ConsoleHost_history.txt"), "qrow first\nqrow second\nqrow third\n");
+        h.Key(Escape);
+        h.Key(Escape);
+        var view = (await h.OpenPanelAsync()).View;
+        Harness.Call(view, "ShowTab", ClipFilter.PowerShell);
+        await h.SettleAsync(300);
+        h.Check(Rows(view.List) == "third second first", $"typed in PowerShell: {Rows(view.List)}");
+        var second = view.List.Items.First(item => Name(item) == "qrow second");
+        view.TogglePin(second);
+        await h.SettleAsync(250);
+        view.TogglePin(view.List.Items.First(item => Name(item) == "qrow second"));
+        await h.SettleAsync(250);
+        view.List.Select(view.List.Items.First(item => Name(item) == "qrow second"));
+        h.Check(view.List.Selected!.Outside is null, "the pinned command is not in the history");
+        h.Key(Delete);
+        await h.SettleAsync(300);
+        h.Check(!Rows(view.List).Contains("second", StringComparison.Ordinal), $"after deleting the kept one: {Rows(view.List)}");
+        h.Key('Z', HotkeyModifiers.Control);
+        await h.SettleAsync(300);
+        h.Check(Rows(view.List).Contains("second", StringComparison.Ordinal) && Name(view.List.Selected) == "qrow second", $"after undo: {Rows(view.List)}, '{Name(view.List.Selected)}' selected");
+        h.Key(Delete);
+        await UndoIsOverAsync(h);
+        await view.List.RefreshAsync();
+        h.Check(!Rows(view.List).Contains("second", StringComparison.Ordinal), $"once the time to undo was over: {Rows(view.List)}");
     /// <summary>What happens 8 seconds after a delete.</summary>
     private static async Task UndoIsOverAsync(Harness h)
     {

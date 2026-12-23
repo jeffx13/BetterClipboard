@@ -112,7 +112,7 @@
   "Copied in Notepad++": "Copiado en Notepad++",
   "Copied: press Ctrl+V to paste": "Copiado: presiona Ctrl+V para pegar",
   "Copies are not being kept": "Las copias no se están guardando",
-  "Copies of up to 1 GB are kept. It is still on the clipboard.": "Se guardan copias de hasta 1 GB. Sigue en el portapapeles.",
+  "Copies of up to {0} are kept. It is still on the clipboard.": "Se guardan copias de hasta {0}. Sigue en el portapapeles.",
   "Copy": "Copiar",
   "Copy image as a file": "Copiar imagen como archivo",
   "Copy only": "Solo copiar",

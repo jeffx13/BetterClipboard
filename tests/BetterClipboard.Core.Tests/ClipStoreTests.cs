@@ -89,30 +89,69 @@ public sealed class ClipStoreTests : IDisposable
     }
 
     [Fact]
-    public void ClearOfWhatWasFound_SparesWhatWasCopiedUsedPinnedOrGroupedSince()
+    public void ClearLater_TakesAllOffTheLists_AndSparesWhatTheUserDoesSomethingWith()
     {
-        foreach (string text in new[] { "old", "older", "used again", "pinned since", "grouped since" })
+        string[] since = ["copied since", "used since", "pinned since", "grouped since", "titled since", "edited since"];
+        foreach (string text in (string[])["old", "older", .. since])
         {
             Add(TestData.Text(text));
         }
 
         Add(TestData.Text("pinned", pin: true));
-        long IdOf(string text) => store.Query(new ClipQuery { SearchText = text }).Single(entry => entry.Preview == text).Id;
-        string[] Left(ClearedEntries? except) => [.. store.Query(new ClipQuery { Except = except }).Select(entry => entry.Preview).Order()];
+        long picture = Add(TestData.Image(1))!.Entry.Id;
+        var ids = store.Query(new ClipQuery()).ToDictionary(entry => entry.Preview, entry => entry.Id);
+        string[] Listed() => [.. store.Query(new ClipQuery()).Select(entry => entry.Preview).Order()];
+        var later = TestData.Now.AddMinutes(2);
 
-        var cleared = store.FindClearable(TestData.Now.AddMinutes(1));
-        Assert.Equal(5, cleared.Count);
-        Assert.Equal(["pinned"], Left(cleared));
-        Assert.Empty(store.Query(new ClipQuery { SearchText = "old", Except = cleared }));
+        Assert.Equal(9, store.ClearLater(batch: 1, TestData.Now.AddMinutes(1)));
+        Assert.Equal(0, store.ClearLater(batch: 1, TestData.Now.AddMinutes(1)));
+        Assert.Equal(["pinned"], Listed());
+        Assert.Empty(store.Query(new ClipQuery { SearchText = "old" }));
+        Assert.Equal((1, 1L), (store.Count(new ClipQuery()), store.GetStats().Count));
 
-        Add(TestData.Text("new", TestData.Now.AddMinutes(2)));
-        Add(TestData.Text("used again", TestData.Now.AddMinutes(2)));
-        store.SetPinned(IdOf("pinned since"), true, TestData.Now.AddMinutes(2));
-        store.AddToGroup(IdOf("grouped since"), store.CreateGroup("Work", "\uE821", TestData.Now).Id, TestData.Now.AddMinutes(2));
-        Assert.Equal(["new", "pinned", "used again"], Left(cleared));
+        Add(TestData.Text("copied since", later));
+        store.Touch(ids["used since"], TestData.Now, toTop: false);
+        store.SetPinned(ids["pinned since"], true, later);
+        store.AddToGroup(ids["grouped since"], store.CreateGroup("Work", "\uE821", TestData.Now).Id, later);
+        store.SetTitle(ids["titled since"], "A title");
+        var typed = TestData.Text("edited since!", later);
+        store.ReplaceContent(ids["edited since"], typed, ContentClassifier.Classify(typed)!);
+        Assert.NotNull(store.SetPictureText(picture, "read by the app itself"));
+        string[] kept = [.. since.Select(text => text == "edited since" ? "edited since!" : text).Append("pinned").Order()];
+        Assert.Equal(kept, Listed());
 
-        Assert.Equal(2, store.Clear(cleared));
-        Assert.Equal(["grouped since", "new", "pinned", "pinned since", "used again"], Left(null));
+        Assert.Equal([ids["old"], ids["older"], picture], store.DeletePending(batch: 1, later).Order());
+        Assert.Equal(kept, Listed());
+        Assert.Null(store.GetEntry(ids["old"]));
+        var import = TestData.Text("copied before the clear", TestData.Now, ClipOrigin.WindowsHistory);
+        Assert.Null(store.Upsert(import, ContentClassifier.Classify(import)!, null, bumpIfExists: false));
+    }
+
+    [Fact]
+    public void DeleteLater_ComesBackOrGoesABatchAtATime_AlsoAfterARestart()
+    {
+        long one = Add(TestData.Text("one"))!.Entry.Id, two = Add(TestData.Text("two"))!.Entry.Id, three = Add(TestData.Text("three", pin: true))!.Entry.Id;
+        store.DeleteLater([one], batch: 1);
+        store.DeleteLater([two, three, 999], batch: 2);
+        Assert.Empty(store.Query(new ClipQuery()));
+        Assert.Empty(store.ReadPinned().Clips);
+
+        store.BringBack(batch: 1);
+        Assert.Equal([one], store.Query(new ClipQuery()).Select(entry => entry.Id));
+        Assert.Empty(store.DeletePending(batch: 1, TestData.Now));
+
+        store.DeleteLater([one], batch: 3);
+        Assert.Equal([one], store.DeletePending(batch: 3, TestData.Now));
+        store.Dispose();
+        store.Initialize();
+        Assert.Empty(store.Query(new ClipQuery()));
+        Assert.Equal([two, three], store.DeletePending(batch: null, TestData.Now).Order());
+
+        // An import brings back nothing deleted, but what else was copied before: nothing was cleared.
+        var again = TestData.Text("two", TestData.Now.AddDays(1), ClipOrigin.WindowsHistory);
+        Assert.Null(store.Upsert(again, ContentClassifier.Classify(again)!, null, bumpIfExists: false));
+        var other = TestData.Text("other", TestData.Now.AddDays(-1), ClipOrigin.WindowsHistory);
+        Assert.NotNull(store.Upsert(other, ContentClassifier.Classify(other)!, null, bumpIfExists: false));
     }
 
     [Fact]
@@ -293,8 +332,9 @@ public sealed class ClipStoreTests : IDisposable
             "retain_from_utc", "path_count", "run_last_utc", "source_title", "edited_utc", "title", "picture_text",
             "file_path", "file_size", "file_created_utc", "file_modified_utc", "file_format",
         ];
-        string[] tables = ["clip_groups", "groups", "forgotten", "tracked_documents", "prompts_fts", "prompts", "prompt_files", "prompt_tombstones"];
+        string[] tables = ["pending_deletes", "clip_groups", "groups", "forgotten", "tracked_documents", "prompts_fts", "prompts", "prompt_files", "prompt_tombstones"];
         temp.Execute(string.Concat([
+            "DROP TRIGGER pending_deletes_used;",
             .. indexes.Select(index => $"DROP INDEX ix_clips_{index};"),
             .. columns.Select(column => $"ALTER TABLE clips DROP COLUMN {column};"),
             .. tables.Select(table => $"DROP TABLE {table};"),
@@ -305,6 +345,10 @@ public sealed class ClipStoreTests : IDisposable
         Assert.Equal("Named", store.SetTitle(id, "Named")!.Title);
         Assert.True(store.AddToGroup(id, store.CreateGroup("Work", GroupIconCatalog.Default.Glyph, TestData.Now).Id, TestData.Now));
         Assert.Equal(PromptStats.Empty, store.GetPromptStats(null));
+        store.DeleteLater([id], batch: 1);
+        Assert.Empty(store.Query(new ClipQuery()));
+        store.SetTitle(id, "Named again");
+        Assert.Single(store.Query(new ClipQuery()));
         Assert.NotNull(store.Forget(id, TestData.Now));
         Assert.Single(store.GetForgotten());
     }

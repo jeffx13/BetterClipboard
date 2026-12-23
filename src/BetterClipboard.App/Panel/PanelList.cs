@@ -1,8 +1,11 @@
 using System.Collections.ObjectModel;
 using BetterClipboard.Core.Diagnostics;
+using BetterClipboard.Core.Editing;
 using BetterClipboard.Core.Localization;
 using BetterClipboard.Core.Presentation;
+using BetterClipboard.Core.Prompts;
 using BetterClipboard.Core.Services;
+using BetterClipboard.Core.Shells;
 using BetterClipboard.Core.Storage;
 
 namespace BetterClipboard.App.Panel;
@@ -16,10 +19,15 @@ public sealed class PanelList(AppController app)
     /// <summary>A pause this long after a key ends the word, so that not every letter is searched for.</summary>
     private static readonly TimeSpan TypingSettles = TimeSpan.FromMilliseconds(150);
 
+    private static long lastBatch;
+
     private readonly CardSelection marks = new();
     private readonly Dictionary<long, (PanelItem Item, ClipFilter Tab)> deleting = [];
-    private ClearedEntries? cleared;
-    private bool committing;
+
+    /// <summary>What this list has to leave out itself: the history does not yet, or another app lists it.</summary>
+    private readonly HashSet<string> leftOut = [];
+    private long batch = ++lastBatch;
+    private int cleared;
     private ListPages? pages;
     private CancellationTokenSource? loading;
     private Task load = Task.CompletedTask;
@@ -69,14 +77,13 @@ public sealed class PanelList(AppController app)
     /// <summary>The place of the newest copy, below the pinned items; a search starts with its best match. -1 for an empty list.</summary>
     public int FirstIndex => Query.IsSearching ? (Items.Count > 0 ? 0 : -1) : PanelNavigation.ArmedRow(Items, item => item.Entry.IsPinned, Query.PinnedFirst);
 
-    /// <summary>How many items are off the list but not deleted yet.</summary>
-    public int PendingCount => (cleared?.Count ?? 0)
-        + deleting.Values.Count(gone => gone.Item.Outside is not null || cleared?.Contains(gone.Item.Id, gone.Item.Entry.LastUsedUtc.ToUnixTimeMilliseconds()) != true);
+    /// <summary>How many items are off the list and can still come back.</summary>
+    public int PendingCount => cleared + deleting.Count;
 
     /// <summary>Whether what is off the list only stays away until another app shows it again.</summary>
-    public bool OnlyHides => cleared is null && !deleting.Values.All(gone => gone.Item.Outside is null or SentPrompt);
+    public bool OnlyHides => cleared == 0 && !deleting.Values.All(gone => gone.Item.Outside is null or SentPrompt);
 
-    public bool CanUndo => !committing && (deleting.Count > 0 || cleared is not null);
+    public bool CanUndo => PendingCount > 0;
 
     /// <summary>Whether the last change left this item in its place. Others are gone or new, or stand elsewhere because they were pinned or used.</summary>
     public bool HasStayed(PanelItem item) => stayed.Contains(item);
@@ -163,11 +170,12 @@ public sealed class PanelList(AppController app)
     public void NoteHistoryChange(ClipChangedEventArgs change, bool atNewest)
     {
         historyVersion++;
-        if (change is { EntryId: { } id, Entry: { } now } && deleting.TryGetValue(id, out var gone)
-            && (now.LastUsedUtc > gone.Item.Entry.LastUsedUtc || now.IsPinned != gone.Item.Entry.IsPinned))
+        if (change is { EntryId: { } id, Entry: { } now } && deleting.TryGetValue(id, out var gone) && gone.Item.Entry is var then
+            && (now.UseCount > then.UseCount || now.IsPinned != then.IsPinned || now.EditedUtc != then.EditedUtc || now.Title != then.Title || now.GroupIds.Count > then.GroupIds.Count))
         {
-            // Copied or pinned again after all: it stays.
+            // The history keeps it after all.
             deleting.Remove(id);
+            leftOut.ExceptWith(KeysOf(gone));
         }
 
         var item = Items.FirstOrDefault(known => known.Id == change.EntryId);
@@ -275,39 +283,74 @@ public sealed class PanelList(AppController app)
     }
 
     /// <summary>Takes items off the list; they are deleted once <see cref="CommitDeletesAsync"/> runs, unless undone.</summary>
-    public void Delete(IReadOnlyList<PanelItem> items)
+    /// <returns>Whether that worked.</returns>
+    public async Task<bool> DeleteAsync(IReadOnlyList<PanelItem> items)
     {
         foreach (var item in items)
         {
             deleting[item.Id] = (item, Query.Tab);
+            leftOut.UnionWith(KeysOf(deleting[item.Id]));
         }
 
         Remove(items);
+        var entries = items.Where(item => item.Outside is null).ToList();
+        if (entries.Count == 0)
+        {
+            return true;
+        }
+
+        try
+        {
+            await app.History.DeleteLaterAsync([.. entries.Select(item => item.Id)], batch);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            AppLog.Error("Deleting items failed.", ex);
+            foreach (var item in entries)
+            {
+                if (deleting.Remove(item.Id, out var kept))
+                {
+                    leftOut.ExceptWith(KeysOf(kept));
+                }
+            }
+
+            return false;
+        }
+        finally
+        {
+            // From now on the history leaves them out.
+            leftOut.ExceptWith(entries.Select(item => item.DraftKey));
+            historyVersion++;
+            _ = RefreshSoonAsync();
+        }
     }
 
-    /// <summary>Takes everything off the list, in every tab, but what is pinned or in a group. It is deleted together with what <see cref="Delete"/> took off.</summary>
+    /// <summary>Takes everything off the list, in every tab, but what is pinned or in a group. It is deleted together with what <see cref="DeleteAsync"/> took off.</summary>
     public async Task ClearAsync()
     {
-        cleared = await app.History.FindClearableAsync() is { Count: > 0 } all ? all : null;
+        long current = batch;
+        int count = await app.History.ClearLaterAsync(current);
+        cleared += current == batch ? count : 0;
         await ShowAsync(Query, toFirst: true);
     }
 
     public void UndoDeletes()
     {
-        var back = deleting.Keys.ToHashSet();
-        bool all = cleared is not null;
-        deleting.Clear();
-        cleared = null;
+        bool all = cleared > 0;
+        var (undone, items) = EndBatch();
+        var back = items.Select(gone => gone.Item.Id).ToHashSet();
         _ = RestoreAsync();
 
         async Task RestoreAsync()
         {
+            await BringBackAsync(undone, items);
             await ShowAsync(Query, toFirst: all);
             Select(Items.FirstOrDefault(item => back.Contains(item.Id)) ?? Selected);
         }
     }
 
-    /// <returns>Whether that worked.</returns>
+    /// <returns>Whether that worked. What could not be deleted is on the list again.</returns>
     public async Task<bool> CommitDeletesAsync()
     {
         if (!CanUndo)
@@ -315,9 +358,7 @@ public sealed class PanelList(AppController app)
             return true;
         }
 
-        var items = deleting.Values.ToList();
-        var all = cleared;
-        committing = true;
+        var (due, items) = EndBatch();
         try
         {
             foreach (var (item, tab) in items)
@@ -325,38 +366,41 @@ public sealed class PanelList(AppController app)
                 await (item.Outside is { } outside ? outside.HideAsync(app.History) : app.HideTwinAsync(item.Entry, tab));
             }
 
-            long[] ids = [.. items.Select(gone => gone.Item).Where(item => item.Outside is null && deleting.ContainsKey(item.Id)).Select(item => item.Id)];
-            if (ids.Length > 0)
-            {
-                await app.History.DeleteAsync(ids);
-            }
-
-            if (all is not null)
-            {
-                await app.History.ClearAsync(all);
-            }
-
+            await app.History.DeletePendingAsync(due);
+            leftOut.ExceptWith(items.SelectMany(KeysOf));
             return true;
         }
         catch (Exception ex)
         {
             AppLog.Error("Deleting items failed.", ex);
+            await BringBackAsync(due, items);
             return false;
         }
-        finally
+    }
+
+    /// <summary>What is deleted from now on is deleted or brought back on its own.</summary>
+    private (long Batch, List<(PanelItem Item, ClipFilter Tab)> Items) EndBatch()
+    {
+        var ended = (batch, deleting.Values.ToList());
+        batch = ++lastBatch;
+        deleting.Clear();
+        cleared = 0;
+        return ended;
+    }
+
+    private async Task BringBackAsync(long undone, List<(PanelItem Item, ClipFilter Tab)> items)
+    {
+        try
         {
-            foreach (var (item, _) in items)
-            {
-                deleting.Remove(item.Id);
-            }
-
-            if (cleared == all)
-            {
-                cleared = null;
-            }
-
-            committing = false;
+            await app.History.BringBackAsync(undone);
         }
+        catch (Exception ex)
+        {
+            AppLog.Error("Bringing back deleted items failed.", ex);
+            app.Tell(UiText.Format($"The history could not be written: {ex.Message}"));
+        }
+
+        leftOut.ExceptWith(items.SelectMany(KeysOf));
     }
 
     /// <summary>Takes an item off the list without deleting it.</summary>
@@ -369,7 +413,7 @@ public sealed class PanelList(AppController app)
     public async Task<IReadOnlyList<PanelItem>?> AllDeletableAsync()
     {
         var query = Query;
-        var every = new ListPages(app, query, cleared);
+        var every = new ListPages(app, query);
         var rows = new List<ListRow>();
         while (every.HasMore)
         {
@@ -408,7 +452,7 @@ public sealed class PanelList(AppController app)
             do
             {
                 version = historyVersion;
-                next = new ListPages(app, query, cleared);
+                next = new ListPages(app, query);
                 rows.Clear();
                 do
                 {
@@ -508,11 +552,11 @@ public sealed class PanelList(AppController app)
     /// <summary>Items already on the list stay the same objects, so that their pictures need not be read again.</summary>
     private List<PanelItem> ToItems(IReadOnlyList<ListRow> rows)
     {
-        var known = Items.ToDictionary(item => item.Outside?.DraftKey ?? $"{item.Id}");
+        var known = Items.ToDictionary(item => item.DraftKey);
         var items = new List<PanelItem>(rows.Count);
         foreach (var row in rows)
         {
-            if (known.TryGetValue(row.Item?.DraftKey ?? $"{row.Entry!.Id}", out var item) && item.Kind == (row.Entry ?? row.Item!.Entry).Kind)
+            if (known.TryGetValue(row.Item?.DraftKey ?? EditDrafts.EntryKey(row.Entry!.Id), out var item) && item.Kind == (row.Entry ?? row.Item!.Entry).Kind)
             {
                 item.Update(row);
             }
@@ -521,7 +565,7 @@ public sealed class PanelList(AppController app)
                 item = new PanelItem(row.Entry?.Id ?? nextOutsideId--, row);
             }
 
-            if (!deleting.ContainsKey(item.Id) && !IsBeingHidden(item))
+            if (!leftOut.Contains(item.DraftKey))
             {
                 items.Add(item);
             }
@@ -530,8 +574,21 @@ public sealed class PanelList(AppController app)
         return items;
     }
 
-    private bool IsBeingHidden(PanelItem item) =>
-        item.Outside is not null && deleting.Values.Any(gone => gone.Item.Outside is not null && gone.Item.DraftKey == item.DraftKey);
+    /// <summary>What a deleted item could come back as before it is gone: itself, or in the tab of another app the same item of that app's list.</summary>
+    private static IEnumerable<string> KeysOf((PanelItem Item, ClipFilter Tab) gone)
+    {
+        string hash = gone.Item.Entry.ContentHash;
+        string? twin = gone.Tab switch
+        {
+            ClipFilter.PowerShell => EditDrafts.CommandKey(ShellKind.PowerShell, hash),
+            ClipFilter.Cmd => EditDrafts.CommandKey(ShellKind.Cmd, hash),
+            ClipFilter.ClaudeCode => EditDrafts.PromptKey(PromptAgent.ClaudeCode, hash),
+            ClipFilter.Codex => EditDrafts.PromptKey(PromptAgent.Codex, hash),
+            ClipFilter.Everything => EditDrafts.PickKey(hash),
+            _ => null,
+        };
+        return twin is null ? [gone.Item.DraftKey] : [gone.Item.DraftKey, twin];
+    }
 
     private void Remove(IReadOnlyList<PanelItem> gone)
     {

@@ -27,6 +27,7 @@ public sealed record CaptureRules
 
     public static CaptureRules FromSettings(AppSettings settings)
     {
+        var retention = RetentionPolicy.From(settings.RetentionDays, settings.MaxTotalSizeMB);
         return new CaptureRules
         {
             IsPaused = settings.IsCapturePaused,
@@ -37,7 +38,10 @@ public sealed record CaptureRules
             IgnoredProcessNames = new HashSet<string>(
                 settings.IgnoredApps.Select(NormalizeProcessName).Where(n => n.Length > 0),
                 StringComparer.OrdinalIgnoreCase),
-            Retention = RetentionPolicy.From(settings.RetentionDays, settings.MaxTotalSizeMB),
+            Retention = retention,
+
+            // What is larger than the whole history may be would not stay.
+            MaxItemBytes = retention.MaxTotalBytes > 0 ? Math.Min(LargestItem, retention.MaxTotalBytes) : LargestItem,
         };
     }
 

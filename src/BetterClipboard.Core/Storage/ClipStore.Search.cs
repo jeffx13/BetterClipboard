@@ -77,7 +77,7 @@ public sealed partial class ClipStore
 
     private static List<string> Scope(ClipQuery query, SqliteCommand command)
     {
-        var conditions = new List<string>();
+        var conditions = new List<string> { Listed };
         if (Condition(query.Filter) is { } filter)
         {
             conditions.Add(filter);
@@ -93,11 +93,6 @@ public sealed partial class ClipStore
         {
             conditions.Add("EXISTS (SELECT 1 FROM clip_groups cg WHERE cg.clip_id = c.id AND cg.group_id = $group)");
             command.Add(("$group", group));
-        }
-
-        if (query.Except is { } cleared)
-        {
-            conditions.Add($"NOT {IsAmong(command.Connection!, cleared)}");
         }
 
         command.Add(("$limit", Math.Max(1, query.Limit)), ("$offset", Math.Max(0, query.Offset)));

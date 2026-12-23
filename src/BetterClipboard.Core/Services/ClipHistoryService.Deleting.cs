@@ -30,38 +30,45 @@ public sealed partial class ClipHistoryService
         {
             var files = recycleFiles ? ScreenshotsOf(ids) : [];
             var deleted = store.DeleteMany(ids, time.GetUtcNow());
-            if (deleted.Count == 1)
-            {
-                Raise(ClipChangeKind.Removed, id: deleted[0]);
-            }
-            else if (deleted.Count > 1)
-            {
-                AppLog.Info($"Deleted {deleted.Count:N0} entries at once.");
-                Raise(ClipChangeKind.Reset);
-            }
-
+            RaiseDeleted(deleted);
             return (deleted, files);
         }).ConfigureAwait(false);
         await RecycleAsync(files).ConfigureAwait(false);
         return deleted;
     }
 
+    /// <summary>
+    /// Takes entries off every list; <see cref="DeletePendingAsync"/> deletes them, unless they are used, edited, titled, pinned or
+    /// grouped before, or brought back. That is stored: if the app ends meanwhile, its next start deletes them.
+    /// </summary>
+    /// <param name="batch">What is deleted or brought back together.</param>
+    public Task DeleteLaterAsync(IReadOnlyList<long> ids, long batch) => EnqueueAsync(() => store.DeleteLater(ids, batch));
+
+    /// <summary>The same for everything that is neither pinned nor in a group.</summary>
+    /// <returns>How many entries went off the lists.</returns>
+    public Task<int> ClearLaterAsync(long batch) => EnqueueAsync(() => store.ClearLater(batch, time.GetUtcNow()));
+
+    public Task BringBackAsync(long batch) => EnqueueAsync(() => store.BringBack(batch));
+
+    /// <param name="batch">Null for all there are, which at the start are those of the last run.</param>
+    public async Task DeletePendingAsync(long? batch = null)
+    {
+        var files = await EnqueueAsync(() =>
+        {
+            var files = ScreenshotsIn(() => store.GetPendingWithFile(batch));
+            RaiseDeleted(store.DeletePending(batch, time.GetUtcNow()));
+            return files;
+        }).ConfigureAwait(false);
+        await RecycleAsync(files).ConfigureAwait(false);
+    }
+
     /// <summary>Deletes everything, or everything that is neither pinned nor in a group.</summary>
-    public Task<int> ClearAsync(bool includePinned) => ClearAsync(entry => IsCleared(entry, includePinned), () => store.Clear(includePinned, time.GetUtcNow()));
-
-    /// <summary>What clearing would delete now, for a clear that can be undone until <see cref="ClearAsync(ClearedEntries)"/>.</summary>
-    public Task<ClearedEntries> FindClearableAsync() => EnqueueAsync(() => store.FindClearable(time.GetUtcNow()));
-
-    public Task<int> ClearAsync(ClearedEntries entries) => ClearAsync(
-        entry => IsCleared(entry, includePinned: false) && entries.Contains(entry.Id, entry.LastUsedUtc.ToUnixTimeMilliseconds()),
-        () => store.Clear(entries));
-
-    private async Task<int> ClearAsync(Func<ClipEntry, bool> isCleared, Func<int> clear)
+    public async Task<int> ClearAsync(bool includePinned)
     {
         var (removed, files) = await EnqueueAsync(() =>
         {
-            var files = ScreenshotsOf(null).Where(isCleared).ToList();
-            int removed = clear();
+            var files = ScreenshotsOf(null).Where(entry => IsCleared(entry, includePinned)).ToList();
+            int removed = store.Clear(includePinned, time.GetUtcNow());
             Raise(ClipChangeKind.Reset);
             return (removed, files);
         }).ConfigureAwait(false);
@@ -171,6 +178,19 @@ public sealed partial class ClipHistoryService
         _ => ShellTab.ParseHidden(store.GetStateValue(part.StateName)).Count,
     };
 
+    private void RaiseDeleted(IReadOnlyList<long> deleted)
+    {
+        if (deleted.Count == 1)
+        {
+            Raise(ClipChangeKind.Removed, id: deleted[0]);
+        }
+        else if (deleted.Count > 1)
+        {
+            AppLog.Info($"Deleted {deleted.Count:N0} entries at once.");
+            Raise(ClipChangeKind.Reset);
+        }
+    }
+
     private ForgetResult? RaiseForgotten(ForgetResult? result)
     {
         foreach (long id in result?.RemovedIds ?? [])
@@ -210,8 +230,10 @@ public sealed partial class ClipHistoryService
     private static bool IsCleared(ClipEntry entry, bool includePinned) => includePinned || (!entry.IsPinned && entry.GroupIds.Count == 0);
 
     /// <param name="ids">Null for all.</param>
-    private IReadOnlyList<ClipEntry> ScreenshotsOf(IReadOnlyList<long>? ids) => FileRecycler is null ? [] :
-        [.. store.GetEntriesWithFile(ids).Where(entry => entry is { Kind: ClipKind.Image, Origin: ClipOrigin.WindowsScreenshot or ClipOrigin.ShareX })];
+    private IReadOnlyList<ClipEntry> ScreenshotsOf(IReadOnlyList<long>? ids) => ScreenshotsIn(() => store.GetEntriesWithFile(ids));
+
+    private IReadOnlyList<ClipEntry> ScreenshotsIn(Func<IReadOnlyList<ClipEntry>> withFile) => FileRecycler is null ? [] :
+        [.. withFile().Where(entry => entry is { Kind: ClipKind.Image, Origin: ClipOrigin.WindowsScreenshot or ClipOrigin.ShareX })];
 
     /// <summary>The files that no other entry stands for, and that nobody changed since they were saved.</summary>
     private List<string> Recyclable(IEnumerable<ClipEntry> deleted, IReadOnlySet<string> needed) =>

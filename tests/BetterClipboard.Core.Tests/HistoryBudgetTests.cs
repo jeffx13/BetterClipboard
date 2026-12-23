@@ -2,6 +2,7 @@ using BetterClipboard.Core.Content;
 using BetterClipboard.Core.Model;
 using BetterClipboard.Core.Presentation;
 using BetterClipboard.Core.Services;
+using BetterClipboard.Core.Settings;
 using BetterClipboard.Core.Storage;
 
 namespace BetterClipboard.Core.Tests;
@@ -112,6 +113,31 @@ public sealed class HistoryBudgetTests : IDisposable
         Assert.Equal(new PruneResult(2, 2, picture.SizeBytes), store.Prune(new RetentionPolicy(null, picture.SizeBytes), TestData.Now));
         Assert.Equal([picture.Id], Ids());
         Assert.Equal(new PruneResult(1, 1, 0), store.Prune(new RetentionPolicy(null, picture.SizeBytes - 1), TestData.Now));
+    }
+
+    [Fact]
+    public void Prune_DoesNotCountWhatTheUserJustDeleted()
+    {
+        var (old, large, latest) = (Add("old", 100, -60), Add("large", 900, -30), Add("latest", 100, 0));
+        var policy = new RetentionPolicy(null, old.SizeBytes + latest.SizeBytes);
+        store.DeleteLater([large.Id], batch: 1);
+        Assert.Equal(new PruneResult(0, 0, policy.MaxTotalBytes), store.Prune(policy, TestData.Now));
+
+        store.BringBack(batch: 1);
+        Assert.Equal(1, store.Prune(policy, TestData.Now).Removed);
+        Assert.Equal([old.Id, latest.Id], Ids().Order());
+    }
+
+    [Fact]
+    public void Prune_OfOneLargerThanTheLimit_TakesOnlyThatOne()
+    {
+        var old = Add("old", 100, -60);
+        var picture = Add(TestData.Image(1, 100));
+        var large = Add("large", 900, -10);
+        Assert.Equal(new PruneResult(1, 1, old.SizeBytes + picture.SizeBytes), store.Prune(new RetentionPolicy(null, large.SizeBytes - 1), TestData.Now));
+        Assert.Equal([old.Id, picture.Id], Ids().Order());
+        Assert.Equal(256L * 1024 * 1024, CaptureRules.FromSettings(new AppSettings { MaxTotalSizeMB = 256 }).MaxItemBytes);
+        Assert.Equal(CaptureRules.LargestItem, CaptureRules.FromSettings(new AppSettings { MaxTotalSizeMB = 0 }).MaxItemBytes);
     }
 
     [Fact]

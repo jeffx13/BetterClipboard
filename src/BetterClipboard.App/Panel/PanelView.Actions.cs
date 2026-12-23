@@ -59,7 +59,7 @@ public sealed partial class PanelView
         return true;
     }
 
-    internal void DeleteChosen() => Delete(List.Chosen);
+    internal void DeleteChosen() => _ = DeleteAsync(List.Chosen);
 
     internal void ViewSelected()
     {
@@ -355,14 +355,14 @@ public sealed partial class PanelView
         }
     }
 
-    private void Delete(IReadOnlyList<PanelItem> items)
+    private async Task DeleteAsync(IReadOnlyList<PanelItem> items)
     {
         if (items.Count == 0)
         {
             return;
         }
 
-        List.Delete(items);
+        var deleting = List.DeleteAsync(items);
         OfferUndo();
     }
 
@@ -382,6 +382,10 @@ public sealed partial class PanelView
                 Notify(UiText.Translate("Nothing to delete: pinned and grouped items stay."));
                 return;
             }
+        if (!await deleting)
+        {
+            TellNotDeleted();
+        }
 
             OfferUndo();
             int files = await app.History.CountScreenshotFilesAsync(includePinned: false);
@@ -392,6 +396,8 @@ public sealed partial class PanelView
             }
         }
         catch (Exception ex)
+        // What was deleted before goes, or comes back, together with this.
+        undoTimer.Stop();
         {
             AppLog.Error("Clearing the history failed.", ex);
             Notify(UiText.Translate("The history could not be cleared. Try again."));
@@ -408,11 +414,15 @@ public sealed partial class PanelView
 
         if (items.Count > 0)
         {
-            Delete(items);
+            await DeleteAsync(items);
         }
         else
         {
             Notify(UiText.Translate("Nothing to delete: pinned and grouped items stay."));
+            if (List.CanUndo)
+            {
+                undoTimer.Start();
+            }
         }
     }
 
@@ -426,8 +436,7 @@ public sealed partial class PanelView
         catch (Exception ex)
         {
             AppLog.Error($"Forgetting entry {item.Id} failed.", ex);
-            app.Tell(UiText.Translate("The item could not be deleted. Try again."));
-            _ = List.RefreshAsync();
+            TellNotDeleted();
         }
     }
 

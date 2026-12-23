@@ -568,7 +568,7 @@ public sealed partial class PanelView : UserControl
         }
         else
         {
-            long count = (await app.History.GetStatsAsync()).Count - List.PendingCount;
+            long count = (await app.History.GetStatsAsync()).Count;
             if (tab == ClipFilter.All && group is null)
             {
                 SearchBox.PlaceholderText = count == 0 ? UiText.Translate("Search") : UiText.Plural(count, $"Search {count:N0} item", $"Search {count:N0} items");
@@ -668,9 +668,19 @@ public sealed partial class PanelView : UserControl
         EndUndo();
         if (!await List.CommitDeletesAsync())
         {
-            app.Tell(UiText.Translate("The item could not be deleted. Try again."));
-            _ = List.RefreshAsync();
+            TellNotDeleted();
         }
+    }
+
+    private void TellNotDeleted()
+    {
+        if (!List.CanUndo)
+        {
+            EndUndo();
+        }
+
+        app.Tell(UiText.Translate("The item could not be deleted. Try again."));
+        _ = List.RefreshAsync();
     }
 
     private void UndoButton_Click(object sender, RoutedEventArgs e) => UndoDeletes();

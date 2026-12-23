@@ -61,17 +61,4 @@ public sealed record ClipQuery
 
     /// <summary>The search as other keyboard layouts would have typed it.</summary>
     public IReadOnlyList<string>? SearchAlternates { get; init; }
-
-    /// <summary>Left out: the user cleared these and can still bring them back.</summary>
-    public ClearedEntries? Except { get; init; }
-}
-
-/// <summary>What a clear takes away: each entry as it was used last then. One that is copied or used again since is not meant any more.</summary>
-public sealed class ClearedEntries(IReadOnlyDictionary<long, long> lastUsed, DateTimeOffset at)
-{
-    public DateTimeOffset At => at;
-
-    public int Count => lastUsed.Count;
-
-    public bool Contains(long id, long lastUsedUtc) => lastUsed.TryGetValue(id, out long then) && then == lastUsedUtc;
 }

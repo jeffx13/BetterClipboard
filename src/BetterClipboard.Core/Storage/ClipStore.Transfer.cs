@@ -22,7 +22,7 @@ public sealed partial class ClipStore
             $"""
             SELECT id, kind, preview, search_text, content_hash, created_utc, last_used_utc, use_count, iif(is_pinned, coalesce(pinned_utc, last_used_utc), NULL), origin,
                    source_app_name, source_app_path, image_width, image_height, thumbnail, coalesce(path_count, 0), source_title, title
-            FROM clips c WHERE NOT {Unprotected} ORDER BY coalesce(pinned_utc, 0), id;
+            FROM clips c WHERE NOT {Unprotected} AND {Listed} ORDER BY coalesce(pinned_utc, 0), id;
             """,
             row => (Id: row.GetInt64(0), Record: new PinnedClipRecord(
                 (ClipKind)row.GetInt32(1), row.GetString(2), row.GetString(3), row.GetString(4), row.Time(5), row.Time(6), row.GetInt32(7), row.OptionalTime(8), (ClipOrigin)row.GetInt32(9),
@@ -56,7 +56,8 @@ public sealed partial class ClipStore
         {
             if (connection.Value("SELECT id FROM clips WHERE content_hash = $hash;", ("$hash", clip.ContentHash)) is long known)
             {
-                updated += PinLikeExported(connection, known, clip, groups, now) ? 1 : 0;
+                bool back = connection.Run("DELETE FROM pending_deletes WHERE clip_id = $id;", ("$id", known)) > 0;
+                updated += PinLikeExported(connection, known, clip, groups, now) || back ? 1 : 0;
             }
             else if (IsForgotten(connection, ForgetFingerprint.Of(ContentClassifier.Classify(new ClipCapture { Formats = clip.Formats })?.PlainText, clip.ContentHash)))
             {

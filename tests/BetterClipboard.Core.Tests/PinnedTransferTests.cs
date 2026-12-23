@@ -243,7 +243,7 @@ public sealed class PinnedTransferTests : IAsyncLifetime
     [Fact]
     public async Task Service_ExportsAndImports()
     {
-        await history.AddAsync(TestData.Text("kept", TestData.Now, pin: true));
+        long kept = (await history.AddAsync(TestData.Text("kept", TestData.Now, pin: true)))!.Id;
         string file = Path.Combine(temp.Path, "service.bcpin");
         File.WriteAllText(file, "old");
 
@@ -252,6 +252,12 @@ public sealed class PinnedTransferTests : IAsyncLifetime
         Assert.Equal(1, (await history.GetStatsAsync()).Count);
 
         Assert.Equal(new PinnedImportResult(0, 1), await history.ImportPinnedAsync(file, Password));
+
+        // Deleted a moment ago, and it could still be brought back: the import does.
+        await history.DeleteLaterAsync([kept], batch: 1);
+        Assert.Equal(new PinnedImportResult(0, 0, Updated: 1), await history.ImportPinnedAsync(file, Password));
+        await history.DeletePendingAsync();
+        Assert.Equal(1, (await history.GetStatsAsync()).Count);
     }
 
     [Fact]

@@ -102,6 +102,20 @@ public sealed partial class ClipStore
             PRIMARY KEY (clip_id, group_id)
         ) WITHOUT ROWID;
         CREATE INDEX IF NOT EXISTS ix_clip_groups_group ON clip_groups (group_id, clip_id);
+        CREATE TABLE IF NOT EXISTS pending_deletes (
+            clip_id     INTEGER PRIMARY KEY REFERENCES clips (id) ON DELETE CASCADE,
+            batch       INTEGER NOT NULL,
+            cleared_utc INTEGER
+        );
+        CREATE TRIGGER IF NOT EXISTS pending_deletes_used AFTER UPDATE OF use_count, last_used_utc, edited_utc, is_pinned, title ON clips
+            WHEN new.use_count <> old.use_count OR new.last_used_utc <> old.last_used_utc OR new.edited_utc IS NOT old.edited_utc
+                OR new.is_pinned <> old.is_pinned OR new.title IS NOT old.title
+        BEGIN
+            DELETE FROM pending_deletes WHERE clip_id = new.id;
+        END;
+        CREATE TRIGGER IF NOT EXISTS pending_deletes_grouped AFTER INSERT ON clip_groups BEGIN
+            DELETE FROM pending_deletes WHERE clip_id = new.clip_id;
+        END;
         CREATE TABLE IF NOT EXISTS forgotten (
             id               INTEGER PRIMARY KEY AUTOINCREMENT,
             fingerprint      TEXT    NOT NULL UNIQUE,

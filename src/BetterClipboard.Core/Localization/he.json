@@ -113,7 +113,7 @@
   "Copied in Notepad++": "הועתק ב-Notepad++",
   "Copied: press Ctrl+V to paste": "הועתק: יש ללחוץ על Ctrl+V כדי להדביק",
   "Copies are not being kept": "ההעתקות אינן נשמרות",
-  "Copies of up to 1 GB are kept. It is still on the clipboard.": "נשמרות העתקות של עד 1 GB. היא עדיין נמצאת בלוח.",
+  "Copies of up to {0} are kept. It is still on the clipboard.": "נשמרות העתקות של עד {0}. היא עדיין נמצאת בלוח.",
   "Copy": "העתק",
   "Copy image as a file": "העתק תמונה כקובץ",
   "Copy only": "העתק בלבד",

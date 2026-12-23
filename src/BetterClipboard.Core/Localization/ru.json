@@ -113,7 +113,7 @@
   "Copied in Notepad++": "Скопированное в Notepad++",
   "Copied: press Ctrl+V to paste": "Скопировано: нажмите Ctrl+V, чтобы вставить",
   "Copies are not being kept": "Копии не сохраняются",
-  "Copies of up to 1 GB are kept. It is still on the clipboard.": "Сохраняются копии размером до 1 ГБ. Она остаётся в буфере обмена.",
+  "Copies of up to {0} are kept. It is still on the clipboard.": "Сохраняются копии размером до {0}. Она остаётся в буфере обмена.",
   "Copy": "Копировать",
   "Copy image as a file": "Копировать изображение как файл",
   "Copy only": "Только копировать",

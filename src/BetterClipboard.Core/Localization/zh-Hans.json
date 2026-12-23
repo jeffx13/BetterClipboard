@@ -111,7 +111,7 @@
   "Copied in Notepad++": "在 Notepad++ 中复制的内容",
   "Copied: press Ctrl+V to paste": "已复制：按 Ctrl+V 粘贴",
   "Copies are not being kept": "复制内容未被保留",
-  "Copies of up to 1 GB are kept. It is still on the clipboard.": "最多保留 1 GB 的复制内容。它仍在剪贴板中。",
+  "Copies of up to {0} are kept. It is still on the clipboard.": "最多保留 {0} 的复制内容。它仍在剪贴板中。",
   "Copy": "复制",
   "Copy image as a file": "将图片复制为文件",
   "Copy only": "仅复制",

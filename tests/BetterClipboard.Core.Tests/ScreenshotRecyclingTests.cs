@@ -165,6 +165,21 @@ public sealed class ScreenshotRecyclingTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task DeletePending_RecyclesTheFilesOfWhatReallyGoes()
+    {
+        var gone = await AddAsync(1, ClipOrigin.ShareX, "gone");
+        var back = await AddAsync(2, ClipOrigin.ShareX, "back");
+        await service.DeleteLaterAsync([gone.Id, back.Id], batch: 1);
+        await service.SetPinnedAsync(back.Id, true);
+        await service.DeletePendingAsync(batch: 2);
+        Assert.Empty(recycler.Recycled);
+
+        await service.DeletePendingAsync(batch: 1);
+        Assert.Equal([@"C:\Shots\gone.png"], recycler.Recycled);
+        Assert.NotNull(await service.GetEntryAsync(back.Id));
+    }
+
+    [Fact]
     public async Task DeleteMany_IsOneOperation()
     {
         recycler.FailPath = @"C:\Shots\c.png";

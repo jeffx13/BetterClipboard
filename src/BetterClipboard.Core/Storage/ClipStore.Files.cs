@@ -19,6 +19,13 @@ public sealed partial class ClipStore
             : [.. ids.Distinct().Select(id => GetEntry(connection, id)).OfType<ClipEntry>().Where(entry => entry.File is not null)];
     }
 
+    /// <summary>The same for what <see cref="DeletePending"/> would delete.</summary>
+    public IReadOnlyList<ClipEntry> GetPendingWithFile(long? batch)
+    {
+        using var connection = Open();
+        return connection.Read($"SELECT {EntryColumns} FROM clips c WHERE c.id IN (SELECT clip_id {Due}) AND c.file_path IS NOT NULL;", ReadEntry, ("$batch", batch));
+    }
+
     public IReadOnlySet<string> GetFilePaths()
     {
         using var connection = Open();
