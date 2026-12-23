@@ -9,7 +9,7 @@ internal sealed record Picture(int Left, int Top, int Width, int Height, byte[] 
 internal static class Native
 {
     private const int WH_CALLWNDPROC = 4, WH_CBT = 5, HCBT_ACTIVATE = 5;
-    private const uint WM_SETFOCUS = 0x07, WM_SHOWWINDOW = 0x18, WM_WINDOWPOSCHANGING = 0x46, WM_SYSCOMMAND = 0x112, SWP_SHOWWINDOW = 0x40;
+    private const uint WM_SETFOCUS = 0x07, WM_SHOWWINDOW = 0x18, WM_WINDOWPOSCHANGING = 0x46, WM_KEYDOWN = 0x100, WM_KEYUP = 0x101, WM_SYSCOMMAND = 0x112, SWP_SHOWWINDOW = 0x40;
     private const nint SC_CLOSE = 0xF060;
     private const uint DWMWA_EXTENDED_FRAME_BOUNDS = 9, DWMWA_CLOAK = 13, DWMWA_CLOAKED = 14;
 
@@ -48,6 +48,23 @@ internal static class Native
             return true;
         },
         0);
+
+    /// <summary>A modifier key goes down or up for this thread and a window of it, and for no other program.</summary>
+    public static void SendHeld(nint window, byte key, bool down)
+    {
+        var state = new byte[256];
+        GetKeyboardState(state);
+        state[key] = (byte)(down ? 0x80 : 0);
+        SetKeyboardState(state);
+        EnumChildWindows(
+            window,
+            (child, _) =>
+            {
+                PostMessage(child, down ? WM_KEYDOWN : WM_KEYUP, key, down ? 1 : unchecked((nint)0xC0000001));
+                return true;
+            },
+            0);
+    }
 
     /// <summary>This thread's windows that would be on screen, front to back.</summary>
     public static List<nint> ShownWindows()
@@ -187,6 +204,9 @@ internal static class Native
     [DllImport("user32.dll")] private static extern bool EnumChildWindows(nint parent, WindowProc proc, nint lParam);
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(nint hwnd);
     [DllImport("user32.dll")] private static extern nint SendMessage(nint hwnd, uint message, nint wParam, nint lParam);
+    [DllImport("user32.dll")] private static extern bool PostMessage(nint hwnd, uint message, nint wParam, nint lParam);
+    [DllImport("user32.dll")] private static extern bool GetKeyboardState(byte[] state);
+    [DllImport("user32.dll")] private static extern bool SetKeyboardState(byte[] state);
     [DllImport("user32.dll")] private static extern bool GetWindowRect(nint hwnd, out Rect rect);
     [DllImport("user32.dll")] private static extern nint GetAncestor(nint hwnd, uint flags);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(nint hwnd, [Out] char[] name, int length);

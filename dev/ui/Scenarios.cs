@@ -47,6 +47,7 @@ internal static class Scenarios
         ["pinning"] = PinningAsync,
         ["pasting"] = PastingAsync,
         ["keys"] = KeysAsync,
+        ["converting"] = ConvertingAsync,
         ["searching"] = SearchingAsync,
         ["trouble"] = TroubleAsync,
         ["staying"] = StayingAsync,
@@ -108,6 +109,10 @@ internal static class Scenarios
         h.Key(Down);
         h.Key(Down);
         await h.ShotAsync("panel-second" + look);
+        h.Hold(HotkeyModifiers.Control);
+        await h.SettleAsync(250);
+        await h.ShotAsync("panel-numbers" + look);
+        h.Hold(HotkeyModifiers.None);
 
         h.Key(Down, HotkeyModifiers.Shift);
         h.Key(Down, HotkeyModifiers.Shift);
@@ -426,6 +431,46 @@ internal static class Scenarios
     {
         var list = await RowsAsync(h, 4);
         var view = h.Panel.View;
+        h.Hold(HotkeyModifiers.Control);
+        h.Check(Numbers().Length == 0, "the numbers show at once: " + Numbers());
+        await h.SettleAsync(250);
+        h.Check(Numbers() == "1 2 3 4 5 6 7 8 9", "the numbers with Ctrl held: " + Numbers());
+        h.Key('D', HotkeyModifiers.Control);
+        await h.SettleAsync();
+        h.Check(Name(list.Items[list.FirstIndex]) == "qrow 2" && Numbers() == "1 2 3 4 5 6 7 8 9", "the numbers after a delete: " + Numbers());
+        h.Hold(HotkeyModifiers.Control | HotkeyModifiers.Alt);
+        h.Check(Numbers().Length == 0, "numbers with Ctrl+Alt held: " + Numbers());
+        h.Key('Z', HotkeyModifiers.Control);
+        await h.SettleAsync();
+        h.Hold(HotkeyModifiers.Control);
+        h.Key('C', HotkeyModifiers.Control);
+        await h.SettleAsync(250);
+        h.Check(Numbers().Length == 0, "numbers after Ctrl+C: " + Numbers());
+        h.Hold(HotkeyModifiers.None);
+        h.Hold(HotkeyModifiers.Control | HotkeyModifiers.Shift);
+        await h.SettleAsync(250);
+        h.Key(MenuKey);
+        await h.SettleAsync(200);
+        h.Check(Numbers().Length == 0, "numbers while a menu is open: " + Numbers());
+        view.ClosePopups();
+        await h.SettleAsync(200);
+        h.Panel.CloseByUser();
+        h.TakeWritten();
+
+        h.Set(s => s with { LeaveFocusInApp = false });
+        await h.OpenPanelAsync();
+        await h.SettleAsync();
+        Native.PretendFocus(h.Panel.Handle);
+        Native.SendHeld(h.Panel.Handle, 0x11, down: true);
+        await h.SettleAsync(250);
+        h.Check(h.Panel.HasKeyboard && Numbers() == "1 2 3 4 5 6 7 8 9", "the numbers with the keyboard in the panel: " + Numbers());
+        Native.SendHeld(h.Panel.Handle, 0x11, down: false);
+        await h.SettleAsync();
+        h.Check(Numbers().Length == 0, "the numbers stay when Ctrl goes up: " + Numbers());
+        h.Panel.CloseByUser();
+        h.Set(s => s with { LeaveFocusInApp = true });
+        await h.OpenPanelAsync();
+
         h.Set(s => s with
         {
             PanelShortcuts = new Dictionary<string, IReadOnlyList<string>>
@@ -493,11 +538,56 @@ internal static class Scenarios
 
         ClipFilter CurrentTab() => Harness.Member<ClipFilter>(view, "tab");
 
+        string Numbers() => string.Join(' ', list.Items.Skip(list.FirstIndex).TakeWhile(item => item.Key is not null).Select(item => item.Key));
+
         async Task PastedAsync(string? wanted, string how)
         {
             await h.SettleAsync(250);
             string? written = h.TakeWritten();
             h.Check(written?.ReplaceLineEndings() == wanted?.ReplaceLineEndings(), $"{how}: '{written}' instead of '{wanted}'");
+        }
+    }
+
+    /// <summary>A color pastes in another notation, and a picture's menu has its text.</summary>
+    private static async Task ConvertingAsync(Harness h)
+    {
+        await h.AddTextAsync("hsl(166, 45%, 34%)", minutesAgo: 3);
+        await h.AddTextAsync("rgba(47, 125, 107, 0.5)", minutesAgo: 2);
+        await h.AddTextAsync("#2F7D6B", minutesAgo: 1);
+        await h.SeedPictureAsync(1280, 720);
+        var view = (await h.OpenPanelAsync()).View;
+        await h.ShotAsync("converting");
+        h.Key(MenuKey);
+        await h.SettleAsync(200);
+        h.Check(h.MenuText().Contains("Paste text Ctrl+T | Copy only Ctrl+C | Copy text Ctrl+Shift+C | Copy text as read"), "a picture's menu: " + h.MenuText());
+        await h.ShotAsync("converting-picture");
+        view.ClosePopups();
+        await h.OpenPanelAsync();
+        await h.SettleAsync(200);
+
+        h.Key(Down);
+        await PasteAsAsync("HEX #2f7d6b | RGB rgb(47, 125, 107) | HSL hsl(166.2, 45.3%, 33.7%)", "HSL", "hsl(166.2, 45.3%, 33.7%)");
+        await PasteAsAsync("HEX #2f7d6b | RGB rgb(47, 125, 107) | HSL hsl(166.2, 45.3%, 33.7%)", "HEX", "#2f7d6b");
+        view.List.Select(view.List.Items.First(item => Name(item)!.StartsWith("rgba", StringComparison.Ordinal)));
+        await PasteAsAsync("HEX #2f7d6b | RGB rgba(47, 125, 107, 0.5) | HSL hsla(166.2, 45.3%, 33.7%, 0.5)", "HSL", "hsla(166.2, 45.3%, 33.7%, 0.5)");
+        await h.ShotAsync("converting-after");
+
+        async Task PasteAsAsync(string choices, string choice, string pasted)
+        {
+            h.Key(MenuKey);
+            await h.SettleAsync(200);
+            var menu = (MenuFlyoutSubItem)Harness.InPopup(view.XamlRoot, "Paste as");
+            var items = menu.Items.Cast<MenuFlyoutItem>().ToList();
+            string shown = string.Join(" | ", items.Select(item => $"{item.Text} {item.KeyboardAcceleratorTextOverride}"));
+            h.Check(shown == choices, $"'{Name(view.List.Selected)}' pastes as {shown}");
+            Harness.Click(items.First(item => item.Text == choice));
+            await h.SettleAsync(250);
+            string? written = h.TakeWritten();
+            h.Check(written == pasted, $"{choice}: '{written}'");
+            view.ClosePopups();
+            await h.OpenPanelAsync();
+            await h.SettleAsync(200);
+            h.Check(view.List.Items.Any(item => Name(item) == pasted && item.Kind == ClipKind.Color), $"no color '{pasted}' in the list");
         }
     }
 

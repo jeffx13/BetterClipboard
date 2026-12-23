@@ -32,6 +32,9 @@ public sealed partial class PanelView : UserControl
     /// <summary>How long a message stays, and how long a delete can be undone.</summary>
     private static readonly TimeSpan NoteTime = TimeSpan.FromSeconds(8);
 
+    /// <summary>Longer than Ctrl is down for a Ctrl+C, so that the numbers do not flash up then.</summary>
+    private static readonly TimeSpan KeysAppear = TimeSpan.FromMilliseconds(200);
+
     private static readonly string[] TabNames =
         ["All", "Pinned", "Text", "Images", "Links", "Files", "ShareX", "Snipping", "NotepadPlusPlus", "Run", "PowerShell", "Cmd", "ClaudeCode", "Codex", "Everything"];
 
@@ -41,6 +44,7 @@ public sealed partial class PanelView : UserControl
     private readonly DispatcherQueueTimer messageTimer;
     private readonly DispatcherQueueTimer undoTimer;
     private readonly DispatcherQueueTimer caretTimer;
+    private readonly DispatcherQueueTimer keysTimer;
     private readonly DispatcherQueueTimer clock;
     private readonly global::Windows.UI.ViewManagement.UISettings windowsSettings = new();
     private IReadOnlyList<ClipGroup> groups = [];
@@ -48,6 +52,8 @@ public sealed partial class PanelView : UserControl
     private ClipFilter tab;
     private long? group;
     private bool wholeSearchSelected;
+    private HotkeyModifiers held;
+    private bool showsKeys;
     private int openPopups;
     private Action? emptyAction;
     private int filesToRecycle;
@@ -72,6 +78,10 @@ public sealed partial class PanelView : UserControl
         undoTimer.Tick += (_, _) => UiCallbacks.Run(() => _ = CommitDeletesAsync());
         caretTimer = DispatcherQueue.CreateTimer();
         caretTimer.Tick += (_, _) => UiCallbacks.Run(() => Caret.Opacity = 1 - Caret.Opacity);
+        keysTimer = DispatcherQueue.CreateTimer();
+        keysTimer.Interval = KeysAppear;
+        keysTimer.IsRepeating = false;
+        keysTimer.Tick += (_, _) => UiCallbacks.Run(() => ShowItemKeys(true));
         clock = DispatcherQueue.CreateTimer();
         clock.Interval = TimeSpan.FromSeconds(30);
         clock.Tick += (_, _) => UiCallbacks.Run(List.Refresh);

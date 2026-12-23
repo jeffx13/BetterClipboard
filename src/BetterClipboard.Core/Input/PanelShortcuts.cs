@@ -76,7 +76,7 @@ public static class PanelShortcuts
         [
             new(Paste, "Paste", ["Enter"], ShiftVariant: true, ImplicitChords: ["Ctrl+Enter", "Ctrl+Shift+Enter"]),
             new(CopyOnly, "Copy only", ["Ctrl+C"]),
-            new(Tidy, "Tidy (a picture: Text)", ["Ctrl+T"]),
+            new(Tidy, "Tidy (a picture: Paste text)", ["Ctrl+T"]),
             new(CopyTidy, "Copy tidy (a picture: Copy text)", ["Ctrl+Shift+C"]),
             new(View, "View", ["F3"]),
             new(Edit, "Edit", ["F2"]),
@@ -146,6 +146,17 @@ public static class PanelShortcuts
         }
 
         return closest;
+    }
+
+    /// <summary>The key that, pressed now, pastes the item at each place, from the first one on; null where there is none. It takes a held one.</summary>
+    public static IReadOnlyList<string?> ItemKeys(IReadOnlyDictionary<string, IReadOnlyList<string>>? overrides, HotkeyModifiers held)
+    {
+        var map = Build(overrides);
+        return [.. ChordsOf(overrides, Find(QuickPaste)!).Select((text, place) =>
+            HotkeyGesture.TryParseChord(text, out var chord) && chord.Modifiers != HotkeyModifiers.None
+            && map.Find(held, chord.VirtualKey) == QuickPaste && Pressed(overrides, QuickPaste, held, chord.VirtualKey).Index == place
+                ? new HotkeyGesture(HotkeyModifiers.None, chord.VirtualKey).ToString()
+                : null)];
     }
 
     public static PanelAction? Find(string? id) => All.FirstOrDefault(action => action.Id == id);

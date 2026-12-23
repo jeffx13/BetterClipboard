@@ -44,6 +44,9 @@ public sealed class PanelItem
     /// <summary>Whether a line parts it from the next item.</summary>
     public bool HasLine { get; private set; }
 
+    /// <summary>The key that pastes it now, while what goes with it is held.</summary>
+    public string? Key { get; private set; }
+
     public string Text => PreviewText.Display(Entry);
 
     public bool IsText => Kind is ClipKind.Text or ClipKind.RichText or ClipKind.Link;
@@ -77,11 +80,11 @@ public sealed class PanelItem
 
     internal void Refresh() => Changed?.Invoke();
 
-    internal void Set(string? heading, bool selected, bool marked, bool line)
+    internal void Set(string? heading, bool selected, bool marked, bool line, string? key)
     {
-        if (Heading != heading || IsSelected != selected || IsMarked != marked || HasLine != line)
+        if (Heading != heading || IsSelected != selected || IsMarked != marked || HasLine != line || Key != key)
         {
-            (Heading, IsSelected, IsMarked, HasLine) = (heading, selected, marked, line);
+            (Heading, IsSelected, IsMarked, HasLine, Key) = (heading, selected, marked, line, key);
             Changed?.Invoke();
         }
     }

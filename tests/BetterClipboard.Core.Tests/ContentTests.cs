@@ -74,6 +74,8 @@ public sealed class ContentTests
     [InlineData("#f008", 0x88, 0xFF, 0, 0)]
     [InlineData("rgb(30, 144, 255)", 255, 30, 144, 255)]
     [InlineData("RGBA(0,0,0,0.5)", 128, 0, 0, 0)]
+    [InlineData("hsl(210, 100%, 56%)", 255, 31, 143, 255)]
+    [InlineData("HSLA(0,0%,100%,.5)", 128, 255, 255, 255)]
     public void ColorLiteral_ParsesSupportedSyntaxes(string text, int a, int r, int g, int b)
     {
         Assert.True(ColorLiteral.TryParse(text, out var color));
@@ -102,11 +104,40 @@ public sealed class ContentTests
     [InlineData("#12345")]
     [InlineData("rgb(300, 0, 0)")]
     [InlineData("rgba(0,0,0,2)")]
+    [InlineData("hsl(361, 0%, 0%)")]
+    [InlineData("hsl(120, 101%, 50%)")]
+    [InlineData("hsl(120, 50, 50)")]
     [InlineData("the color #fff is white")]
     [InlineData("")]
     public void ColorLiteral_RejectsNonColors(string text)
     {
         Assert.False(ColorLiteral.TryParse(text, out _));
+    }
+
+    [Theory]
+    [InlineData("#F80", "#ff8800", "rgb(255, 136, 0)", "hsl(32, 100%, 50%)")]
+    [InlineData("rgb(59, 130, 246)", "#3b82f6", "rgb(59, 130, 246)", "hsl(217.2, 91.2%, 59.8%)")]
+    [InlineData("rgba(255, 136, 0, 0.5)", "#ff8800", "rgba(255, 136, 0, 0.5)", "hsla(32, 100%, 50%, 0.5)")]
+    [InlineData("#01000000", "#000000", "rgba(0, 0, 0, 0.004)", "hsla(0, 0%, 0%, 0.004)")]
+    public void ColorLiteral_WritesEveryNotation(string text, string hex, string rgb, string hsl)
+    {
+        Assert.True(ColorLiteral.TryParse(text, out var color));
+        Assert.Equal([("HEX", hex), ("RGB", rgb), ("HSL", hsl)], ColorLiteral.Notations(color));
+    }
+
+    [Fact]
+    public void ColorLiteral_NotationsMeanTheSameColor()
+    {
+        for (int i = 0; i < 0x1000000; i += 0x10F)
+        {
+            var color = (A: (byte)(i * 7), R: (byte)(i >> 16), G: (byte)(i >> 8), B: (byte)i);
+            foreach (var (name, text) in ColorLiteral.Notations(color))
+            {
+                Assert.True(ColorLiteral.IsColor(text) || name == "HEX", text);
+                Assert.True(ColorLiteral.TryParse(text, out var read), text);
+                Assert.Equal(name == "HEX" ? color with { A = 0xFF } : color, read);
+            }
+        }
     }
 
     [Theory]

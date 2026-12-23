@@ -113,6 +113,21 @@ public sealed class PanelShortcutsTests
 
     /// <summary>Without Ctrl+3, Ctrl+4 still pastes the fourth item.</summary>
     [Fact]
+    public void ItemKeys_AreThoseThatWouldPasteNow()
+    {
+        Assert.Equal(["1", "2", "3", "4", "5", "6", "7", "8", "9"], Shown(Ctrl));
+        Assert.Equal(["1", "2", "3", "4", "5", "6", "7", "8", "9"], Shown(Ctrl | Shift));
+        Assert.All([.. Shown(None), .. Shown(Shift), .. Shown(Ctrl | HotkeyModifiers.Alt), .. Shown(Ctrl | HotkeyModifiers.Win)], Assert.Null);
+
+        // Own keys: a gap, one without anything to hold, and one that means another item once Shift is held, too.
+        Assert.Equal(["1", null, null, "Q", null], Shown(Ctrl, "Ctrl+1", "", "F5", "Ctrl+Q", "Ctrl+Shift+Q"));
+        Assert.Equal(["1", null, null, null, "Q"], Shown(Ctrl | Shift, "Ctrl+1", "", "F5", "Ctrl+Q", "Ctrl+Shift+Q"));
+
+        static IReadOnlyList<string?> Shown(HotkeyModifiers held, params string[] own) =>
+            PanelShortcuts.ItemKeys(own.Length == 0 ? null : PanelShortcuts.With(null, PanelShortcuts.QuickPaste, own), held);
+    }
+
+    [Fact]
     public void NumberedKeys_KeepTheirNumber()
     {
         var quickPaste = PanelShortcuts.Find(PanelShortcuts.QuickPaste)!;

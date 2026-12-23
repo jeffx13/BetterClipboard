@@ -72,6 +72,7 @@ public sealed partial class PanelWindow : Window
 
         view = new PanelView(app, this);
         view.PreviewKeyDown += View_PreviewKeyDown;
+        view.PreviewKeyUp += View_PreviewKeyUp;
         view.CharacterReceived += View_CharacterReceived;
         Content = view;
         Activated += OnActivated;
@@ -503,6 +504,8 @@ public sealed partial class PanelWindow : Window
     {
         if (args.WindowActivationState == WindowActivationState.Deactivated)
         {
+            // It goes up in another window.
+            view.NoteHeld(HotkeyModifiers.None);
             CheckWhetherLeft();
         }
         else if (keepsAppActive && ForegroundHelper.IsForeground(Handle))
@@ -612,7 +615,7 @@ public sealed partial class PanelWindow : Window
         bool hooked = false;
         try
         {
-            var keys = FocuslessPanelInput.Shared(ref input, OnHookKey, OnHookLeave);
+            var keys = FocuslessPanelInput.Shared(ref input, OnHookKey, OnHookLeave, OnHookHeld);
             if (generation != keysGeneration || !keepsAppActive)
             {
                 return;
@@ -648,6 +651,7 @@ public sealed partial class PanelWindow : Window
             keys.StopTaking();
             _ = keys.DisengageAsync();
             view.ShowTyped();
+            view.NoteHeld(HotkeyModifiers.None);
         }
     }
 
@@ -677,6 +681,19 @@ public sealed partial class PanelWindow : Window
         }
     }
 
+    /// <summary>Runs on the hook's thread.</summary>
+    private void OnHookHeld(HotkeyModifiers held)
+    {
+        int generation = Volatile.Read(ref keysGeneration);
+        DispatcherQueue.TryEnqueueGuarded(Microsoft.UI.Dispatching.DispatcherQueuePriority.High, () =>
+        {
+            if (generation == keysGeneration && TakesKeys)
+            {
+                view.NoteHeld(held);
+            }
+        });
+    }
+
     /// <summary>Runs on the hook's thread, when the user goes to another window or clicks outside the panel.</summary>
     private void OnHookLeave(FocuslessLeave leave, nint window)
     {
@@ -692,9 +709,24 @@ public sealed partial class PanelWindow : Window
 
     private void View_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
-        if (!keepsAppActive && view.OnKey((uint)e.Key, HeldModifiers(), e.KeyStatus.WasKeyDown))
+        if (keepsAppActive)
+        {
+            return;
+        }
+
+        var held = HeldModifiers();
+        view.NoteHeld(held);
+        if (view.OnKey((uint)e.Key, held, e.KeyStatus.WasKeyDown))
         {
             e.Handled = true;
+        }
+    }
+
+    private void View_PreviewKeyUp(object sender, KeyRoutedEventArgs e)
+    {
+        if (!keepsAppActive)
+        {
+            view.NoteHeld(HeldModifiers());
         }
     }
 

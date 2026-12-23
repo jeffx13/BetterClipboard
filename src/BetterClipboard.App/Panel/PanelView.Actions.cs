@@ -275,6 +275,9 @@ public sealed partial class PanelView
         }
     }
 
+    private async Task PasteColorAsync(PanelItem item, string text) =>
+        Report(await app.PasteTextAsync(text, item.Entry.Preview, paste: true), copied: false);
+
     private async Task PasteTextOfPictureAsync(PanelItem item, bool tidy, bool paste)
     {
         if (reading == item.Id)

@@ -56,6 +56,9 @@
                     <Button x:Name="PinButton" Grid.Column="3" Margin="0,-6,-6,-6" Style="{StaticResource StripButtonStyle}" Click="PinButton_Click">
                         <FontIcon x:Name="PinGlyph" FontSize="13" />
                     </Button>
+                    <Border x:Name="KeyCap" Grid.ColumnSpan="4" MinWidth="20" Height="20" Margin="0,-6,-2,-6" Padding="5,0" HorizontalAlignment="Right" CornerRadius="4" BorderThickness="1" BorderBrush="{ThemeResource ControlStrokeColorSecondaryBrush}" Background="{ThemeResource ControlFillColorDefaultBrush}" IsHitTestVisible="False">
+                        <TextBlock x:Name="KeyText" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="12" AutomationProperties.AccessibilityView="Raw" />
+                    </Border>
                 </Grid>
             </Grid>
         </Grid>

@@ -30,6 +30,7 @@ public sealed class PanelList(AppController app)
     private int historyVersion;
     private (PanelQuery Query, int Version)? loaded;
     private HashSet<PanelItem> stayed = [];
+    private IReadOnlyList<string?> keys = [];
     private long nextOutsideId = -1;
 
     /// <summary>The rows are about to change.</summary>
@@ -592,13 +593,21 @@ public sealed class PanelList(AppController app)
         SelectionChanged?.Invoke();
     }
 
-    /// <summary>Day headings, selection and the lines between items depend on the neighbours, so they are set together.</summary>
+    /// <summary>Shows on the items the keys that paste them, from the first one on.</summary>
+    internal void ShowKeys(IReadOnlyList<string?> shown)
+    {
+        keys = shown;
+        Decorate();
+    }
+
+    /// <summary>Day headings, selection, keys and the lines between items depend on the neighbours, so they are set together.</summary>
     private void Decorate()
     {
         bool byTime = !Query.IsOutside && !(Query.IsSearching && (Query.Options & (SearchOptions.Fuzzy | SearchOptions.Pinyin)) != 0);
         var starts = byTime
             ? DayHeadings.FirstOfSections([.. Items.Select(item => (item.Entry.IsPinned, item.Entry.LastUsedUtc))], Query.PinnedFirst, DateTimeOffset.Now)
             : new DaySection?[Items.Count];
+        int first = FirstIndex;
         for (int i = 0; i < Items.Count; i++)
         {
             bool last = i == Items.Count - 1;
@@ -606,7 +615,8 @@ public sealed class PanelList(AppController app)
                 starts[i] is { } section ? DayHeadings.Text(section) : null,
                 selected: Items[i] == Selected && !marks.IsMultiple,
                 marked: marks.IsMultiple && marks.Contains(Items[i].Id),
-                line: !last && starts[i + 1] is null && !Highlighted(i) && !Highlighted(i + 1));
+                line: !last && starts[i + 1] is null && !Highlighted(i) && !Highlighted(i + 1),
+                key: i >= first && i - first < keys.Count ? keys[i - first] : null);
         }
 
         bool Highlighted(int index) => marks.IsMultiple ? marks.Contains(Items[index].Id) : Items[index] == Selected;

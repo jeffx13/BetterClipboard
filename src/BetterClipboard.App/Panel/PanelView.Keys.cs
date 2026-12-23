@@ -18,6 +18,36 @@ public sealed partial class PanelView
     /// <summary>The last keys moved through the list: the left and right arrow change the tab then, also with a search typed.</summary>
     private bool steering;
 
+    /// <summary>Ctrl, Shift, Alt or Win went down or up. While Ctrl is held, the items show the numbers that paste them.</summary>
+    internal void NoteHeld(HotkeyModifiers now)
+    {
+        if (now == held)
+        {
+            return;
+        }
+
+        held = now;
+        bool any = PanelShortcuts.ItemKeys(Current.PanelShortcuts, now).Any(key => key is not null);
+        keysTimer.Stop();
+        if (any && !showsKeys)
+        {
+            keysTimer.Start();
+        }
+        else
+        {
+            ShowItemKeys(any);
+        }
+    }
+
+    private void ShowItemKeys(bool show)
+    {
+        if (show || showsKeys)
+        {
+            showsKeys = show && openPopups == 0;
+            List.ShowKeys(showsKeys ? PanelShortcuts.ItemKeys(Current.PanelShortcuts, held) : []);
+        }
+    }
+
     /// <param name="typed">What the key types in the app that keeps the keyboard.</param>
     /// <returns>Whether the key is used up. Otherwise it is for the text in the search box.</returns>
     internal bool OnKey(uint key, HotkeyModifiers held, bool repeat, string? typed = null)
@@ -39,6 +69,11 @@ public sealed partial class PanelView
         }
 
         bool focusless = window.TakesKeys;
+        if (!HotkeyGesture.IsModifierKey(key))
+        {
+            // Whoever presses the key at once needs no numbers.
+            keysTimer.Stop();
+        }
 
         // With the keyboard in the search box, a key that brings it there is one more letter.
         if (shortcuts.Find(held, key) is not { } action

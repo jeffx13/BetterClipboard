@@ -77,9 +77,13 @@ public sealed partial class PanelView
                 IfPastes($"Shift+{Keys(PanelShortcuts.Paste)}"));
         }
 
-        if (item.IsText)
+        if (item.IsText || item.Kind == ClipKind.Color)
         {
             menu.Add(PasteAs(item));
+        }
+        else if (item.Kind == ClipKind.Image)
+        {
+            Add(menu, UiText.Translate("Paste text"), TextGlyph, () => TidyChosen(paste: true), Keys(PanelShortcuts.Tidy));
         }
 
         Add(menu, UiText.Translate("Copy only"), "\uE8C8", () => _ = PasteAsync(item, plainText: false, paste: false), Keys(PanelShortcuts.CopyOnly));
@@ -89,8 +93,8 @@ public sealed partial class PanelView
         }
         else if (item.Kind == ClipKind.Image)
         {
-            Add(menu, UiText.Translate("Copy text"), "\uE8D2", () => TidyChosen(paste: false), Keys(PanelShortcuts.CopyTidy));
-            Add(menu, UiText.Translate("Copy text as read"), "\uE8D2", () => _ = PasteTextOfPictureAsync(item, tidy: false, paste: false));
+            Add(menu, UiText.Translate("Copy text"), TextGlyph, () => TidyChosen(paste: false), Keys(PanelShortcuts.CopyTidy));
+            Add(menu, UiText.Translate("Copy text as read"), TextGlyph, () => _ = PasteTextOfPictureAsync(item, tidy: false, paste: false));
         }
 
         menu.Add(new MenuFlyoutSeparator());
@@ -122,6 +126,16 @@ public sealed partial class PanelView
     private MenuFlyoutSubItem PasteAs(PanelItem item)
     {
         var menu = new MenuFlyoutSubItem { Text = UiText.Translate("Paste as"), Icon = new FontIcon { Glyph = "\uE77F" } };
+        if (item.Kind == ClipKind.Color && ColorLiteral.TryParse(item.Entry.Preview, out var color))
+        {
+            foreach (var (name, text) in ColorLiteral.Notations(color))
+            {
+                Add(menu.Items, name, null, () => _ = PasteColorAsync(item, text), text);
+            }
+
+            return menu;
+        }
+
         Transform(UiText.Translate("Tidy"), TextTransform.Tidy, Keys(PanelShortcuts.Tidy));
         Transform(UiText.Translate("Trim"), TextTransform.Trim);
         Transform(UiText.Translate("UPPERCASE"), TextTransform.UpperCase);
@@ -523,6 +537,7 @@ public sealed partial class PanelView
         {
             openPopups++;
             ShowTyped();
+            NoteHeld(HotkeyModifiers.None);
         };
         popup.Closed += (_, _) =>
         {

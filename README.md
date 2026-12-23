@@ -34,7 +34,7 @@ switch that starts it with Windows.
 | Key | Does |
 |---|---|
 | <kbd>Enter</kbd>, <kbd>Shift</kbd>+<kbd>Enter</kbd> | paste, paste as plain text |
-| <kbd>Ctrl</kbd>+<kbd>1</kbd> … <kbd>9</kbd> | paste one of the nine newest |
+| <kbd>Ctrl</kbd>+<kbd>1</kbd> … <kbd>9</kbd> | paste one of the first nine items; while you hold <kbd>Ctrl</kbd>, they show their numbers |
 | <kbd>Ctrl</kbd>+<kbd>C</kbd>, <kbd>Ctrl</kbd>+<kbd>T</kbd> | copy only, tidy up and paste (a picture: the text in it) |
 | <kbd>F2</kbd>, <kbd>F3</kbd>, <kbd>F4</kbd> | edit, view, float on screen |
 | <kbd>Ctrl</kbd>+<kbd>P</kbd>, <kbd>Ctrl</kbd>+<kbd>G</kbd> | pin, groups |

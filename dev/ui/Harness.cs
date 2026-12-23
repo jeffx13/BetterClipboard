@@ -363,6 +363,9 @@ internal sealed class Harness
         }
     }
 
+    /// <summary>What the key hook tells while Ctrl, Shift, Alt or Win is down; nothing lets go again.</summary>
+    public void Hold(HotkeyModifiers held) => Panel.View.NoteHeld(held);
+
     public void Type(string text)
     {
         foreach (char c in text)

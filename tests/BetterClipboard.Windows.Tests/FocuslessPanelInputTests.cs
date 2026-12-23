@@ -190,7 +190,7 @@ public sealed class FocuslessPanelInputTests
         using var observer = await KeyObserver.StartAsync();
         Assert.SkipUnless(observer is not null, "No low-level keyboard hook here (no interactive window station).");
         var keys = new ConcurrentQueue<PanelKey>();
-        using var input = new FocuslessPanelInput(keys.Enqueue, (_, _) => { });
+        using var input = new FocuslessPanelInput(keys.Enqueue, (_, _) => { }, _ => { });
         Assert.SkipUnless(await input.EngageAsync(0, 0), "No low-level keyboard hook here (no interactive window station).");
         Assert.True(input.IsEngaged);
         Assert.True(input.IsTaking);
@@ -229,7 +229,7 @@ public sealed class FocuslessPanelInputTests
         using var observer = await KeyObserver.StartAsync();
         Assert.SkipUnless(observer is not null, "No low-level keyboard hook here (no interactive window station).");
         var keys = new ConcurrentQueue<PanelKey>();
-        using var input = new FocuslessPanelInput(keys.Enqueue, (_, _) => { });
+        using var input = new FocuslessPanelInput(keys.Enqueue, (_, _) => { }, _ => { });
         Assert.SkipUnless(await input.EngageAsync(0, 0), "No low-level keyboard hook here (no interactive window station).");
 
         Type(F24, up: false);
@@ -257,7 +257,7 @@ public sealed class FocuslessPanelInputTests
         Assert.SkipUnless(observer is not null, "No low-level keyboard hook here (no interactive window station).");
         var keys = new ConcurrentQueue<PanelKey>();
         var leaves = new ConcurrentQueue<FocuslessLeave>();
-        using var input = new FocuslessPanelInput(keys.Enqueue, (leave, _) => leaves.Enqueue(leave));
+        using var input = new FocuslessPanelInput(keys.Enqueue, (leave, _) => leaves.Enqueue(leave), _ => { });
         Assert.SkipUnless(await input.EngageAsync(0, 0), "No low-level keyboard hook here (no interactive window station).");
 
         // F24 now and then, never acknowledged, until the hook gives up on the panel (or a generous deadline passes).
@@ -288,7 +288,8 @@ public sealed class FocuslessPanelInputTests
         using var observer = await KeyObserver.StartAsync(NativeMethods.VK_LCONTROL, KeyA);
         Assert.SkipUnless(observer is not null, "No low-level keyboard hook here (no interactive window station).");
         var keys = new ConcurrentQueue<PanelKey>();
-        using var input = new FocuslessPanelInput(keys.Enqueue, (_, _) => { });
+        var held = new ConcurrentQueue<HotkeyModifiers>();
+        using var input = new FocuslessPanelInput(keys.Enqueue, (_, _) => { }, held.Enqueue);
         Assert.SkipUnless(await input.EngageAsync(0, 0), "No low-level keyboard hook here (no interactive window station).");
         try
         {
@@ -302,6 +303,7 @@ public sealed class FocuslessPanelInputTests
             Assert.Equal(KeyA, key.VirtualKey);
             Assert.Equal(HotkeyModifiers.Control, key.Modifiers);
             Assert.Null(key.Text);
+            Assert.Equal([HotkeyModifiers.Control, HotkeyModifiers.None], held);
             input.Acknowledge(key.Sequence);
 
             // An empty search, every key acknowledged: Ctrl+A goes on to the app (here, the observer), both halves.
@@ -378,7 +380,7 @@ public sealed class FocuslessPanelInputTests
         // The input's creation, as the panel's helper runs it; the first one lets the second Win+V's summon run inside it.
         FocuslessPanelInput Create()
         {
-            var input = new FocuslessPanelInput(_ => { }, (_, _) => { });
+            var input = new FocuslessPanelInput(_ => { }, (_, _) => { }, _ => { });
             made.Add(input);
             if (!secondPressed)
             {
@@ -453,7 +455,7 @@ public sealed class FocuslessPanelInputTests
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static async Task<WeakReference<FocuslessPanelInput>?> EngageUnreferencedAsync(ConcurrentQueue<PanelKey> keys)
     {
-        var input = new FocuslessPanelInput(keys.Enqueue, (_, _) => { });
+        var input = new FocuslessPanelInput(keys.Enqueue, (_, _) => { }, _ => { });
         if (!await input.EngageAsync(0, 0))
         {
             input.Dispose();

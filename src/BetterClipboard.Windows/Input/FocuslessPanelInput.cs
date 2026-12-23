@@ -53,6 +53,9 @@ public sealed class FocuslessPanelInput : IDisposable
     /// <summary>Called on the hook's thread, so it may only pass it on. The window is 0 when there is none.</summary>
     private readonly Action<FocuslessLeave, nint> onLeave;
 
+    /// <summary>Called on the hook's thread when another set of modifiers is held, so it may only pass it on.</summary>
+    private readonly Action<HotkeyModifiers> onHeld;
+
     private readonly HashSet<uint> down = [];
 
     private readonly HashSet<uint> taken = [];
@@ -84,6 +87,8 @@ public sealed class FocuslessPanelInput : IDisposable
 
     private bool leftShift, rightShift, leftCtrl, rightCtrl, leftAlt, rightAlt, leftWin, rightWin;
 
+    private HotkeyModifiers toldHeld;
+
     private bool capsLock;
 
     private long sequence;
@@ -94,10 +99,11 @@ public sealed class FocuslessPanelInput : IDisposable
 
     private long waitingSince;
 
-    public FocuslessPanelInput(Action<PanelKey> onKey, Action<FocuslessLeave, nint> onLeave)
+    public FocuslessPanelInput(Action<PanelKey> onKey, Action<FocuslessLeave, nint> onLeave, Action<HotkeyModifiers> onHeld)
     {
         this.onKey = onKey;
         this.onLeave = onLeave;
+        this.onHeld = onHeld;
         keyboardProcedure = KeyboardCallback;
         mouseProcedure = MouseCallback;
         winEventProcedure = OnWinEvent;
@@ -109,8 +115,9 @@ public sealed class FocuslessPanelInput : IDisposable
     /// The only way to get one. Creating it lets other work of the same thread run, and that may ask for one, too: both must get
     /// the same, or the other's hooks stay installed.
     /// </summary>
-    public static FocuslessPanelInput Shared(ref FocuslessPanelInput? field, Action<PanelKey> onKey, Action<FocuslessLeave, nint> onLeave) =>
-        Shared(ref field, () => new FocuslessPanelInput(onKey, onLeave));
+    public static FocuslessPanelInput Shared(
+        ref FocuslessPanelInput? field, Action<PanelKey> onKey, Action<FocuslessLeave, nint> onLeave, Action<HotkeyModifiers> onHeld) =>
+        Shared(ref field, () => new FocuslessPanelInput(onKey, onLeave, onHeld));
 
     internal static FocuslessPanelInput Shared(ref FocuslessPanelInput? field, Func<FocuslessPanelInput> create) =>
         CreateOnce.Get(ref field, create, extra => _ = Task.Run(extra.Dispose));
@@ -274,6 +281,8 @@ public sealed class FocuslessPanelInput : IDisposable
         }
 
         Volatile.Write(ref taking, true);
+        toldHeld = HotkeyModifiers.None;
+        TellHeld();
         return true;
 
         static bool IsDown(uint virtualKey) => (GetAsyncKeyState((int)virtualKey) & 0x8000) != 0;
@@ -372,6 +381,16 @@ public sealed class FocuslessPanelInput : IDisposable
         return held;
     }
 
+    private void TellHeld()
+    {
+        var held = Held();
+        if (held != toldHeld && Volatile.Read(ref taking))
+        {
+            toldHeld = held;
+            onHeld(held);
+        }
+    }
+
     private void Follow(uint virtualKey, bool isUp, bool isRepeat)
     {
         bool isDown = !isUp;
@@ -462,6 +481,7 @@ public sealed class FocuslessPanelInput : IDisposable
         {
             down.Remove(virtualKey);
             Follow(virtualKey, isUp: true, isRepeat: false);
+            TellHeld();
 
             // The key-up of a taken key-down is taken too, also after taking stopped: the app saw no key-down for it.
             return taken.Remove(virtualKey);
@@ -469,6 +489,7 @@ public sealed class FocuslessPanelInput : IDisposable
 
         bool isRepeat = !down.Add(virtualKey);
         Follow(virtualKey, isUp: false, isRepeat);
+        TellHeld();
         if (!Volatile.Read(ref taking))
         {
             return false;

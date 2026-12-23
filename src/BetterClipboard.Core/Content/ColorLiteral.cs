@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 
 namespace BetterClipboard.Core.Content;
 
-/// <summary>Eight hex digits are read as XAML writes them, alpha first; CSS puts it last. That only matters for the color shown.</summary>
+/// <summary>Eight hex digits are read as XAML writes them, alpha first; CSS puts it last.</summary>
 public static partial class ColorLiteral
 {
     /// <summary>Whether a text means a color: "#404" and "#1234" are read as numbers, "#fa0" and "#333" are not.</summary>
@@ -43,33 +43,97 @@ public static partial class ColorLiteral
         }
 
         var rgb = RgbPattern().Match(trimmed);
-        if (!rgb.Success)
+        if (rgb.Success)
         {
-            return false;
-        }
-
-        if (!TryChannel(rgb.Groups[1].Value, out var red) ||
-            !TryChannel(rgb.Groups[2].Value, out var green) ||
-            !TryChannel(rgb.Groups[3].Value, out var blue))
-        {
-            return false;
-        }
-
-        byte alpha = 0xFF;
-        if (rgb.Groups[4].Success)
-        {
-            if (!double.TryParse(rgb.Groups[4].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var alphaValue) ||
-                alphaValue is < 0 or > 1)
+            if (!TryChannel(rgb.Groups[1].Value, out var red) ||
+                !TryChannel(rgb.Groups[2].Value, out var green) ||
+                !TryChannel(rgb.Groups[3].Value, out var blue) ||
+                !TryAlpha(rgb.Groups[4], out byte alpha))
             {
                 return false;
             }
 
-            alpha = (byte)Math.Round(alphaValue * 255);
+            color = (alpha, red, green, blue);
+            return true;
         }
 
-        color = (alpha, red, green, blue);
+        var hsl = HslPattern().Match(trimmed);
+        if (!hsl.Success ||
+            !TryNumber(hsl.Groups[1], 360, out double hue) ||
+            !TryNumber(hsl.Groups[2], 100, out double saturation) ||
+            !TryNumber(hsl.Groups[3], 100, out double lightness) ||
+            !TryAlpha(hsl.Groups[4], out byte opacity))
+        {
+            return false;
+        }
+
+        color = FromHsl(opacity, hue, saturation / 100, lightness / 100);
         return true;
     }
+
+    /// <summary>
+    /// A color as CSS can write it. HEX leaves out how see-through the color is, because programs disagree on where that stands.
+    /// </summary>
+    public static IReadOnlyList<(string Name, string Text)> Notations((byte A, byte R, byte G, byte B) color)
+    {
+        string a = color.A == 0xFF ? string.Empty : "a", alpha = color.A == 0xFF ? string.Empty : ", " + Alpha(color.A);
+        return
+        [
+            ("HEX", string.Create(CultureInfo.InvariantCulture, $"#{color.R:x2}{color.G:x2}{color.B:x2}")),
+            ("RGB", string.Create(CultureInfo.InvariantCulture, $"rgb{a}({color.R}, {color.G}, {color.B}{alpha})")),
+            ("HSL", $"hsl{a}({Hsl(color)}{alpha})"),
+        ];
+    }
+
+    private static string Alpha(byte alpha)
+    {
+        double share = alpha / 255.0, shorter = Math.Round(share, 2);
+        return (Math.Round(shorter * 255) == alpha ? shorter : Math.Round(share, 3)).ToString(CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>Whole numbers when they still mean the same color, otherwise with as many decimals as that takes.</summary>
+    private static string Hsl((byte A, byte R, byte G, byte B) color)
+    {
+        double red = color.R / 255.0, green = color.G / 255.0, blue = color.B / 255.0;
+        double most = Math.Max(red, Math.Max(green, blue)), least = Math.Min(red, Math.Min(green, blue)), range = most - least;
+        double lightness = (most + least) / 2;
+        double saturation = range == 0 ? 0 : range / (1 - Math.Abs((2 * lightness) - 1));
+        double hue = range == 0 ? 0
+            : most == red ? (((green - blue) / range) + 6) % 6
+            : most == green ? ((blue - red) / range) + 2
+            : ((red - green) / range) + 4;
+        for (int decimals = 0; ; decimals++)
+        {
+            double h = Math.Round(hue * 60, decimals), s = Math.Round(saturation * 100, decimals), l = Math.Round(lightness * 100, decimals);
+            if (decimals == 2 || FromHsl(color.A, h, s / 100, l / 100) == color)
+            {
+                return string.Create(CultureInfo.InvariantCulture, $"{h}, {s}%, {l}%");
+            }
+        }
+    }
+
+    private static (byte A, byte R, byte G, byte B) FromHsl(byte alpha, double hue, double saturation, double lightness)
+    {
+        double reach = saturation * Math.Min(lightness, 1 - lightness);
+        return (alpha, Channel(0), Channel(8), Channel(4));
+
+        byte Channel(int start)
+        {
+            double place = (start + (hue / 30)) % 12;
+            return (byte)Math.Round((lightness - (reach * Math.Clamp(Math.Min(place - 3, 9 - place), -1, 1))) * 255);
+        }
+    }
+
+    private static bool TryAlpha(Group group, out byte alpha)
+    {
+        double share = 1;
+        bool readable = !group.Success || TryNumber(group, 1, out share);
+        alpha = (byte)Math.Round(share * 255);
+        return readable;
+    }
+
+    private static bool TryNumber(Group group, double most, out double number) =>
+        double.TryParse(group.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out number) && number >= 0 && number <= most;
 
     private static byte Nibble(char c)
     {
@@ -92,4 +156,7 @@ public static partial class ColorLiteral
 
     [GeneratedRegex(@"^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*(?:,\s*(\d*\.?\d+)\s*)?\)$", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
     private static partial Regex RgbPattern();
+
+    [GeneratedRegex(@"^hsla?\(\s*(\d*\.?\d+)\s*,\s*(\d*\.?\d+)%\s*,\s*(\d*\.?\d+)%\s*(?:,\s*(\d*\.?\d+)\s*)?\)$", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    private static partial Regex HslPattern();
 }
