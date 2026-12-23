@@ -42,7 +42,7 @@ switch that starts it with Windows.
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Delete</kbd> | clear the history (pinned and grouped items stay) |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>R</kbd> | pause recording, go on |
 | <kbd>Shift</kbd>+<kbd>↓</kbd> | select several |
-| <kbd>Tab</kbd>, <kbd>/</kbd>, <kbd>F10</kbd> | next tab, search box, More |
+| <kbd>Tab</kbd>, <kbd>/</kbd>, <kbd>F10</kbd> | next tab, search box, the … menu |
 | <kbd>Ctrl</kbd>+<kbd>F</kbd>, <kbd>Ctrl</kbd>+<kbd>PageDown</kbd> | in the view window: find, next item |
 
 The other keys are in *Settings › Shortcuts*, where every one of them can be changed.
