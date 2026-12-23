@@ -60,7 +60,7 @@ public static class ContentClassifier
         if (!string.IsNullOrEmpty(text) && (image is null || !string.IsNullOrWhiteSpace(text)))
         {
             var kind = LinkDetector.TryGetLink(text, out _) ? ClipKind.Link
-                : ColorLiteral.TryParse(text, out _) ? ClipKind.Color
+                : ColorLiteral.IsColor(text) ? ClipKind.Color
                 : hasRich ? ClipKind.RichText
                 : ClipKind.Text;
 

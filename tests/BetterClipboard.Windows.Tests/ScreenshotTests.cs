@@ -345,7 +345,19 @@ public sealed class ScreenshotsIntegrationTests : IAsyncLifetime
         Assert.Single(await StoredAsync());
     }
 
-    private ScreenshotsIntegration<WindowsScreenshotsLocation> Create() => new("Test", LastSeen, () => location, history, () => long.MaxValue);
+    [Fact]
+    public async Task AProgramSeenOnce_IsLookedForThereAgain()
+    {
+        var asked = new List<string?>();
+        foreach (string? found in (string?[])[null, @"D:\Tools\ShareX\ShareX.exe", null])
+        {
+            await LastPlace.LocateAsync(history, "test.executable", last => { asked.Add(last); return found ?? last; }, executable => executable);
+        }
+
+        Assert.Equal([null, null, @"D:\Tools\ShareX\ShareX.exe"], asked);
+    }
+
+    private ScreenshotsIntegration<WindowsScreenshotsLocation> Create() => new("Test", LastSeen, () => Task.FromResult(location), history, () => long.MaxValue);
 
     private Task<IReadOnlyList<ClipEntry>> StoredAsync() => history.QueryAsync(new ClipQuery { Filter = ClipFilter.Snipping }, Token);
 

@@ -21,7 +21,8 @@ public static class NotepadPlusPlusLocator
     /// <summary>For tests: the only folder that is then looked at.</summary>
     private const string OverrideVariable = "BETTERCLIPBOARD_NOTEPADPP_DIR";
 
-    public static NotepadPlusPlusLocation Locate()
+    /// <param name="lastExecutable">Where it was found before.</param>
+    public static NotepadPlusPlusLocation Locate(string? lastExecutable = null)
     {
         try
         {
@@ -39,10 +40,10 @@ public static class NotepadPlusPlusLocator
                 AddOnce(folders, SettingsFolderOf(path, commandLine));
             }
 
-            if (executable is null && InstalledExecutable() is { } installed)
+            if (executable is null && (InstalledExecutable() ?? (File.Exists(lastExecutable) ? lastExecutable : null)) is { } closed)
             {
-                executable = installed;
-                AddOnce(folders, SettingsFolderOf(installed, null));
+                executable = closed;
+                AddOnce(folders, SettingsFolderOf(closed, null));
             }
 
             var appData = AppDataFolder();

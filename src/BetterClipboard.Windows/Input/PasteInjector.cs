@@ -90,14 +90,15 @@ public static class PasteInjector
         }
 
         KeyboardInput.ReleaseModifiers();
+        var keys = PasteKeys.For(ShellSurfaces.ClassNameOf(InputThreadWatch.KeyboardWindow(target)));
         bool injected = false;
         try
         {
-            injected = KeyboardInput.SendCtrlVHoldingCtrl();
+            injected = KeyboardInput.Press(keys);
             timeline?.Mark("sent");
             if (injected)
             {
-                // Ctrl stays down until the V was taken. Asked again who has the keyboard, because that may have changed.
+                // Ctrl or Shift stays down until the other key was taken. Asked again who has the keyboard, because that may have changed.
                 nint takenBy = InputThreadWatch.KeyboardWindow(target);
                 var held = await Task.Run(() => InputThreadWatch.WaitUntilTaken(takenBy, cancellationToken), cancellationToken).ConfigureAwait(false);
                 if (timeline is not null)
@@ -110,12 +111,12 @@ public static class PasteInjector
         finally
         {
             // On every way out: a Ctrl left down would turn everything the user types into shortcuts.
-            KeyboardInput.ReleaseCtrl();
+            KeyboardInput.Release(keys);
         }
 
         if (!injected)
         {
-            AppLog.Warn("Ctrl+V injection was blocked (fewer events injected than sent).");
+            AppLog.Warn("The keys of a paste were blocked (fewer events injected than sent).");
             return PasteOutcome.InjectionFailed;
         }
 

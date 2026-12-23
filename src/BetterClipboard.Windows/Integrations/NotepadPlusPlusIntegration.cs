@@ -15,7 +15,7 @@ public sealed class NotepadPlusPlusIntegration : IAsyncDisposable, INotepadPlusP
 
     private readonly ClipHistoryService history;
     private readonly Func<long> maxItemBytes;
-    private readonly Func<NotepadPlusPlusLocation> locate;
+    private readonly Func<string?, NotepadPlusPlusLocation> locate;
     private readonly SemaphoreSlim gate = new(1, 1);
     private readonly CancellationTokenSource shutdown = new();
     private volatile NotepadPlusPlusLocation location = NotepadPlusPlusLocation.None;
@@ -26,7 +26,8 @@ public sealed class NotepadPlusPlusIntegration : IAsyncDisposable, INotepadPlusP
     private bool filesEnabled;
     private bool disposed;
 
-    public NotepadPlusPlusIntegration(ClipHistoryService history, Func<long> maxItemBytes, Func<NotepadPlusPlusLocation>? locate = null)
+    /// <param name="locate">Gets where it was found before.</param>
+    public NotepadPlusPlusIntegration(ClipHistoryService history, Func<long> maxItemBytes, Func<string?, NotepadPlusPlusLocation>? locate = null)
     {
         this.history = history;
         this.maxItemBytes = maxItemBytes;
@@ -135,7 +136,8 @@ public sealed class NotepadPlusPlusIntegration : IAsyncDisposable, INotepadPlusP
     private async Task ApplyAsync()
     {
         var previous = location;
-        var current = location = await Task.Run(locate).ConfigureAwait(false);
+        var current = location = await Task.Run(() =>
+            LastPlace.LocateAsync(history, "notepadpp.executable", locate, found => found.ExecutablePath)).ConfigureAwait(false);
         if (tabsEnabled && current.DataFolders.Count > 0)
         {
             if (tabWatcher is null || !current.DataFolders.ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(previous.DataFolders))

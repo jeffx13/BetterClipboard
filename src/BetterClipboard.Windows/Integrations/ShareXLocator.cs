@@ -58,7 +58,8 @@ public static class ShareXLocator
         CommentHandling = JsonCommentHandling.Skip,
     };
 
-    public static ShareXInstallation Locate()
+    /// <param name="lastExecutable">Where it was found before.</param>
+    public static ShareXInstallation Locate(string? lastExecutable = null)
     {
         var documents = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
         var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
@@ -69,7 +70,8 @@ public static class ShareXLocator
             return Resolve(new ShareXLocatorInputs(null, overridden, documents, localAppData));
         }
 
-        return Resolve(new ShareXLocatorInputs(FindInstallDirectory(), ReadRegistryPersonalPath(), documents, localAppData));
+        string? directory = FindInstallDirectory() ?? (File.Exists(lastExecutable) ? Path.GetDirectoryName(lastExecutable) : null);
+        return Resolve(new ShareXLocatorInputs(directory, ReadRegistryPersonalPath(), documents, localAppData));
     }
 
     public static ShareXInstallation Resolve(ShareXLocatorInputs inputs)

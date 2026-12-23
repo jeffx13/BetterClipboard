@@ -106,7 +106,8 @@ public sealed partial class ClipStore
         {
             if (policy.MaxAge is { } maxAge && maxAge > TimeSpan.Zero)
             {
-                removed = connection.Run($"DELETE FROM clips AS c WHERE {Unprotected} AND {Aging} < $cutoff;", ("$cutoff", now - maxAge));
+                // The first condition follows from the second; it is what finds the old ones without reading all.
+                removed = connection.Run($"DELETE FROM clips AS c WHERE {Unprotected} AND c.last_used_utc < $cutoff AND {Aging} < $cutoff;", ("$cutoff", now - maxAge));
             }
 
             if (policy.MaxTotalBytes > 0)

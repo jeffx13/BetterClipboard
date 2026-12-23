@@ -250,7 +250,7 @@ public sealed class NotepadPlusPlusIntegrationTests : IAsyncLifetime
     }
 
     private NotepadPlusPlusIntegration Create() =>
-        new(history, () => 64L * 1024 * 1024, () => new NotepadPlusPlusLocation(null, [data], KeepsUnsavedTabs: true));
+        new(history, () => 64L * 1024 * 1024, _ => new NotepadPlusPlusLocation(null, [data], KeepsUnsavedTabs: true));
 }
 
 /// <summary>Against a fake Notepad++ in this process: a window that answers its plugin messages.</summary>

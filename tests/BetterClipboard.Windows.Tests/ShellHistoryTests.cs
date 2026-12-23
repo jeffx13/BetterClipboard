@@ -1,5 +1,8 @@
 using System.Text;
+using BetterClipboard.Core.Services;
 using BetterClipboard.Core.Shells;
+using BetterClipboard.Core.Storage;
+using BetterClipboard.Windows.Imaging;
 using BetterClipboard.Windows.Integrations;
 using BetterClipboard.Windows.Shell;
 
@@ -108,19 +111,39 @@ public sealed class ConsoleCommandHistoryTests
     public void EncodeDecode_RoundTrips()
     {
         string[] commands = ["echo BC-TEST", "dir \"C:\\BC TEST\"", "echo BC-TEST שלום", " "];
-        Assert.Equal(commands[..3], ConsoleCommandHistory.Decode(ConsoleCommandHistory.Encode(commands)));
-        Assert.Empty(ConsoleCommandHistory.Decode([]));
-        Assert.Equal(["BC-TEST unterminated"], ConsoleCommandHistory.Decode(Encoding.UTF8.GetBytes("BC-TEST unterminated")));
+        var encoded = ConsoleCommandHistory.Encode(commands);
+        Assert.Equal(commands[..3], ConsoleCommandHistory.Decode(encoded));
+        Assert.Equal(commands[..1], ConsoleCommandHistory.Decode(encoded.AsSpan(0, 1 + commands[0].Length)));
+        Assert.Equal([], ConsoleCommandHistory.Decode(ConsoleCommandHistory.Encode([])));
+
+        // It ended before it had read the window.
+        Assert.Null(ConsoleCommandHistory.Decode([]));
     }
 
     [Fact]
     public void RunHelper_RefusesBadArguments()
     {
-        using var output = new MemoryStream();
-        Assert.Equal(ConsoleCommandHistory.ExitUsage, ConsoleCommandHistory.RunHelper([ConsoleCommandHistory.HelperSwitch], output));
-        Assert.Equal(ConsoleCommandHistory.ExitUsage, ConsoleCommandHistory.RunHelper([ConsoleCommandHistory.HelperSwitch, "x"], output));
-        Assert.Equal(ConsoleCommandHistory.ExitUsage, ConsoleCommandHistory.RunHelper([ConsoleCommandHistory.HelperSwitch, "0"], output));
-        Assert.Equal(ConsoleCommandHistory.ExitUsage, ConsoleCommandHistory.RunHelper(["--other", "12"], output));
-        Assert.Equal(0, output.Length);
+        Assert.All<string[]>(
+            [[ConsoleCommandHistory.HelperSwitch, "12"], [ConsoleCommandHistory.HelperSwitch, "x", "pipe"], [ConsoleCommandHistory.HelperSwitch, "0", "pipe"], ["--other", "12", "pipe"]],
+            args => Assert.Equal(2, ConsoleCommandHistory.RunHelper(args)));
+    }
+}
+
+public sealed class CmdHistorySourceTests
+{
+    /// <summary>The text itself has to go, not only its place in the tab.</summary>
+    [Fact]
+    public async Task ForgettingACommand_TakesItOffTheKeptList()
+    {
+        using var temp = new TempDirectory();
+        await using var history = new ClipHistoryService(temp.OpenStore(), new ClipboardPictures(), () => new CaptureRules { Retention = RetentionPolicy.Unlimited });
+        history.Start();
+        var now = DateTimeOffset.UtcNow;
+        await history.SetStateValueAsync(CmdHistory.KeptStateName, CmdHistory.FormatKept([new("BC-TEST secret", 1, now), new("BC-TEST dir", 2, now)]));
+        await using var source = new CmdHistorySource(history, isPaused: () => true, helperPath: "none.exe");
+
+        await history.ForgetTextAsync("  BC-TEST secret", "Cmd");
+        await Wait.UntilAsync(async () => CmdHistory.ParseKept(await history.GetStateValueAsync(CmdHistory.KeptStateName)).Count == 1);
+        Assert.DoesNotContain("secret", await history.GetStateValueAsync(CmdHistory.KeptStateName));
     }
 }

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
+using BetterClipboard.Core.Content;
 
 namespace BetterClipboard.Core.Shells;
 
@@ -144,6 +145,11 @@ public static class CmdHistory
 
         return byText.Values.OrderByDescending(c => c.LastSeen).ToList();
     }
+
+    /// <summary>Without the commands the user asked to forget for good.</summary>
+    public static IReadOnlyList<KeptCommand> Without(IReadOnlyList<KeptCommand> kept, IReadOnlySet<string> forgottenFingerprints) =>
+        forgottenFingerprints.Count == 0 ? kept
+            : [.. kept.Where(command => ForgetFingerprint.ForText(command.Text) is not { } fingerprint || !forgottenFingerprints.Contains(fingerprint))];
 
     /// <summary>A bad line loses one command.</summary>
     public static IReadOnlyList<KeptCommand> ParseKept(string? value)

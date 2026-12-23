@@ -232,9 +232,10 @@ public sealed partial class AppController
     {
         long MaxItemBytes() => rules.MaxItemBytes;
         var current = Settings.Current;
-        shareX = new("ShareX", "sharex.last_seen_utc", ShareXLocator.Locate, History, MaxItemBytes);
+        shareX = new(
+            "ShareX", "sharex.last_seen_utc", () => LastPlace.LocateAsync(History, "sharex.executable", ShareXLocator.Locate, found => found.ExecutablePath), History, MaxItemBytes);
         shareX.Changed += (_, _) => RaiseListChanged(ClipFilter.ShareX);
-        screenshots = new("Windows", "screenshots.last_seen_utc", WindowsScreenshotsLocator.Locate, History, MaxItemBytes);
+        screenshots = new("Windows", "screenshots.last_seen_utc", () => Task.FromResult(WindowsScreenshotsLocator.Locate()), History, MaxItemBytes);
         notepadPlusPlus = new NotepadPlusPlusIntegration(History, MaxItemBytes);
         runHistory = new RunHistoryIntegration(History);
         powerShell = new PowerShellHistorySource();

@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.IO.Pipes;
 using BetterClipboard.Core.Diagnostics;
 using BetterClipboard.Core.Services;
 using BetterClipboard.Core.Shells;
@@ -45,6 +46,7 @@ public sealed class CmdHistorySource : IAsyncDisposable
         this.isPaused = isPaused;
         this.helperPath = helperPath;
         this.time = time ?? TimeProvider.System;
+        history.ForgottenChanged += OnForgottenChanged;
     }
 
     public event EventHandler? StatusChanged;
@@ -100,6 +102,43 @@ public sealed class CmdHistorySource : IAsyncDisposable
         StatusChanged?.Invoke(this, EventArgs.Empty);
     }
 
+    /// <summary>Without this, the text of a forgotten command would stay stored, although no list shows it.</summary>
+    private async void OnForgottenChanged(object? sender, EventArgs e)
+    {
+        try
+        {
+            await gate.WaitAsync();
+            try
+            {
+                await LoadKeptAsync();
+            }
+            finally
+            {
+                gate.Release();
+            }
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn($"Taking forgotten commands off the Command Prompt list failed ({ex.GetType().Name}).");
+        }
+    }
+
+    /// <summary>Takes what was forgotten since off the kept list, also while recording is paused.</summary>
+    /// <returns>The fingerprints of everything forgotten.</returns>
+    private async Task<IReadOnlySet<string>> LoadKeptAsync()
+    {
+        kept ??= CmdHistory.ParseKept(await history.GetStateValueAsync(CmdHistory.KeptStateName));
+        var forgotten = await history.GetForgottenFingerprintsAsync();
+        var rest = CmdHistory.Without(kept, forgotten);
+        if (rest.Count < kept.Count)
+        {
+            await history.SetStateValueAsync(CmdHistory.KeptStateName, CmdHistory.FormatKept(rest));
+            kept = rest;
+        }
+
+        return forgotten;
+    }
+
     /// <summary>Reads the windows first, unless that was just done.</summary>
     public async Task<IReadOnlyList<ShellCommand>> GetCommandsAsync(CancellationToken cancellationToken)
     {
@@ -140,7 +179,7 @@ public sealed class CmdHistorySource : IAsyncDisposable
         await gate.WaitAsync(cancellationToken);
         try
         {
-            kept ??= CmdHistory.ParseKept(await history.GetStateValueAsync(CmdHistory.KeptStateName));
+            var forgotten = await LoadKeptAsync();
             if (savedWindows is null)
             {
                 // Windows read before a restart are not new ones.
@@ -154,7 +193,7 @@ public sealed class CmdHistorySource : IAsyncDisposable
             var windows = FindInteractiveCmdWindows();
             var reads = await ReadWindowsAsync(windows);
             var now = time.GetUtcNow();
-            var next = kept;
+            var next = kept!;
             var open = new List<IReadOnlyList<string>>();
             var seen = new HashSet<(uint, long)>();
             foreach (var (window, commands) in reads)
@@ -175,7 +214,8 @@ public sealed class CmdHistorySource : IAsyncDisposable
 
             openWindowCommands = open;
             lastRead = now;
-            bool changed = !SameList(kept, next);
+            next = CmdHistory.Without(next, forgotten);
+            bool changed = !SameList(kept!, next);
             if (changed && !isPaused())
             {
                 await history.SetStateValueAsync(CmdHistory.KeptStateName, CmdHistory.FormatKept(next));
@@ -213,6 +253,7 @@ public sealed class CmdHistorySource : IAsyncDisposable
         }
 
         disposed = true;
+        history.ForgottenChanged -= OnForgottenChanged;
         if (timer is not null)
         {
             await timer.DisposeAsync();
@@ -306,61 +347,35 @@ public sealed class CmdHistorySource : IAsyncDisposable
     /// <returns>Oldest first; null when it could not be read in time.</returns>
     private async Task<IReadOnlyList<string>?> ReadWithHelperAsync(uint processId)
     {
-        var start = new ProcessStartInfo(helperPath)
-        {
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-
-            // The helper is the GUI exe: no console window either way; this keeps a console exe (tests) hidden too.
-            CreateNoWindow = true,
-        };
-        start.ArgumentList.Add(ConsoleCommandHistory.HelperSwitch);
-        start.ArgumentList.Add(processId.ToString(CultureInfo.InvariantCulture));
+        string pipeName = $"BetterClipboard.Console.{Guid.NewGuid():N}";
         using var timeout = new CancellationTokenSource(HelperTimeout);
-        Process? helper = null;
+        QuietProcess? helper = null;
         try
         {
-            helper = Process.Start(start);
-            if (helper is null)
-            {
-                return null;
-            }
-
-            using var output = new MemoryStream();
-            await helper.StandardOutput.BaseStream.CopyToAsync(output, timeout.Token);
-            await helper.WaitForExitAsync(timeout.Token);
-            return helper.ExitCode == ConsoleCommandHistory.ExitOk ? ConsoleCommandHistory.Decode(output.ToArray()) : null;
+            using var pipe = new NamedPipeServerStream(
+                pipeName, PipeDirection.In, maxNumberOfServerInstances: 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+            helper = QuietProcess.Start(
+                helperPath, string.Create(CultureInfo.InvariantCulture, $"{ConsoleCommandHistory.HelperSwitch} {processId} {pipeName}"), Environment.SystemDirectory);
+            await pipe.WaitForConnectionAsync(timeout.Token);
+            using var answer = new MemoryStream();
+            await pipe.CopyToAsync(answer, timeout.Token);
+            return ConsoleCommandHistory.Decode(answer.ToArray());
         }
         catch (OperationCanceledException)
         {
             AppLog.Warn("A Command Prompt history helper did not finish in time and was ended.");
-            TryKill(helper);
+            helper?.Kill();
             return null;
         }
-        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException or UnauthorizedAccessException)
         {
             AppLog.Warn($"Starting a Command Prompt history helper failed: {ex.Message}");
-            TryKill(helper);
+            helper?.Kill();
             return null;
         }
         finally
         {
             helper?.Dispose();
-        }
-    }
-
-    private static void TryKill(Process? helper)
-    {
-        try
-        {
-            if (helper is { HasExited: false })
-            {
-                helper.Kill();
-            }
-        }
-        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
-        {
-            // Exited meanwhile.
         }
     }
 

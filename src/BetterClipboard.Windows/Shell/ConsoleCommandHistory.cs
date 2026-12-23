@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.IO.Pipes;
 using System.Text;
 using BetterClipboard.Windows.Interop;
 
@@ -14,30 +15,27 @@ public static class ConsoleCommandHistory
 
     public const string CmdExeName = "cmd.exe";
 
-    public const int ExitOk = 0;
+    private const byte WasRead = 1;
 
-    public const int ExitUsage = 2;
-
-    private const int ExitNotAttached = 3;
-
-    public static int RunHelper(IReadOnlyList<string> args, Stream output)
+    /// <param name="args">The switch, the process of the console window, and the pipe that takes the answer.</param>
+    /// <returns>The exit code: 2 for wrong arguments.</returns>
+    public static int RunHelper(IReadOnlyList<string> args)
     {
-        if (args.Count != 2 || args[0] != HelperSwitch
+        if (args.Count != 3 || args[0] != HelperSwitch
             || !uint.TryParse(args[1], NumberStyles.None, CultureInfo.InvariantCulture, out var processId) || processId == 0)
         {
-            return ExitUsage;
+            return 2;
         }
 
-        var commands = ReadAttached(processId, CmdExeName);
-        if (commands is null)
+        // Before attaching: closing the console window ends this process, and the other side should notice at once.
+        using var answer = new NamedPipeClientStream(".", args[2], PipeDirection.Out, PipeOptions.CurrentUserOnly);
+        answer.Connect(TimeSpan.FromSeconds(1));
+        if (ReadAttached(processId, CmdExeName) is { } commands)
         {
-            return ExitNotAttached;
+            answer.Write(Encode(commands));
         }
 
-        var bytes = Encode(commands);
-        output.Write(bytes, 0, bytes.Length);
-        output.Flush();
-        return ExitOk;
+        return 0;
     }
 
     /// <returns>Oldest first; null when it could not be attached.</returns>
@@ -65,6 +63,7 @@ public static class ConsoleCommandHistory
     public static byte[] Encode(IReadOnlyList<string> commands)
     {
         using var buffer = new MemoryStream();
+        buffer.WriteByte(WasRead);
         foreach (var command in commands)
         {
             // A NUL inside a command cannot come from the console (it ends the command there); drop it defensively.
@@ -76,8 +75,15 @@ public static class ConsoleCommandHistory
         return buffer.ToArray();
     }
 
-    public static IReadOnlyList<string> Decode(ReadOnlySpan<byte> output)
+    /// <returns>Null when the helper could not read the window.</returns>
+    public static IReadOnlyList<string>? Decode(ReadOnlySpan<byte> output)
     {
+        if (output is not [WasRead, ..])
+        {
+            return null;
+        }
+
+        output = output[1..];
         var commands = new List<string>();
         while (!output.IsEmpty)
         {

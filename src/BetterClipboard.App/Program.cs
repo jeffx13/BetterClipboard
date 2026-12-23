@@ -17,8 +17,7 @@ public static class Program
     {
         if (args.Length > 0 && args[0] == ConsoleCommandHistory.HelperSwitch)
         {
-            using var output = Console.OpenStandardOutput();
-            return ConsoleCommandHistory.RunHelper(args, output);
+            return ConsoleCommandHistory.RunHelper(args);
         }
 
         var paths = AppPaths.ResolveDefault();

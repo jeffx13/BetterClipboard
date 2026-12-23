@@ -81,6 +81,23 @@ public sealed class ContentTests
     }
 
     [Theory]
+    [InlineData("#fa0", true)]
+    [InlineData("#f008", true)]
+    [InlineData("#333", true)]
+    [InlineData("#0000", true)]
+    [InlineData("#123456", true)]
+    [InlineData("#12345678", true)]
+    [InlineData("rgb(1, 2, 3)", true)]
+    [InlineData("#404", false)]
+    [InlineData(" #1234 ", false)]
+    [InlineData("#3334", false)]
+    public void ColorLiteral_ReadsShortNumbersAsNumbers(string text, bool isColor)
+    {
+        Assert.Equal(isColor, ColorLiteral.IsColor(text));
+        Assert.Equal(isColor ? ClipKind.Color : ClipKind.Text, ContentClassifier.Classify(TestData.Text(text))!.Kind);
+    }
+
+    [Theory]
     [InlineData("#hashtag")]
     [InlineData("#12345")]
     [InlineData("rgb(300, 0, 0)")]

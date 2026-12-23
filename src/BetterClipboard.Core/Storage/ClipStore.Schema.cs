@@ -71,6 +71,7 @@ public sealed partial class ClipStore
         );
         CREATE INDEX IF NOT EXISTS ix_clips_recency ON clips (is_pinned DESC, last_used_utc DESC);
         CREATE INDEX IF NOT EXISTS ix_clips_kind ON clips (kind, last_used_utc DESC);
+        CREATE INDEX IF NOT EXISTS ix_clips_size ON clips (is_pinned, size_bytes);
         CREATE INDEX IF NOT EXISTS ix_clips_run ON clips (last_used_utc DESC) WHERE run_last_utc IS NOT NULL;
         CREATE INDEX IF NOT EXISTS ix_clips_title ON clips (title) WHERE title IS NOT NULL;
         CREATE INDEX IF NOT EXISTS ix_clips_picture_unread ON clips (last_used_utc DESC) WHERE kind = 4 AND picture_text IS NULL;

@@ -71,7 +71,7 @@ public static class ShellSurfaces
         }
     }
 
-    private static unsafe string ClassNameOf(nint window)
+    internal static unsafe string ClassNameOf(nint window)
     {
         const int Longest = 256;
         char* buffer = stackalloc char[Longest];

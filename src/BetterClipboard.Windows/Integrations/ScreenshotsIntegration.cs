@@ -7,7 +7,7 @@ namespace BetterClipboard.Windows.Integrations;
 
 /// <summary>Keeps every new screenshot of one program in the history, also those saved while BetterClipboard was not running.</summary>
 public sealed class ScreenshotsIntegration<T>(
-    string name, string lastSeenState, Func<T> locate, ClipHistoryService history, Func<long> maxItemBytes) : IAsyncDisposable
+    string name, string lastSeenState, Func<Task<T>> locate, ClipHistoryService history, Func<long> maxItemBytes) : IAsyncDisposable
     where T : class, IScreenshotFolders
 {
     private readonly SemaphoreSlim gate = new(1, 1);

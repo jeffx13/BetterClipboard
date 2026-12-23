@@ -15,8 +15,6 @@ public static class KeyboardInput
 
     public const nint ReplayMarker = 0x0B0C_C11C;
 
-    private const ushort VK_CONTROL = 0x11;
-    private const ushort VK_V = 0x56;
     private const ushort VK_ESCAPE = 0x1B;
 
     private static readonly (uint Key, HotkeyModifiers Modifier, bool IsExtended)[] ModifierKeys =
@@ -65,9 +63,13 @@ public static class KeyboardInput
         return [.. NeedsMask(modifiers) ? MaskTap : [], .. held.Select(key => Key(key.Key, up: true, key.IsExtended))];
     }
 
-    public static bool SendCtrlVHoldingCtrl() => Send([Key(VK_CONTROL, up: false), Key(VK_V, up: false), Key(VK_V, up: true)]) == 3;
+    /// <summary>Leaves the modifier down, see <see cref="InputThreadWatch"/>.</summary>
+    internal static bool Press(PasteKeys keys) => Send(PressOf(keys)) == 3;
 
-    public static bool ReleaseCtrl() => Send([Key(VK_CONTROL, up: true)]) == 1;
+    internal static bool Release(PasteKeys keys) => Send([Key(keys.Modifier, up: true)]) == 1;
+
+    internal static INPUT[] PressOf(PasteKeys keys) =>
+        [Key(keys.Modifier, up: false), Key(keys.Key, up: false, keys.IsExtended), Key(keys.Key, up: true, keys.IsExtended)];
 
     /// <summary>In an app, Esc would cancel something, so check first what is in front.</summary>
     public static bool SendEscape() => Send([Key(VK_ESCAPE, up: false), Key(VK_ESCAPE, up: true)]) == 2;

@@ -6,6 +6,9 @@ namespace BetterClipboard.Core.Content;
 /// <summary>Eight hex digits are read as XAML writes them, alpha first; CSS puts it last. That only matters for the color shown.</summary>
 public static partial class ColorLiteral
 {
+    /// <summary>Whether a text means a color: "#404" and "#1234" are read as numbers, "#fa0" and "#333" are not.</summary>
+    public static bool IsColor(string text) => TryParse(text, out _) && !NumberPattern().IsMatch(text.Trim());
+
     public static bool TryParse(string? text, out (byte A, byte R, byte G, byte B) color)
     {
         color = default;
@@ -82,6 +85,10 @@ public static partial class ColorLiteral
 
     [GeneratedRegex(@"^#([0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$", RegexOptions.CultureInvariant)]
     private static partial Regex HexPattern();
+
+    /// <summary>Three or four digits that are not all the same.</summary>
+    [GeneratedRegex(@"^#(\d)(?!\1+$)\d{2,3}$", RegexOptions.CultureInvariant)]
+    private static partial Regex NumberPattern();
 
     [GeneratedRegex(@"^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*(?:,\s*(\d*\.?\d+)\s*)?\)$", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
     private static partial Regex RgbPattern();

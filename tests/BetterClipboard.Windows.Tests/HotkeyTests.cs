@@ -53,6 +53,18 @@ public sealed class HotkeyTests
         }
     }
 
+    /// <summary>Without the "extended" flag, Shift+Insert would be Shift+0 of the number pad.</summary>
+    [Theory]
+    [InlineData("PuTTY", 0x10, 0x2D, true)]
+    [InlineData("mintty", 0x10, 0x2D, true)]
+    [InlineData("Notepad", 0x11, 0x56, false)]
+    public void Paste_SendsTheKeysTheWindowPastesAt(string windowClass, int modifier, int key, bool isExtended)
+    {
+        var events = KeyboardInput.PressOf(PasteKeys.For(windowClass)).Select(input => input.u.ki);
+        uint flags = isExtended ? NativeMethods.KEYEVENTF_EXTENDEDKEY : 0;
+        Assert.Equal([(modifier, 0u), (key, flags), (key, flags | NativeMethods.KEYEVENTF_KEYUP)], events.Select(input => ((int)input.wVk, input.dwFlags)));
+    }
+
     [Fact]
     public async Task Service_RegistersWhatIsFree_AndNamesWhatIsTaken()
     {
