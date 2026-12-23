@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.WindowsRuntime;
 using BetterClipboard.App.Panel;
 using BetterClipboard.App.Settings;
@@ -19,6 +20,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
+using Microsoft.Windows.System.Power;
 
 namespace BetterClipboard.App.Dev;
 
@@ -51,7 +53,9 @@ internal sealed class Harness
     /// <summary>The app makes it a moment after the start.</summary>
     private PanelWindow? PanelIfAny => app.GetType().GetField("panel", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(app) as PanelWindow;
 
-    public SettingsWindow Settings => Member<SettingsWindow>(app, "settingsWindow");
+    public SettingsWindow Settings => SettingsIfAny ?? throw new InvalidOperationException("Settings is not open.");
+
+    private SettingsWindow? SettingsIfAny => app.GetType().GetField("settingsWindow", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(app) as SettingsWindow;
 
     /// <summary>Several of these programs have the same list of scenarios: whoever writes a scenario's log first runs it.</summary>
     public static async void Run(DispatcherQueue ui, StartupOptions options)
@@ -219,7 +223,7 @@ internal sealed class Harness
                 return;
             }
 
-            if (last is not null && !IsFlat(now) && now.Bgra.AsSpan().SequenceEqual(last.Bgra))
+            if (last is not null && !IsFlat(now) && !LooksDifferent(now.Bgra, last.Bgra))
             {
                 break;
             }
@@ -242,18 +246,19 @@ internal sealed class Harness
             File.AppendAllText(Path.Combine(folder, "changed.txt"), name + Environment.NewLine);
         }
 
-        static bool LooksDifferent(byte[] before, byte[] now)
-        {
-            int different = 0;
-            for (int i = 0; i < now.Length && before.Length == now.Length; i++)
-            {
-                // Every fourth byte is no color.
-                different += i % 4 != 3 && Math.Abs(now[i] - before[i]) > 16 ? 1 : 0;
-            }
+    }
 
-            // A blinking text cursor is no difference.
-            return before.Length != now.Length || different > 300;
+    private static bool LooksDifferent(byte[] before, byte[] now)
+    {
+        int different = 0;
+        for (int i = 0; i < now.Length && before.Length == now.Length; i++)
+        {
+            // Every fourth byte is no color.
+            different += i % 4 != 3 && Math.Abs(now[i] - before[i]) > 16 ? 1 : 0;
         }
+
+        // A blinking text cursor is no difference.
+        return before.Length != now.Length || different > 300;
     }
 
     /// <summary>The open dialog's or menu's button or choice of this name.</summary>
@@ -299,15 +304,11 @@ internal sealed class Harness
     public async Task WholeAsync(string name, Microsoft.UI.Xaml.Controls.Panel page)
     {
         double scale = page.XamlRoot.RasterizationScale;
-        byte paper = page.ActualTheme == ElementTheme.Dark ? (byte)0x20 : (byte)0xF3;
-        var whole = new Picture(0, 0, (int)Math.Ceiling(page.ActualWidth * scale), (int)Math.Ceiling(page.ActualHeight * scale), new byte[(int)Math.Ceiling(page.ActualWidth * scale) * (int)Math.Ceiling(page.ActualHeight * scale) * 4]);
-        whole.Bgra.AsSpan().Fill(paper);
+        var whole = Paper(page, 0, 0, (int)Math.Ceiling(page.ActualWidth * scale), (int)Math.Ceiling(page.ActualHeight * scale));
         foreach (var child in page.Children.OfType<FrameworkElement>().Where(c => c.Visibility == Visibility.Visible && c.ActualHeight > 0))
         {
-            var target = new RenderTargetBitmap();
-            await target.RenderAsync(child);
             var at = child.TransformToVisual(page).TransformPoint(default);
-            var part = new Picture((int)Math.Round(at.X * scale), (int)Math.Round(at.Y * scale), target.PixelWidth, target.PixelHeight, (await target.GetPixelsAsync()).ToArray());
+            var part = await RenderAsync(child, (int)Math.Round(at.X * scale), (int)Math.Round(at.Y * scale));
             Draw(whole, part, new Native.Rect { Left = part.Left, Top = part.Top, Right = Math.Min(whole.Width, part.Left + part.Width), Bottom = Math.Min(whole.Height, part.Top + part.Height) });
         }
 
@@ -414,6 +415,13 @@ internal sealed class Harness
             (canvas.Bgra[i], canvas.Bgra[i + 1], canvas.Bgra[i + 2], canvas.Bgra[i + 3]) = (0x6E, 0x62, 0x58, 0xFF);
         }
 
+        if (PowerManager.DisplayStatus == DisplayStatus.Off)
+        {
+            // Then Windows draws no window.
+            await DrawContentAsync(canvas);
+            return canvas;
+        }
+
         var pictures = await Task.Run(() => windows.ConvertAll(Native.Capture));
         for (int i = 0; i < windows.Count; i++)
         {
@@ -429,6 +437,70 @@ internal sealed class Harness
         }
 
         return canvas;
+    }
+
+    /// <summary>What the app draws in its windows: all but title bars, shadows and popups.</summary>
+    private async Task DrawContentAsync(Picture canvas)
+    {
+        var shown = new List<FrameworkElement?> { PanelIfAny is { IsOpen: true } panel ? panel.View : null, PanelIfAny?.Viewer?.View, SettingsIfAny?.View };
+        shown.AddRange(Member<List<Viewer.FloatWindow>>(app, "floats").Select(window => window.Content as FrameworkElement));
+        var drawn = new List<Task<Picture>>();
+        foreach (var root in shown.Where(view => view?.XamlRoot is { IsHostVisible: true }).Select(view => view!.XamlRoot))
+        {
+            var content = (FrameworkElement)root.Content;
+            var corner = PlaceOf(content);
+            DrawOn(Paper(content, corner.X, corner.Y, (int)Math.Ceiling(content.ActualWidth * root.RasterizationScale), (int)Math.Ceiling(content.ActualHeight * root.RasterizationScale)));
+            drawn.AddRange(PartsOf(content).Select(part => RenderAsync(part, PlaceOf(part).X, PlaceOf(part).Y)));
+
+            global::Windows.Graphics.PointInt32 PlaceOf(FrameworkElement part) =>
+                root.CoordinateConverter.ConvertLocalToScreen(part.TransformToVisual(content).TransformPoint(default));
+        }
+
+        // All at once, as each waits for a frame.
+        foreach (var picture in await Task.WhenAll(drawn))
+        {
+            DrawOn(picture);
+        }
+
+        void DrawOn(Picture picture) => Draw(canvas, picture, new Native.Rect
+        {
+            Left = Math.Max(picture.Left, canvas.Left),
+            Top = Math.Max(picture.Top, canvas.Top),
+            Right = Math.Min(picture.Left + picture.Width, canvas.Left + canvas.Width),
+            Bottom = Math.Min(picture.Top + picture.Height, canvas.Top + canvas.Height),
+        });
+    }
+
+    /// <summary>The element itself, or its children where one lies far outside, such as a tab without room: a picture of all would hold that too.</summary>
+    private static IEnumerable<FrameworkElement> PartsOf(FrameworkElement element)
+    {
+        return HasOutside(element) ? ChildrenOf(element).SelectMany(PartsOf) : [element];
+
+        // What is scrolled away is cut off.
+        bool HasOutside(FrameworkElement parent) => parent is not ScrollContentPresenter && ChildrenOf(parent).Any(child =>
+        {
+            var place = child.TransformToVisual(element).TransformBounds(new(0, 0, child.ActualWidth, child.ActualHeight));
+            return place.Left < -20 || place.Top < -20 || place.Right > element.ActualWidth + 20 || place.Bottom > element.ActualHeight + 20 || HasOutside(child);
+        });
+
+        static IEnumerable<FrameworkElement> ChildrenOf(FrameworkElement parent) =>
+            Enumerable.Range(0, VisualTreeHelper.GetChildrenCount(parent)).Select(i => VisualTreeHelper.GetChild(parent, i)).OfType<FrameworkElement>()
+                .Where(child => child.Visibility == Visibility.Visible && child.ActualWidth > 0 && child.ActualHeight > 0);
+    }
+
+    private static async Task<Picture> RenderAsync(UIElement element, int left, int top)
+    {
+        var target = new RenderTargetBitmap();
+        await target.RenderAsync(element);
+        return new Picture(left, top, target.PixelWidth, target.PixelHeight, (await target.GetPixelsAsync()).ToArray());
+    }
+
+    /// <summary>The plain ground of the element's theme.</summary>
+    private static Picture Paper(FrameworkElement element, int left, int top, int width, int height)
+    {
+        var paper = new Picture(left, top, width, height, new byte[width * height * 4]);
+        MemoryMarshal.Cast<byte, uint>(paper.Bgra.AsSpan()).Fill(element.ActualTheme == ElementTheme.Dark ? 0xFF202020 : 0xFFF3F3F3);
+        return paper;
     }
 
     /// <summary>PrintWindow draws the see-through parts of a popup's window in solid black.</summary>
@@ -488,7 +560,7 @@ internal sealed class Harness
 
     public Task SeedDemoAsync() => Demo.SeedAsync(app);
 
-    public Task SeedPictureAsync() => Demo.AddPictureAsync(app);
+    public Task SeedPictureAsync(int width = 640, int height = 360) => Demo.AddPictureAsync(app, width, height);
 
     public Task<ClipEntry?> AddTextAsync(string text, string from = "Notepad", double minutesAgo = 0) => app.History.AddAsync(new ClipCapture
     {

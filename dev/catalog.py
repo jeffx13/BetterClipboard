@@ -33,10 +33,10 @@ def forms(tag):
     return FORMS.get(tag, ("one", "other"))
 
 
-def read_string(code, start, found):
-    """Reads the string at start and adds it as (start, end, key); a value inside braces becomes its number."""
+def read_string(code, start, found, blank):
+    """Reads the string at start and adds it as (start, end, key); a value inside braces becomes its number and stays in blank."""
     quote = code.index('"', start)
-    prefix, i, text, values = code[start:quote], quote + 1, [], 0
+    prefix, i, text, values, literal = code[start:quote], quote + 1, [], 0, start
     while code[i] != '"' or ("@" in prefix and code[i + 1] == '"'):
         if code[i] == '"':
             text.append('"')
@@ -52,24 +52,35 @@ def read_string(code, start, found):
             text.append(code[i] * 2)
             i += 2
         elif code[i] == "{" and "$" in prefix:
-            end, shape = read_value(code, i + 1, found)
+            end, shape = read_value(code, i + 1, found, blank)
             text.append(f"{{{values}{shape}}}")
             values += 1
-            i = end
+            erase(blank, literal, i)
+            erase(blank, end - 1 - len(shape), end - 1)
+            i = literal = end
         else:
             text.append(code[i])
             i += 1
+    erase(blank, literal, i + 1)
     found.append((start, i + 1, "".join(text)))
     return i + 1
 
 
-def read_value(code, i, found):
+def erase(blank, start, end):
+    blank[start:end] = " " * (end - start)
+
+
+def read_value(code, i, found, blank):
     """Skips an expression in braces. Returns where it ends and its alignment and format, such as ":N0"."""
     depth, shape = 0, None
     while depth or code[i] != "}":
         token = TOKEN.match(code, i)
         if shape is None and token:
-            i = read_string(code, i, found) if token["start"] else token.end()
+            if token["start"]:
+                i = read_string(code, i, found, blank)
+            else:
+                erase(blank, i, token.end())
+                i = token.end()
             continue
         if code[i] in "([{":
             depth += 1
@@ -82,14 +93,14 @@ def read_value(code, i, found):
 
 
 def read_code(code):
-    """Every string as (start, end, key), and the code with comments and strings blanked out."""
+    """Every string as (start, end, key), and the code with comments and strings blanked out, but not the values in a string."""
     found, i, blank = [], 0, list(code)
     while token := TOKEN.search(code, i):
         if token["start"]:
-            i = read_string(code, token.start(), found)
+            i = read_string(code, token.start(), found, blank)
         else:
             i = code.index(token["raw"].lstrip("$"), token.end()) + len(token["raw"].lstrip("$")) if token["raw"] else token.end()
-        blank[token.start():i] = " " * (i - token.start())
+            erase(blank, token.start(), i)
     return found, "".join(blank)
 
 

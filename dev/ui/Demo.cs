@@ -80,9 +80,9 @@ internal static class Demo
             await AddAsync(await DrawAsync(width, height, color), "Snipping Tool");
     }
 
-    public static async Task AddPictureAsync(AppController app) => await app.History.AddAsync(new ClipCapture
+    public static async Task AddPictureAsync(AppController app, int width, int height) => await app.History.AddAsync(new ClipCapture
     {
-        Formats = [await DrawAsync(640, 360, Day)],
+        Formats = [await DrawAsync(width, height, Day)],
         CapturedAtUtc = DateTimeOffset.UtcNow,
         Source = new SourceAppInfo("Snipping Tool", null, "Snipping Tool"),
     });
