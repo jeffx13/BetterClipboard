@@ -48,14 +48,14 @@ public sealed partial class PanelView
         var items = List.Chosen;
         bool allPinned = items.All(item => item.Entry.IsPinned);
         Add(menu, UiText.Translate("Paste"), "\uE77F", () => _ = PasteTogetherAsync(tidy: false, paste: true), Keys(PanelShortcuts.Paste));
-        Add(menu, UiText.Translate("Tidy"), "\uE77F", () => TidyChosen(paste: true), Keys(PanelShortcuts.Tidy));
+        Add(menu, UiText.Translate("Tidy"), TidyGlyph, () => TidyChosen(paste: true), Keys(PanelShortcuts.Tidy));
         Add(menu, UiText.Translate("Copy only"), "\uE8C8", () => _ = CopyChosenAsync(), Keys(PanelShortcuts.CopyOnly));
         Add(menu, UiText.Translate("Copy tidy"), "\uE8C8", () => TidyChosen(paste: false), Keys(PanelShortcuts.CopyTidy));
         menu.Add(new MenuFlyoutSeparator());
-        Add(menu, allPinned ? UiText.Translate("Unpin") : UiText.Translate("Pin"), allPinned ? "\uE77A" : "\uE718", PinChosen, Keys(PanelShortcuts.Pin));
+        Add(menu, allPinned ? UiText.Translate("Unpin") : UiText.Translate("Pin"), allPinned ? "\uE77A" : PinGlyph, PinChosen, Keys(PanelShortcuts.Pin));
         menu.Add(GroupsOf(items));
         menu.Add(new MenuFlyoutSeparator());
-        Add(menu, UiText.Translate("Delete"), "\uE74D", DeleteChosen, Keys(PanelShortcuts.Delete));
+        Add(menu, DeleteName([.. items]), DeleteGlyph([.. items]), DeleteChosen, Keys(PanelShortcuts.Delete));
     }
 
     private void FillFor(IList<MenuFlyoutItemBase> menu, PanelItem item)
@@ -106,7 +106,7 @@ public sealed partial class PanelView
 
         Add(menu, UiText.Translate("Float on screen"), "\uE8A7", () => _ = FloatAsync(item), Keys(PanelShortcuts.Float));
         Add(menu, UiText.Translate("Title…"), "\uE8AC", () => AskForTitle(item), Keys(PanelShortcuts.Title));
-        Add(menu, item.Entry.IsPinned ? UiText.Translate("Unpin") : UiText.Translate("Pin"), item.Entry.IsPinned ? "\uE77A" : "\uE718", PinChosen, Keys(PanelShortcuts.Pin));
+        Add(menu, item.Entry.IsPinned ? UiText.Translate("Unpin") : UiText.Translate("Pin"), item.Entry.IsPinned ? "\uE77A" : PinGlyph, PinChosen, Keys(PanelShortcuts.Pin));
         menu.Add(GroupsOf([item]));
         AddOpeners(menu, item);
         menu.Add(new MenuFlyoutSeparator());
@@ -115,7 +115,7 @@ public sealed partial class PanelView
             Add(menu, UiText.Format($"Remove from {open.Name}"), "\uE738", () => _ = SetInGroupAsync([item], open, member: false));
         }
 
-        Add(menu, DeleteName(item), item.Outside is OpenedFile or TypedCommand ? "\uED1A" : "\uE74D", DeleteChosen, Keys(PanelShortcuts.Delete));
+        Add(menu, DeleteName(item), DeleteGlyph(item), DeleteChosen, Keys(PanelShortcuts.Delete));
         Add(menu, UiText.Translate("Forget forever…"), "\uE733", () => AskToForget(item));
     }
 
@@ -270,8 +270,8 @@ public sealed partial class PanelView
         menu.Items.Add(tabMenu);
         menu.Items.Add(new MenuFlyoutSeparator());
         bool paused = Current.IsCapturePaused;
-        Add(menu.Items, paused ? UiText.Translate("Resume recording") : UiText.Translate("Pause recording"), paused ? "\uE768" : "\uE769", app.TogglePause);
-        Add(menu.Items, UiText.Translate("Clear history…"), "\uE74D", () => _ = AskToClearAsync());
+        Add(menu.Items, paused ? UiText.Translate("Resume recording") : UiText.Translate("Pause recording"), paused ? "\uE768" : PauseSign, app.TogglePause, Keys(PanelShortcuts.PauseRecording));
+        Add(menu.Items, UiText.Translate("Clear history"), "\uE74D", () => _ = ClearHistoryAsync(), Keys(PanelShortcuts.ClearHistory));
         Track(menu);
         menu.ShowAt(MoreButton);
     }
@@ -371,17 +371,6 @@ public sealed partial class PanelView
             : UiText.Translate("It leaves this list, and BetterClipboard never records it again, whichever app copies it. The other app's own list is not changed. You can allow it again in Settings › Privacy."),
         UiText.Translate("Forget forever"),
         () => _ = ForgetAsync(item));
-
-    private async Task AskToClearAsync()
-    {
-        string files = ScreenshotFilesText.WillMove(await app.History.CountScreenshotFilesAsync(includePinned: false));
-        Ask(
-            MoreButton,
-            UiText.Translate("Clear clipboard history?"),
-            $"{UiText.Translate("Items are deleted for good. Pinned items and items in groups stay.")} {files}".TrimEnd(),
-            UiText.Translate("Clear"),
-            () => _ = app.History.ClearAsync(includePinned: false));
-    }
 
     private void AskToDeleteGroup(ClipGroup shown) => Ask(
         MoreButton,

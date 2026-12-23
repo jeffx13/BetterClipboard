@@ -77,6 +77,11 @@ public sealed partial class ClipStore
             command.Add(("$group", group));
         }
 
+        if (query.Except is { } cleared)
+        {
+            conditions.Add($"NOT {IsAmong(command.Connection!, cleared)}");
+        }
+
         command.Add(("$limit", Math.Max(1, query.Limit)), ("$offset", Math.Max(0, query.Offset)));
         return conditions;
     }

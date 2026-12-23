@@ -53,9 +53,24 @@
                 </Setter.Value>
             </Setter>
         </Style>
+        <Style x:Key="NoteStyle" TargetType="Grid">
+            <Setter Property="BorderBrush" Value="{ThemeResource DividerStrokeColorDefaultBrush}" />
+            <Setter Property="BorderThickness" Value="0,1,0,0" />
+            <Setter Property="ColumnSpacing" Value="12" />
+            <Setter Property="Padding" Value="22,6,10,6" />
+            <Setter Property="Visibility" Value="Collapsed" />
+        </Style>
+        <Style x:Key="NoteLineStyle" TargetType="TextBlock">
+            <Setter Property="AutomationProperties.LiveSetting" Value="Polite" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="MinHeight" Value="28" />
+            <Setter Property="Padding" Value="0,5" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
     </UserControl.Resources>
 
-    <Grid x:Name="Root" Padding="10,10,10,0" RowSpacing="6" Background="Transparent">
+    <Grid x:Name="Root" Padding="10,10,10,0" Background="Transparent">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
@@ -112,25 +127,30 @@
             </Button>
         </Grid>
 
-        <Grid Grid.Row="1" Margin="-5,0">
+        <Grid Grid.Row="1" Margin="-5,6">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
             <panel:TabStrip x:Name="Tabs" HorizontalAlignment="Left" />
-            <Button x:Name="MoreButton" Grid.Column="1" Width="NaN" Height="30" Padding="9,0" Style="{StaticResource GlyphButtonStyle}" Click="MoreButton_Click">
-                <StackPanel Orientation="Horizontal" Spacing="5">
-                    <TextBlock FontSize="13.5" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="{l:Tr Text='More'}" />
-                    <FontIcon FontSize="10" Glyph="&#xE70D;" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                </StackPanel>
-            </Button>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button x:Name="ClearButton" Style="{StaticResource StripButtonStyle}" Click="ClearButton_Click">
+                    <FontIcon FontSize="14" Glyph="&#xE74D;" />
+                </Button>
+                <Button x:Name="PauseButton" Style="{StaticResource StripButtonStyle}" Click="PauseButton_Click">
+                    <FontIcon x:Name="PauseGlyph" FontSize="14" />
+                </Button>
+                <Button x:Name="MoreButton" Style="{StaticResource StripButtonStyle}" Click="MoreButton_Click">
+                    <FontIcon FontSize="14" Glyph="&#xE712;" />
+                </Button>
+            </StackPanel>
         </Grid>
 
         <ListView x:Name="ItemsList" Grid.Row="2" Margin="0,0,-10,0" Padding="0,0,10,10" SelectionMode="None" IsTabStop="False" ContainerContentChanging="ItemsList_ContainerContentChanging">
             <ListView.ItemsPanel>
                 <ItemsPanelTemplate>
                     <!-- After a delete the next item takes the place of the one that went. -->
-                    <ItemsStackPanel ItemsUpdatingScrollMode="KeepScrollOffset" />
+                    <ItemsStackPanel ItemsUpdatingScrollMode="KeepItemsInView" />
                 </ItemsPanelTemplate>
             </ListView.ItemsPanel>
             <ListView.ItemContainerTransitions>
@@ -161,23 +181,48 @@
             <Button x:Name="EmptyButton" Margin="0,8,0,0" HorizontalAlignment="Center" AllowFocusOnInteraction="False" Click="EmptyButton_Click" />
         </StackPanel>
 
-        <Grid x:Name="Note" Grid.Row="3" Margin="-10,0" Padding="22,6,10,6" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,1,0,0" ColumnSpacing="12" Visibility="Collapsed">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition />
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="Auto" />
-            </Grid.ColumnDefinitions>
-            <TextBlock x:Name="NoteText" MinHeight="28" Padding="0,5" VerticalAlignment="Center" FontSize="13" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
-            <Button x:Name="NoteButton" Grid.Column="1" Height="28" Padding="12,0" AllowFocusOnInteraction="False" Click="NoteButton_Click" />
-            <StackPanel x:Name="SeveralStrip" Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Collapsed">
-                <Button x:Name="PasteSeveralButton" Style="{StaticResource StripButtonStyle}" Padding="8,0" Click="PasteSeveralButton_Click" Content="{l:Tr Text='Paste'}" />
-                <Button x:Name="DeleteSeveralButton" Style="{StaticResource StripButtonStyle}" Click="DeleteSeveralButton_Click">
-                    <FontIcon FontSize="13" Glyph="&#xE74D;" />
-                </Button>
-                <Button x:Name="SeveralMenuButton" Style="{StaticResource StripButtonStyle}" Click="SeveralMenuButton_Click">
-                    <FontIcon FontSize="13" Glyph="&#xE712;" />
-                </Button>
-            </StackPanel>
-        </Grid>
+        <StackPanel Grid.Row="3" Margin="-10,0">
+            <Grid x:Name="Message" Style="{StaticResource NoteStyle}">
+                <TextBlock x:Name="MessageText" Style="{StaticResource NoteLineStyle}" />
+            </Grid>
+            <Grid x:Name="UndoNote" Style="{StaticResource NoteStyle}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="UndoText" Style="{StaticResource NoteLineStyle}" />
+                <Button x:Name="UndoButton" Grid.Column="1" Height="28" Padding="12,0" AllowFocusOnInteraction="False" Click="UndoButton_Click" Content="{l:Tr Text='Undo'}" />
+            </Grid>
+            <Grid x:Name="PausedNote" Style="{StaticResource NoteStyle}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Style="{StaticResource NoteLineStyle}" Text="{l:Tr Text='Recording is paused.'}" />
+                <Button x:Name="ResumeButton" Grid.Column="1" Height="28" Padding="12,0" AllowFocusOnInteraction="False" Click="PauseButton_Click" Content="{l:Tr Text='Resume'}" />
+            </Grid>
+            <Grid x:Name="SeveralNote" Style="{StaticResource NoteStyle}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="SeveralText" Style="{StaticResource NoteLineStyle}" />
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="PasteSeveralButton" Style="{StaticResource StripButtonStyle}" Padding="8,0" Click="PasteSeveralButton_Click" Content="{l:Tr Text='Paste'}" />
+                    <Button x:Name="TidySeveralButton" Style="{StaticResource StripButtonStyle}" Click="TidySeveralButton_Click">
+                        <FontIcon FontSize="13" Glyph="&#xEA99;" />
+                    </Button>
+                    <Button x:Name="DeleteSeveralButton" Style="{StaticResource StripButtonStyle}" Click="DeleteSeveralButton_Click">
+                        <FontIcon x:Name="DeleteSeveralGlyph" FontSize="13" />
+                    </Button>
+                    <Button x:Name="SeveralMenuButton" Style="{StaticResource StripButtonStyle}" Click="SeveralMenuButton_Click">
+                        <FontIcon FontSize="13" Glyph="&#xE712;" />
+                    </Button>
+                    <Button x:Name="PinSeveralButton" Style="{StaticResource StripButtonStyle}" Click="PinSeveralButton_Click">
+                        <FontIcon x:Name="PinSeveralGlyph" FontSize="13" />
+                    </Button>
+                </StackPanel>
+            </Grid>
+        </StackPanel>
     </Grid>
 </UserControl>

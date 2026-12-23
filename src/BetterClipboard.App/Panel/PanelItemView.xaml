@@ -28,26 +28,32 @@
                     <TextBlock x:Name="ColorText" VerticalAlignment="Center" />
                 </StackPanel>
                 <TextBlock x:Name="PictureMatch" Grid.Row="2" FontSize="12" MaxLines="1" TextTrimming="CharacterEllipsis" />
-                <Grid Grid.Row="3" ColumnSpacing="8">
+                <Grid Grid.Row="3">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition />
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <TextBlock x:Name="Caption" VerticalAlignment="Center" FontSize="12" Foreground="{ThemeResource CaptionBrush}" TextTrimming="CharacterEllipsis" />
-                    <StackPanel x:Name="Strip" Grid.Column="1" Margin="0,-6,-4,-6" Orientation="Horizontal" Visibility="Collapsed">
-                        <Button x:Name="TidyButton" Style="{StaticResource StripButtonStyle}" Padding="6,0" Click="TidyButton_Click" />
+                    <TextBlock x:Name="Marks" Grid.Column="1" Margin="8,0,0,0" VerticalAlignment="Center" FontFamily="{ThemeResource SymbolThemeFontFamily}" FontSize="11" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                    <StackPanel x:Name="Strip" Grid.Column="2" Margin="8,-6,0,-6" Orientation="Horizontal" Visibility="Collapsed">
+                        <Button x:Name="TidyButton" Style="{StaticResource StripButtonStyle}" Click="TidyButton_Click">
+                            <FontIcon x:Name="TidyGlyph" FontSize="13" />
+                        </Button>
                         <Button x:Name="ViewButton" Style="{StaticResource StripButtonStyle}" Click="ViewButton_Click">
                             <FontIcon FontSize="13" Glyph="&#xE7B3;" />
                         </Button>
                         <Button x:Name="DeleteButton" Style="{StaticResource StripButtonStyle}" Click="DeleteButton_Click">
-                            <FontIcon FontSize="13" Glyph="&#xE74D;" />
+                            <FontIcon x:Name="DeleteGlyph" FontSize="13" />
                         </Button>
                         <Button x:Name="MenuButton" Style="{StaticResource StripButtonStyle}" Click="MenuButton_Click">
                             <FontIcon FontSize="13" Glyph="&#xE712;" />
                         </Button>
                     </StackPanel>
-                    <TextBlock x:Name="Marks" Grid.Column="2" VerticalAlignment="Center" FontFamily="{ThemeResource SymbolThemeFontFamily}" FontSize="11" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                    <Button x:Name="PinButton" Grid.Column="3" Margin="0,-6,-6,-6" Style="{StaticResource StripButtonStyle}" Click="PinButton_Click">
+                        <FontIcon x:Name="PinGlyph" FontSize="13" />
+                    </Button>
                 </Grid>
             </Grid>
         </Grid>

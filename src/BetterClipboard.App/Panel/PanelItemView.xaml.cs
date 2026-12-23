@@ -21,7 +21,6 @@ public sealed partial class PanelItemView : UserControl
 {
     private const double PictureHeight = 110;
     private const double SidePadding = 24;
-    private const string PinnedGlyph = "\uE842";
     private const string UnsavedEditGlyph = "\uE70F";
 
     private PanelView? panel;
@@ -180,12 +179,6 @@ public sealed partial class PanelItemView : UserControl
             words.Insert(0, UiText.Translate("Unsaved edit"));
         }
 
-        if (shown.Entry.IsPinned)
-        {
-            glyphs.Add(PinnedGlyph);
-            words.Add(UiText.Translate("Pinned"));
-        }
-
         // Not a narrower space: the icon font has no other.
         Marks.Text = string.Join(' ', glyphs);
         Marks.Visibility = When(glyphs.Count > 0);
@@ -196,6 +189,10 @@ public sealed partial class PanelItemView : UserControl
 
     private void ShowStrip(PanelItem shown)
     {
+        bool pinned = shown.Entry.IsPinned;
+        PinGlyph.Glyph = pinned ? PanelView.PinnedGlyph : PanelView.PinGlyph;
+        PinGlyph.Style = (Style)Application.Current.Resources[pinned ? "AccentGlyphStyle" : shown.IsSelected ? "PlainGlyphStyle" : "FaintGlyphStyle"];
+        panel!.Label(PinButton, pinned ? UiText.Translate("Unpin") : UiText.Translate("Pin"), PanelShortcuts.Pin);
         Strip.Visibility = When(shown.IsSelected);
         if (!shown.IsSelected)
         {
@@ -204,18 +201,13 @@ public sealed partial class PanelItemView : UserControl
 
         bool picture = shown.Kind == ClipKind.Image;
         TidyButton.Visibility = When(picture || shown.IsText);
-        TidyButton.Content = picture ? UiText.Translate("Text") : UiText.Translate("Tidy");
-        Name(TidyButton, picture ? UiText.Translate("Paste the picture's text") : UiText.Translate("Tidy and paste"), PanelShortcuts.Tidy);
-        ViewButton.Visibility = When(shown.Kind != ClipKind.Color);
-        Name(ViewButton, UiText.Translate("View"), PanelShortcuts.View);
-        Name(DeleteButton, PanelView.DeleteName(shown), PanelShortcuts.Delete);
-        Name(MenuButton, UiText.Translate("More actions"), PanelShortcuts.Menu);
-
-        void Name(Button button, string name, string action)
-        {
-            AutomationProperties.SetName(button, name);
-            ToolTipService.SetToolTip(button, panel!.WithKeys(name, action));
-        }
+        TidyGlyph.Glyph = picture ? PanelView.TextGlyph : PanelView.TidyGlyph;
+        panel.Label(TidyButton, picture ? UiText.Translate("Paste the picture's text") : UiText.Translate("Tidy and paste"), PanelShortcuts.Tidy);
+        ViewButton.Visibility = When(PanelView.CanView(shown));
+        panel.Label(ViewButton, UiText.Translate("View"), PanelShortcuts.View);
+        DeleteGlyph.Glyph = PanelView.DeleteGlyph(shown);
+        panel.Label(DeleteButton, PanelView.DeleteName(shown), PanelShortcuts.Delete);
+        panel.Label(MenuButton, UiText.Translate("More actions"), PanelShortcuts.Menu);
     }
 
     private void Highlight(TextBlock block)
@@ -279,6 +271,14 @@ public sealed partial class PanelItemView : UserControl
     private void ViewButton_Click(object sender, RoutedEventArgs e) => panel?.ViewSelected();
 
     private void DeleteButton_Click(object sender, RoutedEventArgs e) => panel?.DeleteChosen();
+
+    private void PinButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (item is not null)
+        {
+            panel?.TogglePin(item);
+        }
+    }
 
     private void MenuButton_Click(object sender, RoutedEventArgs e)
     {

@@ -75,7 +75,6 @@
   "Clear": "Очистить",
   "Clear clipboard history?": "Очистить журнал буфера обмена?",
   "Clear history": "Очистить журнал",
-  "Clear history…": "Очистить журнал…",
   "Clear the search": "Очистить поиск",
   "Clear the search, then close": "Очистить поиск, затем закрыть",
   "Clear…": "Очистить…",
@@ -214,6 +213,7 @@
   "Hid {0:N0} items#few": "Скрыто {0:N0} элемента",
   "Hid {0:N0} items#one": "Скрыт {0:N0} элемент",
   "Hid {0:N0} items#other": "Скрыто {0:N0} элементов",
+  "Hide": "Скрыть",
   "Hide tab": "Скрыть вкладку",
   "Hide until opened again": "Скрыть до следующего открытия",
   "Hide until typed again": "Скрыть до следующего ввода",
@@ -530,6 +530,7 @@
   "The file was written by a newer version of BetterClipboard. Nothing was imported.": "Файл создан более новой версией BetterClipboard. Ничего не импортировано.",
   "The files themselves are not touched. A file you open in Notepad++ again is recorded again while the switch is on.": "Сами файлы не затрагиваются. Пока переключатель включён, файл, снова открытый в Notepad++, записывается снова.",
   "The group is empty.": "Группа пуста.",
+  "The history could not be cleared. Try again.": "Не удалось очистить журнал. Повторите попытку.",
   "The import failed: {0}": "Не удалось выполнить импорт: {0}",
   "The item could not be deleted. Try again.": "Не удалось удалить элемент. Повторите попытку.",
   "The list could not be read. Try again.": "Не удалось прочитать список. Повторите попытку.",
@@ -690,6 +691,9 @@
   "{0:N0} screenshot files could not be moved to the Recycle Bin#few": "Не удалось переместить в корзину {0:N0} файла снимков экрана",
   "{0:N0} screenshot files could not be moved to the Recycle Bin#one": "Не удалось переместить в корзину {0:N0} файл снимка экрана",
   "{0:N0} screenshot files could not be moved to the Recycle Bin#other": "Не удалось переместить в корзину {0:N0} файлов снимков экрана",
+  "{0:N0} screenshot files go to the Recycle Bin#few": "{0:N0} файла снимков экрана попадут в корзину",
+  "{0:N0} screenshot files go to the Recycle Bin#one": "{0:N0} файл снимка экрана попадёт в корзину",
+  "{0:N0} screenshot files go to the Recycle Bin#other": "{0:N0} файлов снимков экрана попадут в корзину",
   "{0:N0} screenshot files move to the Recycle Bin.#few": "{0:N0} файла снимков экрана будут перемещены в корзину.",
   "{0:N0} screenshot files move to the Recycle Bin.#one": "{0:N0} файл снимка экрана будет перемещён в корзину.",
   "{0:N0} screenshot files move to the Recycle Bin.#other": "{0:N0} файлов снимков экрана будут перемещены в корзину.",
@@ -703,5 +707,6 @@
   "{0} used by {1:N0} items.#few": "{0} занимают {1:N0} элемента.",
   "{0} used by {1:N0} items.#one": "{0} занимает {1:N0} элемент.",
   "{0} used by {1:N0} items.#other": "{0} занимают {1:N0} элементов.",
-  "{0} would stop working in every other app. Hold Ctrl, Alt or Win with it.": "{0} перестанет работать во всех остальных приложениях. Удерживайте вместе с ней Ctrl, Alt или Win."
+  "{0} would stop working in every other app. Hold Ctrl, Alt or Win with it.": "{0} перестанет работать во всех остальных приложениях. Удерживайте вместе с ней Ctrl, Alt или Win.",
+  "{0}, {1}.": "{0}, {1}."
 }

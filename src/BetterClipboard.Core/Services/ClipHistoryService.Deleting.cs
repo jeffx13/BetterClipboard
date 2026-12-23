@@ -47,12 +47,21 @@ public sealed partial class ClipHistoryService
     }
 
     /// <summary>Deletes everything, or everything that is neither pinned nor in a group.</summary>
-    public async Task<int> ClearAsync(bool includePinned)
+    public Task<int> ClearAsync(bool includePinned) => ClearAsync(entry => IsCleared(entry, includePinned), () => store.Clear(includePinned, time.GetUtcNow()));
+
+    /// <summary>What clearing would delete now, for a clear that can be undone until <see cref="ClearAsync(ClearedEntries)"/>.</summary>
+    public Task<ClearedEntries> FindClearableAsync() => EnqueueAsync(() => store.FindClearable(time.GetUtcNow()));
+
+    public Task<int> ClearAsync(ClearedEntries entries) => ClearAsync(
+        entry => IsCleared(entry, includePinned: false) && entries.Contains(entry.Id, entry.LastUsedUtc.ToUnixTimeMilliseconds()),
+        () => store.Clear(entries));
+
+    private async Task<int> ClearAsync(Func<ClipEntry, bool> isCleared, Func<int> clear)
     {
         var (removed, files) = await EnqueueAsync(() =>
         {
-            var files = ScreenshotsOf(null).Where(entry => IsCleared(entry, includePinned)).ToList();
-            int removed = store.Clear(includePinned, time.GetUtcNow());
+            var files = ScreenshotsOf(null).Where(isCleared).ToList();
+            int removed = clear();
             Raise(ClipChangeKind.Reset);
             return (removed, files);
         }).ConfigureAwait(false);

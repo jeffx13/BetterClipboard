@@ -23,9 +23,11 @@ public sealed record PanelQuery(ClipFilter Tab, long? Group, string Search, Sear
 internal readonly record struct ListRow(ClipEntry? Entry, OutsideItem? Item, DateTimeOffset? Time);
 
 /// <summary>Reads what a query lists, a page at a time.</summary>
-internal sealed class ListPages(AppController app, PanelQuery query)
+/// <param name="cleared">Left out, as if it were deleted already.</param>
+internal sealed class ListPages(AppController app, PanelQuery query, ClearedEntries? cleared)
 {
-    private const int PageSize = 60;
+    public const int PageSize = 60;
+
     private const int WholePageSize = 1000;
 
     private readonly IReadOnlyList<string>? alternates = AlternatesOf(query);
@@ -72,6 +74,7 @@ internal sealed class ListPages(AppController app, PanelQuery query)
         Filter = query.Tab,
         PinnedFirst = false,
         GroupId = query.Group,
+        Except = cleared,
     };
 
     /// <summary>Every kept entry of the tab: they are sorted in among the other app's items by time.</summary>
@@ -97,7 +100,7 @@ internal sealed class ListPages(AppController app, PanelQuery query)
         }
 
         // Everything searches with its own rules, so the search switches have no say in this tab.
-        var keeping = KeptAsync(new ClipQuery { SearchText = query.Search, Filter = query.Tab, PinnedFirst = false }, cancel);
+        var keeping = KeptAsync(new ClipQuery { SearchText = query.Search, Filter = query.Tab, PinnedFirst = false, Except = cleared }, cancel);
         var picks = await everything.GetPicksAsync(query.Search, cancel);
         var hidden = EverythingTab.ParseHidden(await app.History.GetStateValueAsync(EverythingTab.HiddenStateName));
         var forgotten = await app.History.GetForgottenFingerprintsAsync();

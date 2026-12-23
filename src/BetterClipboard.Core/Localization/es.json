@@ -74,7 +74,6 @@
   "Clear": "Borrar",
   "Clear clipboard history?": "¿Borrar el historial del portapapeles?",
   "Clear history": "Borrar historial",
-  "Clear history…": "Borrar historial…",
   "Clear the search": "Borrar la búsqueda",
   "Clear the search, then close": "Borrar la búsqueda y luego cerrar",
   "Clear…": "Borrar…",
@@ -209,6 +208,7 @@
   "Heart": "Corazón",
   "Hid {0:N0} items#one": "Se ocultó {0:N0} elemento",
   "Hid {0:N0} items#other": "Se ocultaron {0:N0} elementos",
+  "Hide": "Ocultar",
   "Hide tab": "Ocultar pestaña",
   "Hide until opened again": "Ocultar hasta que se vuelva a abrir",
   "Hide until typed again": "Ocultar hasta que se vuelva a escribir",
@@ -522,6 +522,7 @@
   "The file was written by a newer version of BetterClipboard. Nothing was imported.": "El archivo lo escribió una versión más reciente de BetterClipboard. No se importó nada.",
   "The files themselves are not touched. A file you open in Notepad++ again is recorded again while the switch is on.": "Los archivos en sí no se tocan. Mientras el interruptor esté activado, un archivo que vuelvas a abrir en Notepad++ se registra de nuevo.",
   "The group is empty.": "El grupo está vacío.",
+  "The history could not be cleared. Try again.": "No se pudo borrar el historial. Inténtalo de nuevo.",
   "The import failed: {0}": "La importación falló: {0}",
   "The item could not be deleted. Try again.": "No se pudo eliminar el elemento. Inténtalo de nuevo.",
   "The list could not be read. Try again.": "No se pudo leer la lista. Inténtalo de nuevo.",
@@ -667,6 +668,8 @@
   "{0:N0} paths#other": "{0:N0} rutas",
   "{0:N0} screenshot files could not be moved to the Recycle Bin#one": "No se pudo mover {0:N0} archivo de captura a la Papelera de reciclaje",
   "{0:N0} screenshot files could not be moved to the Recycle Bin#other": "No se pudieron mover {0:N0} archivos de captura a la Papelera de reciclaje",
+  "{0:N0} screenshot files go to the Recycle Bin#one": "{0:N0} archivo de captura va a la Papelera de reciclaje",
+  "{0:N0} screenshot files go to the Recycle Bin#other": "{0:N0} archivos de captura van a la Papelera de reciclaje",
   "{0:N0} screenshot files move to the Recycle Bin.#one": "{0:N0} archivo de captura pasa a la Papelera de reciclaje.",
   "{0:N0} screenshot files move to the Recycle Bin.#other": "{0:N0} archivos de captura pasan a la Papelera de reciclaje.",
   "{0} ({1})": "{0} ({1})",
@@ -678,5 +681,6 @@
   "{0} min ago": "hace {0} min",
   "{0} used by {1:N0} items.#one": "{0} usados por {1:N0} elemento.",
   "{0} used by {1:N0} items.#other": "{0} usados por {1:N0} elementos.",
-  "{0} would stop working in every other app. Hold Ctrl, Alt or Win with it.": "{0} dejaría de funcionar en todas las demás aplicaciones. Mantén presionado Ctrl, Alt o Win con ella."
+  "{0} would stop working in every other app. Hold Ctrl, Alt or Win with it.": "{0} dejaría de funcionar en todas las demás aplicaciones. Mantén presionado Ctrl, Alt o Win con ella.",
+  "{0}, {1}.": "{0}, {1}."
 }

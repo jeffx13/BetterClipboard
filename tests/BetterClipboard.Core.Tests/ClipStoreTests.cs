@@ -89,6 +89,33 @@ public sealed class ClipStoreTests : IDisposable
     }
 
     [Fact]
+    public void ClearOfWhatWasFound_SparesWhatWasCopiedUsedPinnedOrGroupedSince()
+    {
+        foreach (string text in new[] { "old", "older", "used again", "pinned since", "grouped since" })
+        {
+            Add(TestData.Text(text));
+        }
+
+        Add(TestData.Text("pinned", pin: true));
+        long IdOf(string text) => store.Query(new ClipQuery { SearchText = text }).Single(entry => entry.Preview == text).Id;
+        string[] Left(ClearedEntries? except) => [.. store.Query(new ClipQuery { Except = except }).Select(entry => entry.Preview).Order()];
+
+        var cleared = store.FindClearable(TestData.Now.AddMinutes(1));
+        Assert.Equal(5, cleared.Count);
+        Assert.Equal(["pinned"], Left(cleared));
+        Assert.Empty(store.Query(new ClipQuery { SearchText = "old", Except = cleared }));
+
+        Add(TestData.Text("new", TestData.Now.AddMinutes(2)));
+        Add(TestData.Text("used again", TestData.Now.AddMinutes(2)));
+        store.SetPinned(IdOf("pinned since"), true, TestData.Now.AddMinutes(2));
+        store.AddToGroup(IdOf("grouped since"), store.CreateGroup("Work", "\uE821", TestData.Now).Id, TestData.Now.AddMinutes(2));
+        Assert.Equal(["new", "pinned", "used again"], Left(cleared));
+
+        Assert.Equal(2, store.Clear(cleared));
+        Assert.Equal(["grouped since", "new", "pinned", "pinned since", "used again"], Left(null));
+    }
+
+    [Fact]
     public void Query_OrdersPinnedFirstThenRecency()
     {
         var old = Add(TestData.Text("old", TestData.Now.AddHours(-2)))!.Entry;

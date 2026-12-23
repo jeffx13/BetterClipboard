@@ -21,6 +21,7 @@ namespace BetterClipboard.App.Dev;
 internal static class Scenarios
 {
     private const uint Right = 0x27;
+    private const uint Up = 0x26;
     private const uint Down = 0x28;
     private const uint End = 0x23;
     private const uint Delete = 0x2E;
@@ -37,6 +38,8 @@ internal static class Scenarios
         ["panel-light"] = h => PanelAsync(Light(h), "-light"),
         ["open"] = OpenAsync,
         ["deleting"] = DeletingAsync,
+        ["clearing"] = ClearingAsync,
+        ["pinning"] = PinningAsync,
         ["pasting"] = PastingAsync,
         ["keys"] = KeysAsync,
         ["trouble"] = TroubleAsync,
@@ -118,6 +121,8 @@ internal static class Scenarios
 
         h.Key(0x2E);
         await h.ShotAsync("panel-undo" + look);
+        Harness.Click(Harness.Find<Button>(view, "ClearButton"));
+        await h.ShotAsync("panel-cleared" + look);
     }
 
     /// <summary>However the panel opens, the newest item is selected and stands at the top.</summary>
@@ -172,7 +177,7 @@ internal static class Scenarios
     private static async Task<string> StoredRowsAsync(Harness h) =>
         string.Join(' ', (await h.App.History.GetSearchTextsAsync(new() { Limit = 1000 })).Select(row => row.Text.Trim()).Where(text => text.StartsWith("qrow ", StringComparison.Ordinal)).Select(text => text[5..]).Order());
 
-    /// <summary>Deletes can be undone until the panel goes; pinned and grouped items and what a search does not show are safe.</summary>
+    /// <summary>Deletes can be undone for a while, also after the panel was closed; pinned and grouped items and what a search does not show are safe.</summary>
     private static async Task DeletingAsync(Harness h)
     {
         var list = await RowsAsync(h, 9);
@@ -204,8 +209,140 @@ internal static class Scenarios
         h.Check(Rows(list) == "3 4", $"left by Delete listed: {Rows(list)}");
         h.Panel.CloseByUser();
         await h.SettleAsync(250);
-        h.Check(await StoredRowsAsync(h) == "3 4", $"stored after the panel closed: {await StoredRowsAsync(h)}");
+        h.Check(await StoredRowsAsync(h) == "1 2 3 4 5 6 7 8 9", $"stored after the panel closed: {await StoredRowsAsync(h)}");
+        await h.OpenPanelAsync();
+        h.Check(Rows(list) == "3 4" && h.Notes() == "Deleted 7 items", $"opened again: {Rows(list)}, '{h.Notes()}'");
+        await UndoIsOverAsync(h);
+        h.Check(await StoredRowsAsync(h) == "3 4", $"stored once the time to undo was over: {await StoredRowsAsync(h)}");
         h.Check((await h.App.History.GetStatsAsync()).Count == before - 7, $"{before - (await h.App.History.GetStatsAsync()).Count} deleted, not 7");
+    }
+
+    /// <summary>What happens 8 seconds after a delete.</summary>
+    private static async Task UndoIsOverAsync(Harness h)
+    {
+        h.Check(Harness.Member<Microsoft.UI.Dispatching.DispatcherQueueTimer>(h.Panel.View, "undoTimer").IsRunning, "nothing ends the time to undo");
+        await (Task)Harness.Call(h.Panel.View, "CommitDeletesAsync")!;
+        await h.SettleAsync();
+        h.Check(h.Notes().Length == 0, $"after the time to undo: '{h.Notes()}'");
+    }
+
+    /// <summary>The trash can empties the list at once, and Undo brings all back. What is copied, pinned or grouped stays.</summary>
+    private static async Task ClearingAsync(Harness h)
+    {
+        var list = await RowsAsync(h, 9);
+        var view = h.Panel.View;
+        await h.App.History.SetPinnedAsync(list.Items.First(item => Name(item) == "qrow 3").Id, true);
+        var group = (await h.App.History.GetGroupsAsync())[0];
+        await h.App.History.AddToGroupAsync([list.Items.First(item => Name(item) == "qrow 4").Id], group.Id);
+        await h.SettleAsync(200);
+        int all = list.Items.Count;
+        int kept = list.Items.Count(item => item.Entry.IsPinned || item.Entry.IsGrouped);
+        Harness.Click(Harness.Find<Button>(view, "ClearButton"));
+        await h.SettleAsync();
+        h.Check(Rows(list) == "3 4" && list.Items.Count == kept, $"after clearing: {Rows(list)} of {list.Items.Count}, {kept} are pinned or grouped");
+        h.Check(h.Notes() == $"Deleted {all - kept} items", $"after clearing: '{h.Notes()}'");
+        h.Check(Harness.Find<TextBox>(view, "SearchBox").PlaceholderText == $"Search {kept} items", $"after clearing: '{Harness.Find<TextBox>(view, "SearchBox").PlaceholderText}'");
+        h.Check(await StoredRowsAsync(h) == "1 2 3 4 5 6 7 8 9", $"stored after clearing: {await StoredRowsAsync(h)}");
+
+        h.Panel.CloseByUser();
+        await h.AddTextAsync("qrow new");
+        await h.AddTextAsync("qrow 7");
+        await h.OpenPanelAsync();
+        h.Check(Rows(list) == "3 7 new 4" && h.Notes().StartsWith("Deleted ", StringComparison.Ordinal), $"copied since: {Rows(list)}, '{h.Notes()}'");
+        Harness.Click(Harness.Find<Button>(view, "UndoButton"));
+        await h.SettleAsync();
+        h.Check(Rows(list) == "3 7 new 1 2 4 5 6 8 9" && Name(list.Selected) == "qrow 7", $"after undo: {Rows(list)}, '{Name(list.Selected)}' selected");
+        h.Check(Math.Abs(h.TopOf(list.Selected!)) < 2 && h.Notes().Length == 0, $"after undo the newest item stands at {h.TopOf(list.Selected!):0}, '{h.Notes()}'");
+
+        h.Key(Delete, HotkeyModifiers.Control | HotkeyModifiers.Shift);
+        await h.SettleAsync();
+        h.Check(Rows(list) == "3 4", $"after clearing by key: {Rows(list)}");
+        await h.AddTextAsync("qrow 5");
+        await UndoIsOverAsync(h);
+        h.Check(Rows(list) == "3 5 4" && await StoredRowsAsync(h) == "3 4 5", $"after the time to undo: {Rows(list)}, stored {await StoredRowsAsync(h)}");
+
+        // Other tabs and a search hide nothing from it.
+        await h.AddTextAsync("qrow 6");
+        h.Type("nothing like that");
+        h.Key(Delete, HotkeyModifiers.Control | HotkeyModifiers.Shift);
+        await h.SettleAsync();
+        h.Check(h.Notes() == "Deleted 2 items", $"cleared during a search: '{h.Notes()}'");
+        await h.Panel.CloseForExitAsync();
+        h.Check(await StoredRowsAsync(h) == "3 4", $"stored after the exit: {await StoredRowsAsync(h)}");
+    }
+
+    /// <summary>A pinned item goes up, and the list stays where it is with the next one selected.</summary>
+    private static async Task PinningAsync(Harness h)
+    {
+        var list = await RowsAsync(h, 40);
+        for (int i = 0; i < 14; i++)
+        {
+            h.Key(Down);
+        }
+
+        await h.SettleAsync();
+        double place = h.TopOf(list.Selected!);
+        h.Check(Name(list.Selected) == "qrow 15", $"'{Name(list.Selected)}' is selected after 14 steps");
+        foreach (string next in new[] { "qrow 16", "qrow 17", "qrow 18" })
+        {
+            h.Key('P', HotkeyModifiers.Control);
+            await h.SettleAsync(250);
+            h.Check(Name(list.Selected) == next && Math.Abs(h.TopOf(list.Selected!) - place) < 2, $"after pinning '{Name(list.Selected)}' is selected at {h.TopOf(list.Selected!):0}, the pinned one was at {place:0}");
+        }
+
+        h.Check(Rows(list).StartsWith("15 16 17 1 2 3 ", StringComparison.Ordinal), "pinned: " + Rows(list));
+        await h.ShotAsync("pinning");
+
+        // With several selected, all stay selected.
+        h.Key(Down, HotkeyModifiers.Shift);
+        h.Key(Down, HotkeyModifiers.Shift);
+        h.Key('P', HotkeyModifiers.Control);
+        await h.SettleAsync(250);
+        h.Check(string.Join(' ', list.Chosen.Select(Name)) == "qrow 18 qrow 19 qrow 20" && list.Chosen.All(item => item.Entry.IsPinned), "several pinned: " + string.Join(' ', list.Chosen.Select(Name)));
+        h.Key('P', HotkeyModifiers.Control);
+        await h.SettleAsync(250);
+        h.Check(string.Join(' ', list.Chosen.Select(Name)) == "qrow 18 qrow 19 qrow 20" && !list.Chosen.Any(item => item.Entry.IsPinned), "several unpinned: " + string.Join(' ', list.Chosen.Select(Name)));
+        h.Key(Escape);
+
+        // The button works without selecting the item first.
+        var other = list.Items.First(item => Name(item) == "qrow 22");
+        var card = (FrameworkElement)Harness.Find<ListView>(h.Panel.View, "ItemsList").ContainerFromItem(other);
+        var selected = list.Selected;
+        Harness.Click(Harness.Find<Button>(card, "PinButton"));
+        await h.SettleAsync(250);
+        h.Check(other.Entry.IsPinned && list.Selected == selected, $"the button on 'qrow 22': pinned {other.Entry.IsPinned}, '{Name(list.Selected)}' selected");
+
+        // At the top edge there is no item above to hold on to.
+        for (int i = 0; i < 30; i++)
+        {
+            h.Key(i < 10 ? Down : Up);
+        }
+
+        await h.SettleAsync();
+        foreach (var (how, key, held) in new[] { ("deleted", Delete, HotkeyModifiers.None), ("pinned", (uint)'P', HotkeyModifiers.Control) })
+        {
+            place = h.TopOf(list.Selected!);
+            string next = Name(list.Items[list.Items.IndexOf(list.Selected!) + 1])!;
+            h.Key(key, held);
+            await h.SettleAsync(250);
+            h.Check(Math.Abs(place) < 2 && Name(list.Selected) == next && Math.Abs(h.TopOf(list.Selected!) - place) < 2, $"{how} at the top edge: '{Name(list.Selected)}' at {h.TopOf(list.Selected!):0} instead of '{next}' at {place:0}");
+        }
+
+        // A panel that stays open: a paste and copies elsewhere move nothing, but at its top it shows the new copies.
+        h.Set(s => s with { KeepPanelOpen = true });
+        await h.SettleAsync();
+        place = h.TopOf(list.Selected!);
+        string after = Name(list.Items[list.Items.IndexOf(list.Selected!) + 1])!;
+        h.Key(Enter);
+        await Harness.UntilAsync(() => Headless.KeysSent > 0);
+        await h.AddTextAsync("copied meanwhile");
+        await h.SettleAsync(250);
+        h.Check(Name(list.Selected) == after && Math.Abs(h.TopOf(list.Selected!) - place) < 2, $"after a paste: '{Name(list.Selected)}' at {h.TopOf(list.Selected!):0} instead of '{after}' at {place:0}");
+        list.SelectFirst();
+        await h.SettleAsync();
+        await h.AddTextAsync("copied while at the top");
+        await h.SettleAsync(250);
+        h.Check(Name(list.Selected) == "copied while at the top" && h.TopOf(list.Selected!) >= -2, $"a copy at the top: '{Name(list.Selected)}' selected at {h.TopOf(list.Selected!):0}");
     }
 
     /// <summary>Enter right after typing pastes what the typed text finds, and several items go in one paste.</summary>
@@ -219,7 +356,7 @@ internal static class Scenarios
 
         await h.OpenPanelAsync();
         h.Key('3', HotkeyModifiers.Control);
-        await PastedAsync(Name(list.Items[2])!, "Ctrl+3");
+        await PastedAsync(Name(list.Items[list.FirstIndex + 2])!, "Ctrl+3");
 
         await h.OpenPanelAsync();
         h.Key(Escape);
@@ -282,7 +419,7 @@ internal static class Scenarios
         await h.SettleAsync(200);
         h.Check(list.Items.First(item => Name(item) == "qrow 1").Entry.IsPinned, "Ctrl+K does not pin");
         h.Key(F5 + 1);
-        await PastedAsync(Name(list.Items[1]), "the second key for item 1 to 9");
+        await PastedAsync(Name(list.Items[list.FirstIndex + 1]), "the second key for item 1 to 9");
         await h.OpenPanelAsync();
         string? selected = Name(list.Selected);
         h.Key('V', HotkeyModifiers.Control | HotkeyModifiers.Shift);
@@ -303,7 +440,7 @@ internal static class Scenarios
         h.Key(0x79);
         await h.SettleAsync(200);
         menu = h.MenuText();
-        h.Check(menu.Contains("Pause recording") && menu.Contains("Clear history…"), "More by key: " + menu);
+        h.Check(menu.Contains("Pause recording Ctrl+Shift+R") && menu.Contains("Clear history Ctrl+Shift+Delete"), "More by key: " + menu);
         view.ClosePopups();
         h.Panel.CloseByUser();
         await h.SettleAsync();
@@ -336,7 +473,7 @@ internal static class Scenarios
         Headless.ClipboardIsHeld = true;
         h.Key(Enter);
         await h.SettleAsync(250);
-        h.Check(h.Panel.IsOpen && h.Note()?.StartsWith("The clipboard did not take it", StringComparison.Ordinal) == true, $"a refused paste: open {h.Panel.IsOpen}, '{h.Note()}'");
+        h.Check(h.Panel.IsOpen && h.Notes().StartsWith("The clipboard did not take it", StringComparison.Ordinal), $"a refused paste: open {h.Panel.IsOpen}, '{h.Notes()}'");
         h.Check(Headless.KeysSent == 0, "Ctrl+V was sent although the clipboard was refused");
         await h.ShotAsync("trouble-paste");
         Headless.ClipboardIsHeld = false;
@@ -348,7 +485,7 @@ internal static class Scenarios
         await h.OpenPanelAsync();
         await (Task)Harness.Call(h.Panel.View, "OpenAsync", Path.Combine(h.App.Paths.DataDirectory, "no such file.txt"))!;
         await h.SettleAsync();
-        h.Check(h.Panel.IsOpen && h.Note()?.StartsWith("Could not open it", StringComparison.Ordinal) == true, $"a file that is gone: open {h.Panel.IsOpen}, '{h.Note()}'");
+        h.Check(h.Panel.IsOpen && h.Notes().StartsWith("Could not open it", StringComparison.Ordinal), $"a file that is gone: open {h.Panel.IsOpen}, '{h.Notes()}'");
         h.Panel.CloseByUser();
         await h.SettleAsync(200);
 
@@ -400,10 +537,10 @@ internal static class Scenarios
 
         h.App.TogglePause();
         await h.SettleAsync();
-        h.Check(h.Note() == "Recording is paused.", $"paused elsewhere: '{h.Note()}'");
+        h.Check(h.Notes() == "Recording is paused.", $"paused elsewhere: '{h.Notes()}'");
         h.App.TogglePause();
         await h.SettleAsync();
-        h.Check(h.Note() is null, $"resumed elsewhere: '{h.Note()}'");
+        h.Check(h.Notes().Length == 0, $"resumed elsewhere: '{h.Notes()}'");
 
         h.App.ShowFlyout(ForegroundContext.CursorOnly());
         await h.SettleAsync();
@@ -750,7 +887,6 @@ internal static class Scenarios
 
         await PanelBoxAsync("group", () => h.Key('G', HotkeyModifiers.Control), "New group…");
         await PanelBoxAsync("forget", () => h.Key(MenuKey), "Forget forever…");
-        await PanelBoxAsync("clear", () => h.Key(F10), "Clear history…");
 
         h.Panel.CloseByUser();
         settings = (await h.OpenSettingsAsync("History")).View;

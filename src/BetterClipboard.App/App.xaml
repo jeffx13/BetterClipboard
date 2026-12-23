@@ -52,6 +52,9 @@
             <Style x:Key="PlainGlyphStyle" TargetType="FontIcon">
                 <Setter Property="Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}" />
             </Style>
+            <Style x:Key="FaintGlyphStyle" TargetType="FontIcon">
+                <Setter Property="Foreground" Value="{ThemeResource TextFillColorTertiaryBrush}" />
+            </Style>
             <Style x:Key="AccentGlyphStyle" TargetType="FontIcon">
                 <Setter Property="Foreground" Value="{ThemeResource AccentTextFillColorPrimaryBrush}" />
             </Style>

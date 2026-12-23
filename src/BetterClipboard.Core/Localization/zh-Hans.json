@@ -73,7 +73,6 @@
   "Clear": "清空",
   "Clear clipboard history?": "清空剪贴板历史？",
   "Clear history": "清空历史",
-  "Clear history…": "清空历史…",
   "Clear the search": "清除搜索",
   "Clear the search, then close": "清除搜索，再关闭面板",
   "Clear…": "清空…",
@@ -204,6 +203,7 @@
   "Health": "健康",
   "Heart": "爱心",
   "Hid {0:N0} items#other": "已隐藏 {0:N0} 个项目",
+  "Hide": "隐藏",
   "Hide tab": "隐藏标签页",
   "Hide until opened again": "隐藏，直到再次打开",
   "Hide until typed again": "隐藏，直到再次输入",
@@ -514,6 +514,7 @@
   "The file was written by a newer version of BetterClipboard. Nothing was imported.": "该文件由更新版本的 BetterClipboard 写入。未导入任何内容。",
   "The files themselves are not touched. A file you open in Notepad++ again is recorded again while the switch is on.": "文件本身不受影响。开关打开时，你在 Notepad++ 中再次打开的文件会再次被记录。",
   "The group is empty.": "分组为空。",
+  "The history could not be cleared. Try again.": "无法清空历史。请重试。",
   "The import failed: {0}": "导入失败：{0}",
   "The item could not be deleted. Try again.": "无法删除该项目。请重试。",
   "The list could not be read. Try again.": "无法读取列表。请重试。",
@@ -644,6 +645,7 @@
   "{0:N0} lines#other": "{0:N0} 行",
   "{0:N0} paths#other": "{0:N0} 个路径",
   "{0:N0} screenshot files could not be moved to the Recycle Bin#other": "{0:N0} 个截图文件无法移到回收站",
+  "{0:N0} screenshot files go to the Recycle Bin#other": "{0:N0} 个截图文件将移到回收站",
   "{0:N0} screenshot files move to the Recycle Bin.#other": "{0:N0} 个截图文件将移到回收站。",
   "{0} ({1})": "{0}（{1}）",
   "{0} B": "{0} 字节",
@@ -653,5 +655,6 @@
   "{0} is used for “{1}”": "{0} 已用于“{1}”",
   "{0} min ago": "{0} 分钟前",
   "{0} used by {1:N0} items.#other": "{1:N0} 个项目占用 {0}。",
-  "{0} would stop working in every other app. Hold Ctrl, Alt or Win with it.": "{0} 会在其他所有应用中失效。请同时按住 Ctrl、Alt 或 Win。"
+  "{0} would stop working in every other app. Hold Ctrl, Alt or Win with it.": "{0} 会在其他所有应用中失效。请同时按住 Ctrl、Alt 或 Win。",
+  "{0}, {1}.": "{0}，{1}。"
 }

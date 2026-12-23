@@ -18,6 +18,8 @@ public sealed class PanelList(AppController app)
 
     private readonly CardSelection marks = new();
     private readonly Dictionary<long, (PanelItem Item, ClipFilter Tab)> deleting = [];
+    private ClearedEntries? cleared;
+    private bool committing;
     private ListPages? pages;
     private CancellationTokenSource? loading;
     private Task load = Task.CompletedTask;
@@ -27,7 +29,11 @@ public sealed class PanelList(AppController app)
     private bool loadingMore;
     private int historyVersion;
     private (PanelQuery Query, int Version)? loaded;
+    private HashSet<PanelItem> stayed = [];
     private long nextOutsideId = -1;
+
+    /// <summary>The rows are about to change.</summary>
+    public event Action? Changing;
 
     /// <summary>The rows changed; true when they belong to another query, whose first item is selected now.</summary>
     public event Action<bool>? Loaded;
@@ -56,7 +62,23 @@ public sealed class PanelList(AppController app)
         : Selected is { } one ? [one]
         : [];
 
-    public IReadOnlyList<PanelItem> Deleting => [.. deleting.Values.Select(gone => gone.Item)];
+    /// <summary>Whether more items follow those loaded so far.</summary>
+    public bool HasMore => pages is { HasMore: true };
+
+    /// <summary>The place of the newest copy, below the pinned items; a search starts with its best match. -1 for an empty list.</summary>
+    public int FirstIndex => Query.IsSearching ? (Items.Count > 0 ? 0 : -1) : PanelNavigation.ArmedRow(Items, item => item.Entry.IsPinned, Query.PinnedFirst);
+
+    /// <summary>How many items are off the list but not deleted yet.</summary>
+    public int PendingCount => (cleared?.Count ?? 0)
+        + deleting.Values.Count(gone => gone.Item.Outside is not null || cleared?.Contains(gone.Item.Id, gone.Item.Entry.LastUsedUtc.ToUnixTimeMilliseconds()) != true);
+
+    /// <summary>Whether what is off the list only stays away until another app shows it again.</summary>
+    public bool OnlyHides => cleared is null && !deleting.Values.All(gone => gone.Item.Outside is null or SentPrompt);
+
+    public bool CanUndo => !committing && (deleting.Count > 0 || cleared is not null);
+
+    /// <summary>Whether the last change left this item in its place. Others are gone or new, or stand elsewhere because they were pinned or used.</summary>
+    public bool HasStayed(PanelItem item) => stayed.Contains(item);
 
     /// <param name="toFirst">Selects the first item even if the query is the one shown already.</param>
     public Task ShowAsync(PanelQuery query, bool afterTyping = false, bool toFirst = false)
@@ -111,11 +133,10 @@ public sealed class PanelList(AppController app)
         }
     }
 
-    /// <param name="toNewest">Nobody is choosing an item now, so the newest one is selected again.</param>
-    public void NoteHistoryChange(ClipChangedEventArgs change, bool toNewest)
+    /// <param name="atNewest">Nobody is choosing an item now and the list stands at its newest one: a new copy is selected then.</param>
+    public void NoteHistoryChange(ClipChangedEventArgs change, bool atNewest)
     {
         historyVersion++;
-        this.toNewest = toNewest;
         if (change is { EntryId: { } id, Entry: { } now } && deleting.TryGetValue(id, out var gone)
             && (now.LastUsedUtc > gone.Item.Entry.LastUsedUtc || now.IsPinned != gone.Item.Entry.IsPinned))
         {
@@ -124,6 +145,7 @@ public sealed class PanelList(AppController app)
         }
 
         var item = Items.FirstOrDefault(known => known.Id == change.EntryId);
+        toNewest |= atNewest && (change.Kind is ClipChangeKind.Added or ClipChangeKind.Reset || change.Entry?.LastUsedUtc > (item?.Entry.LastUsedUtc ?? DateTimeOffset.MinValue));
         if (change.Kind == ClipChangeKind.Removed && item is not null)
         {
             Remove([item]);
@@ -138,17 +160,8 @@ public sealed class PanelList(AppController app)
         _ = RefreshSoonAsync();
     }
 
-    /// <summary>Loads the rows of the same query again and keeps the selection.</summary>
-    public async Task RefreshAsync()
-    {
-        long? selected = Selected?.Id;
-        int index = Selected is null ? -1 : Items.IndexOf(Selected);
-        await ShowAsync(Query);
-        if (index >= 0 && Items.Count > 0)
-        {
-            Select(Items.FirstOrDefault(item => item.Id == selected) ?? Items[Math.Min(index, Items.Count - 1)]);
-        }
-    }
+    /// <summary>Loads the rows of the same query again. The list stays where it is.</summary>
+    public Task RefreshAsync() => ShowAsync(Query);
 
     /// <summary>Selects the item an edit was saved in, which may be a new one.</summary>
     public async Task SelectSavedAsync(long id)
@@ -165,7 +178,7 @@ public sealed class PanelList(AppController app)
 
     public void SelectFirst()
     {
-        int index = Query.IsSearching ? (Items.Count > 0 ? 0 : -1) : PanelNavigation.ArmedRow(Items, item => item.Entry.IsPinned, Query.PinnedFirst);
+        int index = FirstIndex;
         Select(index < 0 ? null : Items[index]);
     }
 
@@ -211,15 +224,24 @@ public sealed class PanelList(AppController app)
         Remove(items);
     }
 
+    /// <summary>Takes everything off the list, in every tab, but what is pinned or in a group. It is deleted together with what <see cref="Delete"/> took off.</summary>
+    public async Task ClearAsync()
+    {
+        cleared = await app.History.FindClearableAsync() is { Count: > 0 } all ? all : null;
+        await ShowAsync(Query, toFirst: true);
+    }
+
     public void UndoDeletes()
     {
         var back = deleting.Keys.ToHashSet();
+        bool all = cleared is not null;
         deleting.Clear();
+        cleared = null;
         _ = RestoreAsync();
 
         async Task RestoreAsync()
         {
-            await ShowAsync(Query);
+            await ShowAsync(Query, toFirst: all);
             Select(Items.FirstOrDefault(item => back.Contains(item.Id)) ?? Selected);
         }
     }
@@ -227,12 +249,14 @@ public sealed class PanelList(AppController app)
     /// <returns>Whether that worked.</returns>
     public async Task<bool> CommitDeletesAsync()
     {
-        if (deleting.Count == 0)
+        if (!CanUndo)
         {
             return true;
         }
 
         var items = deleting.Values.ToList();
+        var all = cleared;
+        committing = true;
         try
         {
             foreach (var (item, tab) in items)
@@ -244,6 +268,11 @@ public sealed class PanelList(AppController app)
             if (ids.Length > 0)
             {
                 await app.History.DeleteAsync(ids);
+            }
+
+            if (all is not null)
+            {
+                await app.History.ClearAsync(all);
             }
 
             return true;
@@ -259,6 +288,13 @@ public sealed class PanelList(AppController app)
             {
                 deleting.Remove(item.Id);
             }
+
+            if (cleared == all)
+            {
+                cleared = null;
+            }
+
+            committing = false;
         }
     }
 
@@ -272,7 +308,7 @@ public sealed class PanelList(AppController app)
     public async Task<IReadOnlyList<PanelItem>?> AllDeletableAsync()
     {
         var query = Query;
-        var every = new ListPages(app, query);
+        var every = new ListPages(app, query, cleared);
         var rows = new List<ListRow>();
         while (every.HasMore)
         {
@@ -311,7 +347,7 @@ public sealed class PanelList(AppController app)
             do
             {
                 version = historyVersion;
-                next = new ListPages(app, query);
+                next = new ListPages(app, query, cleared);
                 rows.Clear();
                 do
                 {
@@ -322,8 +358,8 @@ public sealed class PanelList(AppController app)
             }
             while (version != historyVersion);
 
-            Replace(next, query, version, rows, problem: null);
             bool fresh = toFirst || !same || Selected is null;
+            Replace(next, query, version, rows, problem: null);
             if (fresh)
             {
                 SelectFirst();
@@ -362,17 +398,49 @@ public sealed class PanelList(AppController app)
         loaded = (query, version);
         SearchProblem = problem;
         Matcher = problem is null && query.IsSearching ? SearchMatcher.Create(query.Search, query.Options) : null;
+        Changing?.Invoke();
+        var before = Items.Select(item => (Item: item, Order: Order(item))).ToList();
         CollectionPatch.Apply(Items, ToItems(rows));
-        if (Selected is { } gone && !Items.Contains(gone))
+        stayed = FindStayed(before);
+        var selected = Selected;
+        if (selected is not null && !Items.Contains(selected))
         {
-            Selected = Items.FirstOrDefault(item => item.Id == gone.Id);
+            Selected = Items.FirstOrDefault(item => item.Id == selected.Id);
         }
 
         marks.Prune(Ids());
+        if (selected is not null && !marks.IsMultiple && !stayed.Contains(selected))
+        {
+            int place = before.FindIndex(row => row.Item == selected);
+            var neighbor = before.Skip(place + 1).Concat(before.Take(place).Reverse()).Select(row => row.Item).FirstOrDefault(stayed.Contains);
+            Select(neighbor ?? Selected ?? Items.FirstOrDefault());
+        }
+        else if (Selected is null && marks.IsMultiple)
+        {
+            SetSelected(Chosen[^1]);
+        }
+
         Decorate();
         foreach (var item in Items)
         {
             item.Refresh();
+        }
+    }
+
+    private static (bool, DateTimeOffset) Order(PanelItem item) => (item.Entry.IsPinned, item.Entry.LastUsedUtc);
+
+    /// <summary>An item moved when it was pinned or used and other items are above it now than before.</summary>
+    private HashSet<PanelItem> FindStayed(List<(PanelItem Item, (bool, DateTimeOffset) Order)> before)
+    {
+        var current = Items.ToHashSet();
+        var untouched = before.Where(row => current.Contains(row.Item) && Order(row.Item) == row.Order).Select(row => row.Item).ToHashSet();
+        var then = CountAbove(before.Select(row => row.Item));
+        return [.. CountAbove(Items).Where(now => then.TryGetValue(now.Key, out int above) && above == now.Value).Select(now => now.Key)];
+
+        Dictionary<PanelItem, int> CountAbove(IEnumerable<PanelItem> items)
+        {
+            int count = 0;
+            return items.ToDictionary(item => item, item => untouched.Contains(item) ? count++ : count);
         }
     }
 
@@ -406,6 +474,7 @@ public sealed class PanelList(AppController app)
 
     private void Remove(IReadOnlyList<PanelItem> gone)
     {
+        Changing?.Invoke();
         int first = gone.Min(Items.IndexOf);
         bool selectionGoes = Selected is { } selected && gone.Contains(selected);
         foreach (var item in gone)
@@ -413,6 +482,7 @@ public sealed class PanelList(AppController app)
             Items.Remove(item);
         }
 
+        stayed = [.. Items];
         marks.Prune(Ids());
         if (selectionGoes)
         {
@@ -424,6 +494,10 @@ public sealed class PanelList(AppController app)
         }
 
         Loaded?.Invoke(false);
+        if (Items.Count < ListPages.PageSize)
+        {
+            _ = LoadMoreAsync();
+        }
     }
 
     private async Task RefreshSoonAsync()
@@ -443,9 +517,11 @@ public sealed class PanelList(AppController app)
             refreshing = false;
         }
 
+        bool toFirst = toNewest;
+        toNewest = false;
         if (!waitingForTyping && loaded is { } state && state.Version != historyVersion)
         {
-            await (toNewest ? ShowAsync(Query, toFirst: true) : RefreshAsync());
+            await ShowAsync(Query, toFirst: toFirst);
         }
     }
 

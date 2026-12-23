@@ -62,6 +62,8 @@ public static class PanelShortcuts
     public const string Fuzzy = "Fuzzy";
     public const string Pinyin = "Pinyin";
     public const string More = "More";
+    public const string ClearHistory = "ClearHistory";
+    public const string PauseRecording = "PauseRecording";
     public const string KeepOpen = "KeepOpen";
     public const string OpenSettings = "OpenSettings";
     public const string Close = "Close";
@@ -112,6 +114,8 @@ public static class PanelShortcuts
         ("Panel",
         [
             new(More, "More", ["F10"]),
+            new(ClearHistory, "Clear history", ["Ctrl+Shift+Delete"]),
+            new(PauseRecording, "Pause recording", ["Ctrl+Shift+R"]),
             new(KeepOpen, "Keep the panel open", ["Ctrl+Shift+P"]),
             new(OpenSettings, "Settings", ["Ctrl+,"]),
             new(Close, "Clear the search, then close", ["Esc"]),

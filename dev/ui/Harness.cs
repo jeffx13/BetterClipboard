@@ -266,8 +266,9 @@ internal sealed class Harness
     public string MenuText() => string.Join(" | ", VisualTreeHelper.GetOpenPopupsForXamlRoot(Panel.View.XamlRoot).SelectMany(popup => Tree(popup.Child)).OfType<MenuFlyoutItem>()
         .Select(item => $"{item.Text} {item.KeyboardAcceleratorTextOverride}".TrimEnd()));
 
-    /// <summary>The message at the bottom of the panel; null when there is none.</summary>
-    public string? Note() => Tree(Panel.View).OfType<TextBlock>().FirstOrDefault(block => block.Name == "NoteText")?.Text;
+    /// <summary>The notes at the bottom of the panel, from top to bottom; empty without one.</summary>
+    public string Notes() => string.Join(" | ", Tree(Panel.View).OfType<Grid>().Where(grid => grid.Name is "Message" or "UndoNote" or "PausedNote" or "SeveralNote")
+        .Select(note => Tree(note).OfType<TextBlock>().First().Text));
 
     /// <summary>What would be on the clipboard, as text; forgets it.</summary>
     public string? TakeWritten()

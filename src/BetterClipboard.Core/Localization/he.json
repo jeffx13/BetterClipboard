@@ -75,7 +75,6 @@
   "Clear": "נקה",
   "Clear clipboard history?": "לנקות את היסטוריית הלוח?",
   "Clear history": "ניקוי ההיסטוריה",
-  "Clear history…": "ניקוי ההיסטוריה…",
   "Clear the search": "נקה את החיפוש",
   "Clear the search, then close": "נקה את החיפוש, ואז סגור",
   "Clear…": "ניקוי…",
@@ -210,6 +209,7 @@
   "Heart": "לב",
   "Hid {0:N0} items#one": "הוסתר פריט אחד",
   "Hid {0:N0} items#other": "הוסתרו {0:N0} פריטים",
+  "Hide": "הסתר",
   "Hide tab": "הסתר את הכרטיסייה",
   "Hide until opened again": "הסתר עד לפתיחה הבאה",
   "Hide until typed again": "הסתר עד להקלדה הבאה",
@@ -523,6 +523,7 @@
   "The file was written by a newer version of BetterClipboard. Nothing was imported.": "הקובץ נכתב בגרסה חדשה יותר של BetterClipboard. דבר לא יובא.",
   "The files themselves are not touched. A file you open in Notepad++ again is recorded again while the switch is on.": "הקבצים עצמם לא נפגעים. כל עוד המתג פועל, קובץ שנפתח שוב ב-Notepad++ יירשם שוב.",
   "The group is empty.": "הקבוצה ריקה.",
+  "The history could not be cleared. Try again.": "לא ניתן היה לנקות את ההיסטוריה. נסו שוב.",
   "The import failed: {0}": "הייבוא נכשל: {0}",
   "The item could not be deleted. Try again.": "לא ניתן היה למחוק את הפריט. נסו שוב.",
   "The list could not be read. Try again.": "לא ניתן היה לקרוא את הרשימה. נסו שוב.",
@@ -668,6 +669,8 @@
   "{0:N0} paths#other": "{0:N0} נתיבים",
   "{0:N0} screenshot files could not be moved to the Recycle Bin#one": "לא ניתן היה להעביר קובץ צילום מסך אחד לסל המיחזור",
   "{0:N0} screenshot files could not be moved to the Recycle Bin#other": "לא ניתן היה להעביר {0:N0} קובצי צילום מסך לסל המיחזור",
+  "{0:N0} screenshot files go to the Recycle Bin#one": "קובץ צילום מסך אחד עובר לסל המיחזור",
+  "{0:N0} screenshot files go to the Recycle Bin#other": "{0:N0} קובצי צילום מסך עוברים לסל המיחזור",
   "{0:N0} screenshot files move to the Recycle Bin.#one": "קובץ צילום מסך אחד עובר לסל המיחזור.",
   "{0:N0} screenshot files move to the Recycle Bin.#other": "{0:N0} קובצי צילום מסך עוברים לסל המיחזור.",
   "{0} ({1})": "‏{0} ({1})",
@@ -679,5 +682,6 @@
   "{0} min ago": "לפני {0} דק׳",
   "{0} used by {1:N0} items.#one": "{0} בשימוש של פריט אחד.",
   "{0} used by {1:N0} items.#other": "{0} בשימוש של {1:N0} פריטים.",
-  "{0} would stop working in every other app. Hold Ctrl, Alt or Win with it.": "{0} יפסיק לעבוד בכל שאר האפליקציות. יש להחזיק איתו Ctrl, Alt או Win."
+  "{0} would stop working in every other app. Hold Ctrl, Alt or Win with it.": "{0} יפסיק לעבוד בכל שאר האפליקציות. יש להחזיק איתו Ctrl, Alt או Win.",
+  "{0}, {1}.": "{0}, {1}."
 }

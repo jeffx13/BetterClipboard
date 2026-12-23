@@ -29,13 +29,32 @@ public sealed partial class PanelView
 
     internal static bool CanView(PanelItem item) => item.Kind != ClipKind.Color && item.Outside is not OpenedFile;
 
-    internal static string DeleteName(PanelItem item) => item.Outside switch
+    /// <summary>What deleting means for these items: those another program lists are only hidden here.</summary>
+    internal static string DeleteName(params ReadOnlySpan<PanelItem> items) =>
+        items is [var one] ? one.Outside switch
+        {
+            OpenedFile => UiText.Translate("Hide until opened again"),
+            TypedCommand => UiText.Translate("Hide until typed again"),
+            SentPrompt => UiText.Translate("Delete until sent again"),
+            _ => UiText.Translate("Delete"),
+        }
+        : AreOnlyHidden(items) ? UiText.Translate("Hide")
+        : UiText.Translate("Delete");
+
+    internal static string DeleteGlyph(params ReadOnlySpan<PanelItem> items) => AreOnlyHidden(items) ? "\uED1A" : "\uE74D";
+
+    private static bool AreOnlyHidden(ReadOnlySpan<PanelItem> items)
     {
-        OpenedFile => UiText.Translate("Hide until opened again"),
-        TypedCommand => UiText.Translate("Hide until typed again"),
-        SentPrompt => UiText.Translate("Delete until sent again"),
-        _ => UiText.Translate("Delete"),
-    };
+        foreach (var item in items)
+        {
+            if (item.Outside is not (OpenedFile or TypedCommand))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
 
     internal void DeleteChosen() => Delete(List.Chosen);
 
@@ -98,7 +117,7 @@ public sealed partial class PanelView
 
     // Pasting and copying
 
-    /// <param name="index">The item's place in the list; null for what is selected.</param>
+    /// <param name="index">The item's place, counted from the newest one; null for what is selected.</param>
     /// <param name="onTop">Held on top of the keys themselves: Shift pastes plain text, Ctrl runs a command.</param>
     private async Task PasteOnceAsync(int? index, HotkeyModifiers onTop)
     {
@@ -114,7 +133,7 @@ public sealed partial class PanelView
             await SettleAsync();
             timeline.Mark("search");
             bool shift = (onTop & HotkeyModifiers.Shift) != 0;
-            if (!window.IsOpen || (index is { } place ? List.Items.ElementAtOrDefault(place) : List.Selected) is not { } item)
+            if (!window.IsOpen || (index is { } place ? List.Items.ElementAtOrDefault(List.FirstIndex + place) : List.Selected) is not { } item)
             {
                 return;
             }
@@ -263,9 +282,10 @@ public sealed partial class PanelView
 
     // Keeping, deleting and forgetting
 
-    private void PinChosen()
+    private void PinChosen() => TogglePin([.. List.Chosen]);
+
+    internal void TogglePin(params IReadOnlyList<PanelItem> items)
     {
-        var items = List.Chosen;
         bool pin = items.Any(item => !item.Entry.IsPinned);
         foreach (var item in items.Where(item => item.Entry.IsPinned != pin))
         {
@@ -281,20 +301,39 @@ public sealed partial class PanelView
         }
 
         List.Delete(items);
-        int count = List.Deleting.Count;
-        bool deleted = List.Deleting.All(item => item.Outside is null or SentPrompt);
-        Notify(
-            deleted ? UiText.Plural(count, $"Deleted {count:N0} item", $"Deleted {count:N0} items") : UiText.Plural(count, $"Hid {count:N0} item", $"Hid {count:N0} items"),
-            UiText.Translate("Undo"),
-            UndoDeletes);
+        OfferUndo();
     }
 
     private void UndoDeletes()
     {
-        noteTimer.Stop();
-        noteIsPassing = false;
+        EndUndo();
         List.UndoDeletes();
-        UpdateNote();
+    }
+
+    private async Task ClearHistoryAsync()
+    {
+        try
+        {
+            await List.ClearAsync();
+            if (!List.CanUndo)
+            {
+                Notify(UiText.Translate("Nothing to delete: pinned and grouped items stay."));
+                return;
+            }
+
+            OfferUndo();
+            int files = await app.History.CountScreenshotFilesAsync(includePinned: false);
+            if (files > 0 && List.CanUndo)
+            {
+                filesToRecycle = files;
+                OfferUndo();
+            }
+        }
+        catch (Exception ex)
+        {
+            AppLog.Error("Clearing the history failed.", ex);
+            Notify(UiText.Translate("The history could not be cleared. Try again."));
+        }
     }
 
     private async Task DeleteListedAsync()

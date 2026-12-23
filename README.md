@@ -33,11 +33,13 @@ switch that starts it with Windows.
 | Key | Does |
 |---|---|
 | <kbd>Enter</kbd>, <kbd>Shift</kbd>+<kbd>Enter</kbd> | paste, paste as plain text |
-| <kbd>Ctrl</kbd>+<kbd>1</kbd> … <kbd>9</kbd> | paste one of the first nine |
+| <kbd>Ctrl</kbd>+<kbd>1</kbd> … <kbd>9</kbd> | paste one of the nine newest |
 | <kbd>Ctrl</kbd>+<kbd>C</kbd>, <kbd>Ctrl</kbd>+<kbd>T</kbd> | copy only, tidy up and paste (a picture: the text in it) |
 | <kbd>F2</kbd>, <kbd>F3</kbd>, <kbd>F4</kbd> | edit, view, float on screen |
 | <kbd>Ctrl</kbd>+<kbd>P</kbd>, <kbd>Ctrl</kbd>+<kbd>G</kbd> | pin, groups |
 | <kbd>Delete</kbd>, <kbd>Ctrl</kbd>+<kbd>Z</kbd> | delete, undo |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Delete</kbd> | clear the history (pinned and grouped items stay) |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>R</kbd> | pause recording, go on |
 | <kbd>Shift</kbd>+<kbd>↓</kbd> | select several |
 | <kbd>Tab</kbd>, <kbd>/</kbd>, <kbd>F10</kbd> | next tab, search box, More |
 

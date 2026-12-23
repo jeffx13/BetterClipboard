@@ -172,7 +172,7 @@ public sealed partial class PanelView
                 _ = PasteIntoSearchAsync();
                 break;
             case PanelShortcuts.Undo:
-                if (List.Deleting.Count == 0)
+                if (!List.CanUndo)
                 {
                     return false;
                 }
@@ -197,6 +197,12 @@ public sealed partial class PanelView
             case PanelShortcuts.More:
                 window.TakeKeyboard();
                 ShowMoreMenu();
+                break;
+            case PanelShortcuts.ClearHistory:
+                _ = ClearHistoryAsync();
+                break;
+            case PanelShortcuts.PauseRecording:
+                app.TogglePause();
                 break;
             case PanelShortcuts.OpenSettings:
                 OpenSettings();

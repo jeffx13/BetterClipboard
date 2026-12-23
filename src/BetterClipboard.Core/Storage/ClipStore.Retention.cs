@@ -56,17 +56,43 @@ public sealed partial class ClipStore
     /// <summary>Deletes everything, or everything that is neither pinned nor in a group.</summary>
     public int Clear(bool everything, DateTimeOffset now)
     {
-        int removed;
         using var connection = Open();
+        return Clear(connection, everything ? "1" : Unprotected, now);
+    }
+
+    /// <summary>What clearing would delete now: everything that is neither pinned nor in a group.</summary>
+    public ClearedEntries FindClearable(DateTimeOffset now)
+    {
+        using var connection = Open();
+        return new ClearedEntries(
+            connection.Read($"SELECT c.id, c.last_used_utc FROM clips c WHERE {Unprotected};", row => KeyValuePair.Create(row.GetInt64(0), row.GetInt64(1))).ToDictionary(), now);
+    }
+
+    /// <summary>Deletes what <see cref="FindClearable"/> found, but for what was pinned or put into a group since.</summary>
+    public int Clear(ClearedEntries entries)
+    {
+        using var connection = Open();
+        return Clear(connection, $"{Unprotected} AND {IsAmong(connection, entries)}", entries.At);
+    }
+
+    private static int Clear(SqliteConnection connection, string condition, DateTimeOffset at)
+    {
+        int removed;
         using (var transaction = connection.BeginTransaction())
         {
-            removed = connection.Run($"DELETE FROM clips AS c WHERE {(everything ? "1" : Unprotected)};");
-            connection.Run("INSERT OR REPLACE INTO meta (key, value) VALUES ('last_clear_utc', $now);", ("$now", now));
+            removed = connection.Run($"DELETE FROM clips AS c WHERE {condition};");
+            connection.Run("INSERT OR REPLACE INTO meta (key, value) VALUES ('last_clear_utc', $at);", ("$at", at));
             transaction.Commit();
         }
 
         Shrink(connection, removed);
         return removed;
+    }
+
+    private static string IsAmong(SqliteConnection connection, ClearedEntries entries)
+    {
+        connection.CreateFunction("bc_cleared", (long id, long lastUsed) => entries.Contains(id, lastUsed));
+        return "bc_cleared(c.id, c.last_used_utc)";
     }
 
     /// <summary>Deletes what the limits leave no room for: first what is too old, then pictures and files, then the oldest rest.</summary>

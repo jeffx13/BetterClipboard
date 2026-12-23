@@ -23,11 +23,14 @@ namespace BetterClipboard.App.Panel;
 /// <summary>What the panel shows: the search box, the tabs and the list.</summary>
 public sealed partial class PanelView : UserControl
 {
-    private const string PinGlyph = "\uE718";
-    private const string PinnedGlyph = "\uE842";
+    internal const string PinGlyph = "\uE718";
+    internal const string PinnedGlyph = "\uE842";
+    internal const string TidyGlyph = "\uEA99";
+    internal const string TextGlyph = "\uE8D2";
+    private const string PauseSign = "\uE769";
 
-    /// <summary>How long a delete can be undone.</summary>
-    private static readonly TimeSpan UndoTime = TimeSpan.FromSeconds(8);
+    /// <summary>How long a message stays, and how long a delete can be undone.</summary>
+    private static readonly TimeSpan NoteTime = TimeSpan.FromSeconds(8);
 
     private static readonly string[] TabNames =
         ["All", "Pinned", "Text", "Images", "Links", "Files", "ShareX", "Snipping", "NotepadPlusPlus", "Run", "PowerShell", "Cmd", "ClaudeCode", "Codex", "Everything"];
@@ -35,7 +38,8 @@ public sealed partial class PanelView : UserControl
     private readonly AppController app;
     private readonly PanelWindow window;
     private readonly PointerSelectionGate pointerGate = new();
-    private readonly DispatcherQueueTimer noteTimer;
+    private readonly DispatcherQueueTimer messageTimer;
+    private readonly DispatcherQueueTimer undoTimer;
     private readonly DispatcherQueueTimer caretTimer;
     private readonly DispatcherQueueTimer clock;
     private readonly global::Windows.UI.ViewManagement.UISettings windowsSettings = new();
@@ -45,9 +49,10 @@ public sealed partial class PanelView : UserControl
     private long? group;
     private bool wholeSearchSelected;
     private int openPopups;
-    private Action? noteAction;
     private Action? emptyAction;
-    private bool noteIsPassing;
+    private int filesToRecycle;
+    private ScrollViewer? scroller;
+    private (List<PanelItem> InView, double Top, PanelItem? Selected) before = ([], 0, null);
 
     internal PanelView(AppController app, PanelWindow window)
     {
@@ -57,9 +62,14 @@ public sealed partial class PanelView : UserControl
         shortcuts = PanelShortcuts.Build(app.Settings.Current.PanelShortcuts);
         InitializeComponent();
         ItemsList.ItemsSource = List.Items;
-        noteTimer = DispatcherQueue.CreateTimer();
-        noteTimer.IsRepeating = false;
-        noteTimer.Tick += (_, _) => UiCallbacks.Run(EndPassingNote);
+        messageTimer = DispatcherQueue.CreateTimer();
+        messageTimer.Interval = NoteTime;
+        messageTimer.IsRepeating = false;
+        messageTimer.Tick += (_, _) => UiCallbacks.Run(EndMessage);
+        undoTimer = DispatcherQueue.CreateTimer();
+        undoTimer.Interval = NoteTime;
+        undoTimer.IsRepeating = false;
+        undoTimer.Tick += (_, _) => UiCallbacks.Run(() => _ = CommitDeletesAsync());
         caretTimer = DispatcherQueue.CreateTimer();
         caretTimer.Tick += (_, _) => UiCallbacks.Run(() => Caret.Opacity = 1 - Caret.Opacity);
         clock = DispatcherQueue.CreateTimer();
@@ -73,6 +83,7 @@ public sealed partial class PanelView : UserControl
                 List.Refresh();
             }
         };
+        List.Changing += OnListChanging;
         List.Loaded += OnListLoaded;
         List.SelectionChanged += OnSelectionChanged;
         Loaded += OnLoaded;
@@ -120,7 +131,7 @@ public sealed partial class PanelView : UserControl
         group = null;
         tab = IsListed(start) ? start : ClipFilter.All;
         BuildTabs();
-        EndPassingNote();
+        EndMessage();
         ShowTyped();
         if (List.IsCurrent && List.Query == CurrentQuery())
         {
@@ -169,13 +180,18 @@ public sealed partial class PanelView : UserControl
         bool pinned = Current.KeepPanelOpen;
         KeepOpenGlyph.Glyph = pinned ? PinnedGlyph : PinGlyph;
         KeepOpenGlyph.Style = GlyphStyle(pinned);
-        Name(KeepOpenButton, pinned ? UiText.Translate("Close the panel after pasting again") : UiText.Translate("Keep the panel open after pasting"), PanelShortcuts.KeepOpen);
-        Name(SettingsButton, UiText.Translate("Settings"), PanelShortcuts.OpenSettings);
-        Name(MoreButton, UiText.Translate("More"), PanelShortcuts.More);
+        Label(KeepOpenButton, pinned ? UiText.Translate("Close the panel after pasting again") : UiText.Translate("Keep the panel open after pasting"), PanelShortcuts.KeepOpen);
+        Label(SettingsButton, UiText.Translate("Settings"), PanelShortcuts.OpenSettings);
+        Label(ClearButton, UiText.Translate("Clear history"), PanelShortcuts.ClearHistory);
+        bool paused = Current.IsCapturePaused;
+        PauseGlyph.Glyph = paused ? "\uF5B0" : PauseSign;
+        PauseGlyph.Style = GlyphStyle(paused);
+        Label(PauseButton, paused ? UiText.Translate("Resume recording") : UiText.Translate("Pause recording"), PanelShortcuts.PauseRecording);
+        Label(MoreButton, UiText.Translate("More"), PanelShortcuts.More);
         SearchOptionsGlyph.Style = GlyphStyle((Options & ~SearchOptions.Pinyin) != SearchOptions.None);
-        Name(PasteSeveralButton, UiText.Translate("Paste"), PanelShortcuts.Paste);
-        Name(DeleteSeveralButton, UiText.Translate("Delete"), PanelShortcuts.Delete);
-        Name(SeveralMenuButton, UiText.Translate("More actions"), PanelShortcuts.Menu);
+        Label(PasteSeveralButton, UiText.Translate("Paste"), PanelShortcuts.Paste);
+        Label(TidySeveralButton, UiText.Translate("Tidy and paste"), PanelShortcuts.Tidy);
+        Label(SeveralMenuButton, UiText.Translate("More actions"), PanelShortcuts.Menu);
         BuildTabs();
         UpdateNote();
         if (List.Query != CurrentQuery())
@@ -187,18 +203,21 @@ public sealed partial class PanelView : UserControl
             List.Refresh();
         }
 
-        static Style GlyphStyle(bool on) => (Style)Application.Current.Resources[on ? "AccentGlyphStyle" : "PlainGlyphStyle"];
-
-        void Name(Button button, string name, string action)
-        {
-            AutomationProperties.SetName(button, name);
-            ToolTipService.SetToolTip(button, WithKeys(name, action));
-        }
     }
+
+    /// <summary>Names a button that shows only an icon, for its tip and for screen readers.</summary>
+    internal void Label(Button button, string name, string action)
+    {
+        AutomationProperties.SetName(button, name);
+        ToolTipService.SetToolTip(button, WithKeys(name, action));
+    }
+
+    private static Style GlyphStyle(bool on) => (Style)Application.Current.Resources[on ? "AccentGlyphStyle" : "PlainGlyphStyle"];
 
     internal void Release()
     {
-        noteTimer.Stop();
+        messageTimer.Stop();
+        undoTimer.Stop();
         caretTimer.Stop();
         clock.Stop();
         app.HistoryChanged -= OnHistoryChanged;
@@ -208,14 +227,14 @@ public sealed partial class PanelView : UserControl
         ItemsList.ItemsSource = null;
     }
 
-    /// <summary>A short message at the bottom, with at most one button.</summary>
-    internal void Notify(string text, string? button = null, Action? action = null)
+    /// <summary>A short message at the bottom.</summary>
+    internal void Notify(string text)
     {
-        noteIsPassing = true;
-        ShowNote(text, button, action);
+        MessageText.Text = text;
+        Message.Visibility = Visibility.Visible;
         Announce(text);
-        noteTimer.Interval = UndoTime;
-        noteTimer.Start();
+        messageTimer.Stop();
+        messageTimer.Start();
     }
 
     internal void Announce(string text) =>
@@ -242,7 +261,8 @@ public sealed partial class PanelView : UserControl
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
-        if (ItemsList.Descendant<ScrollViewer>() is { } scroller)
+        scroller = ItemsList.Descendant<ScrollViewer>();
+        if (scroller is not null)
         {
             scroller.ViewChanged += (_, _) =>
             {
@@ -269,6 +289,7 @@ public sealed partial class PanelView : UserControl
     {
         IgnorePointerUntilItMoves();
         UpdateEmpty();
+        UpdateNote();
         UpdatePlaceholder();
         if (anotherQuery)
         {
@@ -276,7 +297,45 @@ public sealed partial class PanelView : UserControl
             ItemsList.UpdateLayout();
             ScrollToSelected(atTop: true);
         }
+        else
+        {
+            StayInPlace();
+        }
     }
+
+    private void OnListChanging()
+    {
+        before = ([], 0, List.Selected);
+        if (ItemsList.ItemsPanelRoot is ItemsStackPanel { FirstVisibleIndex: >= 0 } shown && shown.LastVisibleIndex < List.Items.Count)
+        {
+            before.InView.AddRange(List.Items.Skip(shown.FirstVisibleIndex).Take(shown.LastVisibleIndex - shown.FirstVisibleIndex + 1));
+            before.Top = TopOf(before.InView[0]) ?? 0;
+        }
+    }
+
+    /// <summary>What was in view keeps its place; where the first of it went away, the next one takes over its place.</summary>
+    private void StayInPlace()
+    {
+        if (scroller is null || before.InView.FirstOrDefault(List.HasStayed) is not { } anchor)
+        {
+            return;
+        }
+
+        ItemsList.UpdateLayout();
+        if (TopOf(anchor) is { } top && Math.Abs(top - before.Top) > 0.5)
+        {
+            scroller.ChangeView(null, scroller.VerticalOffset + top - before.Top, null, disableAnimation: true);
+            ItemsList.UpdateLayout();
+        }
+
+        if (List.Selected != before.Selected)
+        {
+            ScrollToSelected(atTop: false);
+        }
+    }
+
+    private double? TopOf(PanelItem item) =>
+        ItemsList.ContainerFromItem(item) is UIElement card ? card.TransformToVisual(ItemsList).TransformPoint(default).Y : null;
 
     private void OnSelectionChanged()
     {
@@ -299,9 +358,12 @@ public sealed partial class PanelView : UserControl
 
     private void OnHistoryChanged(object? sender, ClipChangedEventArgs change)
     {
-        List.NoteHistoryChange(change, toNewest: !window.HasKeys && !List.HasSeveralSelected);
+        List.NoteHistoryChange(change, atNewest: !window.HasKeys && !List.HasSeveralSelected && ShowsNewest);
         UpdatePlaceholder();
     }
+
+    /// <summary>Whether the list shows the newest item, as it does when the panel opens. The pinned ones are above it.</summary>
+    private bool ShowsNewest => ItemsList.ItemsPanelRoot is not ItemsStackPanel shown || shown.FirstVisibleIndex <= List.FirstIndex;
 
     private void OnOutsideListChanged(object? sender, ClipFilter changed)
     {
@@ -492,7 +554,7 @@ public sealed partial class PanelView : UserControl
         }
         else
         {
-            long count = (await app.History.GetStatsAsync()).Count;
+            long count = (await app.History.GetStatsAsync()).Count - List.PendingCount;
             if (tab == ClipFilter.All && group is null)
             {
                 SearchBox.PlaceholderText = count == 0 ? UiText.Translate("Search") : UiText.Plural(count, $"Search {count:N0} item", $"Search {count:N0} items");
@@ -542,51 +604,54 @@ public sealed partial class PanelView : UserControl
         ApplySettings();
     }
 
-    // The note at the bottom and the text of an empty list
+    // The notes at the bottom and the text of an empty list
 
     private void UpdateNote()
     {
-        if (noteIsPassing)
+        bool several = List.HasSeveralSelected;
+        SeveralNote.Visibility = several ? Visibility.Visible : Visibility.Collapsed;
+        PausedNote.Visibility = Current.IsCapturePaused && !several ? Visibility.Visible : Visibility.Collapsed;
+        if (several)
         {
-            return;
-        }
-
-        if (List.HasSeveralSelected)
-        {
-            int count = List.Chosen.Count;
-            ShowNote(UiText.Plural(count, $"{count:N0} item selected", $"{count:N0} items selected"), null, null);
-            SeveralStrip.Visibility = Visibility.Visible;
-        }
-        else if (Current.IsCapturePaused)
-        {
-            ShowNote(UiText.Translate("Recording is paused."), UiText.Translate("Resume"), app.TogglePause);
-        }
-        else
-        {
-            Note.Visibility = Visibility.Collapsed;
+            var items = List.Chosen;
+            bool pinned = items.All(item => item.Entry.IsPinned);
+            SeveralText.Text = UiText.Plural(items.Count, $"{items.Count:N0} item selected", $"{items.Count:N0} items selected");
+            DeleteSeveralGlyph.Glyph = DeleteGlyph([.. items]);
+            Label(DeleteSeveralButton, DeleteName([.. items]), PanelShortcuts.Delete);
+            PinSeveralGlyph.Glyph = pinned ? PinnedGlyph : PinGlyph;
+            PinSeveralGlyph.Style = GlyphStyle(pinned);
+            Label(PinSeveralButton, pinned ? UiText.Translate("Unpin") : UiText.Translate("Pin"), PanelShortcuts.Pin);
         }
     }
 
-    private void ShowNote(string text, string? button, Action? action)
+    private void EndMessage()
     {
-        NoteText.Text = text;
-        NoteButton.Content = button;
-        NoteButton.Visibility = button is null ? Visibility.Collapsed : Visibility.Visible;
-        SeveralStrip.Visibility = Visibility.Collapsed;
-        noteAction = action;
-        Note.Visibility = Visibility.Visible;
+        messageTimer.Stop();
+        Message.Visibility = Visibility.Collapsed;
     }
 
-    private void EndPassingNote()
+    /// <summary>Says what was deleted and can be brought back, also while the panel is away.</summary>
+    private void OfferUndo()
     {
-        noteTimer.Stop();
-        noteIsPassing = false;
-        _ = CommitDeletesAsync();
-        UpdateNote();
+        int count = List.PendingCount;
+        string text = List.OnlyHides ? UiText.Plural(count, $"Hid {count:N0} item", $"Hid {count:N0} items") : UiText.Plural(count, $"Deleted {count:N0} item", $"Deleted {count:N0} items");
+        UndoText.Text = filesToRecycle > 0 ? UiText.Format($"{text}, {ScreenshotFilesText.Go(filesToRecycle)}.") : text;
+        UndoNote.Visibility = Visibility.Visible;
+        Announce(UndoText.Text);
+        undoTimer.Stop();
+        undoTimer.Start();
+    }
+
+    private void EndUndo()
+    {
+        undoTimer.Stop();
+        filesToRecycle = 0;
+        UndoNote.Visibility = Visibility.Collapsed;
     }
 
     private async Task CommitDeletesAsync()
     {
+        EndUndo();
         if (!await List.CommitDeletesAsync())
         {
             Notify(UiText.Translate("The item could not be deleted. Try again."));
@@ -594,18 +659,19 @@ public sealed partial class PanelView : UserControl
         }
     }
 
-    private void NoteButton_Click(object sender, RoutedEventArgs e)
-    {
-        var action = noteAction;
-        noteIsPassing = false;
-        noteTimer.Stop();
-        action?.Invoke();
-        UpdateNote();
-    }
+    private void UndoButton_Click(object sender, RoutedEventArgs e) => UndoDeletes();
+
+    private void ClearButton_Click(object sender, RoutedEventArgs e) => _ = ClearHistoryAsync();
+
+    private void PauseButton_Click(object sender, RoutedEventArgs e) => app.TogglePause();
 
     private void PasteSeveralButton_Click(object sender, RoutedEventArgs e) => _ = PasteOnceAsync(index: null, HotkeyModifiers.None);
 
+    private void TidySeveralButton_Click(object sender, RoutedEventArgs e) => TidyChosen(paste: true);
+
     private void DeleteSeveralButton_Click(object sender, RoutedEventArgs e) => DeleteChosen();
+
+    private void PinSeveralButton_Click(object sender, RoutedEventArgs e) => PinChosen();
 
     private void SeveralMenuButton_Click(object sender, RoutedEventArgs e)
     {
@@ -617,7 +683,7 @@ public sealed partial class PanelView : UserControl
 
     private void UpdateEmpty()
     {
-        bool empty = List.Items.Count == 0;
+        bool empty = List.Items.Count == 0 && !List.HasMore;
         Empty.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
         if (!empty)
         {
