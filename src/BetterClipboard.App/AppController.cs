@@ -364,10 +364,10 @@ public sealed partial class AppController
                 () => ui.TryEnqueueGuarded(() => ShowSettings(SettingsWindow.HistoryPage))));
         history.Start();
         appliedRetention = rules.Retention;
+        _ = history.DeletePendingAsync();
         _ = history.PruneAsync();
     }
 
-        _ = history.DeletePendingAsync();
     private WindowsHistoryImporter WindowsHistory => importer ??= new WindowsHistoryImporter(History);
 
     private ClipStore OpenStore()

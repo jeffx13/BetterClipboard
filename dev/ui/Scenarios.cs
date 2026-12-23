@@ -232,8 +232,6 @@ internal static class Scenarios
         await UndoIsOverAsync(h);
         h.Check(await StoredRowsAsync(h) == "3 4", $"stored once the time to undo was over: {await StoredRowsAsync(h)}");
         h.Check((await h.App.History.GetStatsAsync()).Count == before - 7, $"{before - (await h.App.History.GetStatsAsync()).Count} deleted, not 7");
-    }
-
 
         // What the user does with an item after deleting it keeps it.
         var edited = list.Items.First(item => Name(item) == "qrow 4");
@@ -278,6 +276,8 @@ internal static class Scenarios
         await UndoIsOverAsync(h);
         await view.List.RefreshAsync();
         h.Check(!Rows(view.List).Contains("second", StringComparison.Ordinal), $"once the time to undo was over: {Rows(view.List)}");
+    }
+
     /// <summary>What happens 8 seconds after a delete.</summary>
     private static async Task UndoIsOverAsync(Harness h)
     {

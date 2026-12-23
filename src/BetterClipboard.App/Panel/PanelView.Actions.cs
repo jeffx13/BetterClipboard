@@ -364,6 +364,10 @@ public sealed partial class PanelView
 
         var deleting = List.DeleteAsync(items);
         OfferUndo();
+        if (!await deleting)
+        {
+            TellNotDeleted();
+        }
     }
 
     private void UndoDeletes()
@@ -374,6 +378,8 @@ public sealed partial class PanelView
 
     private async Task ClearHistoryAsync()
     {
+        // What was deleted before goes, or comes back, together with this.
+        undoTimer.Stop();
         try
         {
             await List.ClearAsync();
@@ -382,10 +388,6 @@ public sealed partial class PanelView
                 Notify(UiText.Translate("Nothing to delete: pinned and grouped items stay."));
                 return;
             }
-        if (!await deleting)
-        {
-            TellNotDeleted();
-        }
 
             OfferUndo();
             int files = await app.History.CountScreenshotFilesAsync(includePinned: false);
@@ -396,11 +398,13 @@ public sealed partial class PanelView
             }
         }
         catch (Exception ex)
-        // What was deleted before goes, or comes back, together with this.
-        undoTimer.Stop();
         {
             AppLog.Error("Clearing the history failed.", ex);
             Notify(UiText.Translate("The history could not be cleared. Try again."));
+            if (List.CanUndo)
+            {
+                undoTimer.Start();
+            }
         }
     }
 
@@ -419,10 +423,6 @@ public sealed partial class PanelView
         else
         {
             Notify(UiText.Translate("Nothing to delete: pinned and grouped items stay."));
-            if (List.CanUndo)
-            {
-                undoTimer.Start();
-            }
         }
     }
 
