@@ -149,7 +149,8 @@ public sealed partial class ViewerView : UserControl
     /// <summary>The size at which everything shows, no wider than <paramref name="widest"/>.</summary>
     internal Size Measure(double narrowest, double widest, double highest)
     {
-        const double Chrome = 32 + 30 + 12 + 14;
+        // Header, footer, padding, the gaps between five rows, the window's edge.
+        const double Chrome = 32 + 30 + 12 + (4 * 4) + 2;
         if (IsPicture)
         {
             double scale = XamlRoot?.RasterizationScale ?? 1;

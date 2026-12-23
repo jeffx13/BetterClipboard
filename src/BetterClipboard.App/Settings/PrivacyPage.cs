@@ -2,7 +2,6 @@ using BetterClipboard.Core.Localization;
 using BetterClipboard.Core.Model;
 using BetterClipboard.Core.Presentation;
 using BetterClipboard.Windows.Shell;
-using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 
@@ -13,7 +12,6 @@ public sealed partial class PrivacyPage : SettingsPage
     private const double ListHeight = 220;
     private static readonly TimeSpan TypingSettles = TimeSpan.FromMilliseconds(600);
 
-    private readonly DispatcherQueueTimer typing;
     private readonly TextBox ignored = new() { AcceptsReturn = true, IsSpellCheckEnabled = false, Height = 150, TextWrapping = TextWrapping.NoWrap };
     private readonly StackPanel forgotten = new();
     private readonly ScrollViewer forgottenList;
@@ -21,21 +19,14 @@ public sealed partial class PrivacyPage : SettingsPage
     private readonly Button allowAll;
     private readonly SettingsRow commandLine;
     private readonly Button addToPath;
+    private int changes;
 
     public PrivacyPage(AppController app)
         : base(app)
     {
         ScrollViewer.SetVerticalScrollBarVisibility(ignored, ScrollBarVisibility.Auto);
-        typing = DispatcherQueue.CreateTimer();
-        typing.Interval = TypingSettles;
-        typing.IsRepeating = false;
-        typing.Tick += (_, _) => UiCallbacks.Run(KeepIgnoredApps);
         ignored.LostFocus += (_, _) => KeepIgnoredApps();
-        ignored.TextChanged += (_, _) =>
-        {
-            typing.Stop();
-            typing.Start();
-        };
+        ignored.TextChanged += (_, _) => Run(KeepIgnoredAppsSoonAsync);
         string ignoredTitle = UiText.Translate("Ignored apps");
         allowAll = Button(UiText.Translate("Allow all again"), AllowAllAsync);
         string forgottenTitle = UiText.Translate("Forgotten forever");
@@ -68,9 +59,19 @@ public sealed partial class PrivacyPage : SettingsPage
 
     public override void Leave()
     {
-        typing.Stop();
+        changes++;
         KeepIgnoredApps();
         base.Leave();
+    }
+
+    private async Task KeepIgnoredAppsSoonAsync()
+    {
+        int change = ++changes;
+        await Task.Delay(TypingSettles);
+        if (change == changes)
+        {
+            KeepIgnoredApps();
+        }
     }
 
     private void KeepIgnoredApps()

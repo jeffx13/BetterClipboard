@@ -23,6 +23,9 @@ public sealed partial class PanelView
 {
     private const double BoxWidth = 280;
 
+    /// <summary>A box's padding, its border and the gap to its item.</summary>
+    private const double BoxFrame = 38;
+
     internal void ShowItemMenu(PanelItem item, FrameworkElement target, Point? position)
     {
         if (!item.IsMarked)
@@ -469,7 +472,7 @@ public sealed partial class PanelView
         }
 
         content.Children.Add(confirm);
-        var box = new Flyout { Content = content, Placement = FlyoutPlacementMode.Bottom };
+        var box = new Flyout { Placement = FlyoutPlacementMode.Bottom };
         confirm.Click += (_, _) => Finish();
         content.KeyDown += (_, e) =>
         {
@@ -489,13 +492,33 @@ public sealed partial class PanelView
         Track(box);
 
         // The menu this was chosen from is still closing.
-        DispatcherQueue.TryEnqueueGuarded(() => box.ShowAt(anchor));
+        DispatcherQueue.TryEnqueueGuarded(() =>
+        {
+            // It has its real height only inside the window, and there only a canvas leaves the list as it is.
+            var canvas = new Canvas { Children = { content } };
+            Root.Children.Add(canvas);
+            content.UpdateLayout();
+            double height = content.ActualHeight + BoxFrame;
+            Root.Children.Remove(canvas);
+            canvas.Children.Clear();
+            box.Content = content;
+            box.ShowAt(anchor, new FlyoutShowOptions { Position = PlaceOver(anchor, height) });
+        });
 
         void Finish()
         {
             box.Hide();
             answer();
         }
+    }
+
+    /// <summary>Where a box opens that has no room below its item or above it: over it, as Windows would cut the box off beside it.</summary>
+    /// <returns>A point relative to the item; null for a box that fits beside it.</returns>
+    private Point? PlaceOver(FrameworkElement item, double height)
+    {
+        double above = item.TransformToVisual(this).TransformPoint(default).Y;
+        double below = ActualHeight - above - item.ActualHeight;
+        return Math.Max(above, below) >= height ? null : new Point(item.ActualWidth / 2, (below > above ? Math.Max(0, ActualHeight - height) : 0) - above);
     }
 
     // Popups

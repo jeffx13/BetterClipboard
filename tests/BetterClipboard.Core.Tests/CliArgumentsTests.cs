@@ -189,11 +189,13 @@ public sealed class CliArgumentsTests
 
         var title = Parse("title", "812", "Invoice", "March").Request!;
         Assert.Equal((812L, "Invoice March"), (title.Id, title.Text));
-        Assert.Equal((1, "2026 budget"), (Parse("title", "-r", "1", "2026", "budget").Request!.Recent, Parse("title", "-r", "1", "2026", "budget").Request!.Text));
+        Assert.Equal((1, "2026 budget"), (Parse("title", "-r", "1", "2026 budget").Request!.Recent, Parse("title", "-r", "1", "2026 budget").Request!.Text));
+        Assert.Equal("2026", Parse("title", "2026", "-r", "1").Request!.Text);
         Assert.Equal(string.Empty, Parse("title", "812", "--remove").Request!.Text);
         Assert.NotNull(Parse("title", "812").Error);
         Assert.NotNull(Parse("title", "812", "Invoice", "--remove").Error);
         Assert.NotNull(Parse("title", "Invoice").Error);
+        Assert.NotNull(Parse("title", "812", "-r", "1", "Invoice").Error);
     }
 
     private static CliInvocation Parse(params string[] args) => CliArguments.Parse(args, Now);

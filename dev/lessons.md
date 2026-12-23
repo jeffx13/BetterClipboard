@@ -4,6 +4,8 @@ What cost time once, with the reason.
 
 - A rewrite brings old bugs back, because nothing in the new code tells of them. Before it is released, go through the bug fixes
   in all the release notes, one by one.
+- `git apply --cached --unidiff-zero` puts added lines where the new file has them. With an earlier block left out they land too
+  low, and nothing says so. Build a commit made of single blocks on its own (`git worktree add`) before the next one.
 
 ## Windows
 
@@ -28,6 +30,8 @@ What cost time once, with the reason.
 - A window owned by a cloaked window is cloaked too. `PrintWindow` draws cloaked windows.
 - A cloaked window still gets its taskbar button, and every started window program the busy pointer. Only a desktop of its own
   (`dev/unseen.cs`) keeps a program out of the user's sight; WinUI draws there, and `PrintWindow` takes pictures of it.
+- While the monitor is off, Windows draws no window at all. `dev/ui.ps1` then lets the app draw its content into pictures, in
+  which menus, boxes, tips and title bars are missing.
 
 ## WinUI
 
@@ -37,7 +41,11 @@ What cost time once, with the reason.
   setter has `{ThemeResource}`.
 - A row that is not laid out cannot be scrolled to: `UpdateLayout()` first.
 - `AppWindow.ResizeClient` adds the height of a title bar, also to a window that has none.
+- A row whose content is collapsed still takes its `RowSpacing`. What adds up heights itself has to count every row
+  (`ViewerView.Measure`).
 - `ContentDialog.ShowAsync` never ends when its window is closed: whatever it holds stays (`SettingsPage.ShowAsync`).
+- A `DispatcherQueueTimer` whose `Tick` reaches back to its owner keeps a closed window or a left page in memory for good. What
+  comes and goes waits with `Task.Delay` and a counter instead (`FloatWindow.TellAsync`).
 - No `x:Bind` in a `Window`: it starts at the window's first activation, and the panel is shown without one.
 - Behind a cloaked window lies nothing: in the pictures of `dev/ui.ps1` the translucent panel is mixed with black, so that the
   light theme looks grayer there than on a screen.

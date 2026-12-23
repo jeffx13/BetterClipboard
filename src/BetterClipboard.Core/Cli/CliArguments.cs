@@ -434,6 +434,10 @@ public static class CliArguments
                     request = request with { Id = titled };
                     positional.RemoveAt(0);
                 }
+                else if (positional.Count > 1 && TryId(positional[0], out _))
+                {
+                    return Fail("Give either an item id or --recent, not both. A title that begins with a number needs quotes: bclip title -r 1 \"2026 budget\"");
+                }
 
                 if (positional.Count > 0 == options.ContainsKey("--remove"))
                 {

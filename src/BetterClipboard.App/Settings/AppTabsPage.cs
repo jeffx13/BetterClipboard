@@ -16,7 +16,7 @@ public sealed partial class AppTabsPage : SettingsPage
     public AppTabsPage(AppController app)
         : base(app)
     {
-        Intro(UiText.Translate("Each one adds a list of its own to the panel, under More."));
+        Intro(UiText.Translate("Each one adds a list of its own to the panel, in the “…” menu."));
         foreach (var list in Lists())
         {
             rows.Add((list, Switch(StoredText.SwitchTitleOf(list.Source), list.Note, list.IsOn, list.Switch)));

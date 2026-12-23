@@ -18,6 +18,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Windows.Foundation;
 using Windows.Graphics;
 using Windows.System;
 
@@ -1004,7 +1005,7 @@ internal static class Scenarios
             await h.SettleAsync(100);
         }
 
-        h.Check(!closed.Any(window => window.IsAlive), $"of {closed.Count} closed windows {closed.Count(window => window.IsAlive)} are still in memory: {string.Join(", ", closed.Select(window => window.Target?.GetType().Name))}");
+        h.Check(!closed.Any(window => window.IsAlive), $"closed, but still in memory: {string.Join(", ", closed.Select(window => window.Target?.GetType().Name).OfType<string>())}");
 
         async Task OpenAndCloseAsync(string page)
         {
@@ -1013,7 +1014,7 @@ internal static class Scenarios
             h.App.OpenFloat(shown is null ? "a text" : null, false, shown, () => Task.FromResult<string?>(null), new(0, 0, 1000, 800), 1.5, new(100, 100, 200, 200));
             var floating = Harness.Member<List<Viewer.FloatWindow>>(h.App, "floats").Single();
             await h.SettleAsync();
-            closed.AddRange([new(settings), new(floating)]);
+            closed.AddRange([new(settings), new(Harness.Member<object>(settings.View, "page")), new(floating)]);
             settings.Close();
             floating.Close();
             await h.SettleAsync();
@@ -1076,11 +1077,11 @@ internal static class Scenarios
         view.OnKey(VirtualKey.F, HotkeyModifiers.Control, box);
         await h.SettleAsync();
         CheckHit("editing", "1 of 3", 60);
+        await h.ShotAsync("finding-editing");
         box.Text = "a pond, " + box.Text;
         box.Select(8, 0);
         await h.SettleAsync();
         h.Check(Count() == "2 of 4", $"after typing one more the bar says '{Count()}'");
-        await h.ShotAsync("finding-editing");
         view.OnKey(VirtualKey.Escape, HotkeyModifiers.None, box);
         await h.SettleAsync();
 
@@ -1468,7 +1469,12 @@ internal static class Scenarios
             await h.SettleAsync();
             await h.ShotAsync($"box-{name}{look}");
             h.Inspect($"box-{name}{look}", view);
+            var box = VisualTreeHelper.GetOpenPopupsForXamlRoot(view.XamlRoot).SelectMany(popup => Harness.Tree(popup.Child)).OfType<FlyoutPresenter>().Single();
+            var place = box.TransformToVisual(view).TransformBounds(new Rect(0, 0, box.ActualWidth, box.ActualHeight));
+            double content = ((FrameworkElement)box.Content).ActualHeight;
+            h.Check(place.Height > content && place.Top >= 0 && place.Bottom <= view.ActualHeight, $"the box '{name}' is cut off: from {place.Top:0} to {place.Bottom:0} of {view.ActualHeight:0}, its content is {content:0} high");
             view.ClosePopups();
+            await Harness.UntilAsync(() => !view.HasOpenPopup);
             await h.SettleAsync();
         }
 
@@ -1637,6 +1643,9 @@ internal static class Scenarios
         panel.OpenViewer(panel.View.List.Items.First(i => i.Kind == ClipKind.Image), edit: false);
         await h.ShotAsync("viewer-picture" + look);
         h.Inspect("viewer-picture" + look, panel.Viewer!.View);
+        var scroller = Harness.Find<ScrollViewer>(panel.Viewer.View, "PictureScroller");
+        double shown = Harness.Find<Image>(panel.Viewer.View, "Picture").ActualWidth * scroller.ZoomFactor;
+        h.Check(scroller.ActualWidth - shown < 1, $"a picture of {shown:0.#} leaves a strip in a window of {scroller.ActualWidth:0.#}");
     }
 
     private static async Task SettingsAsync(Harness h, string look)

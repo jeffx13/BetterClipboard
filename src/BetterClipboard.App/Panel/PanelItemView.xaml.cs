@@ -81,7 +81,7 @@ public sealed partial class PanelItemView : UserControl
         ShowStrip(shown);
         KeyCap.Visibility = When(shown.Key is not null);
         KeyText.Text = shown.Key ?? string.Empty;
-        PinButton.Opacity = shown.Key is null ? 1 : 0;
+        (PinButton.Opacity, PinButton.IsHitTestVisible) = shown.Key is null ? (1, true) : (0, false);
         AutomationProperties.SetName(Body, shown.SpokenName);
     }
 

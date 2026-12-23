@@ -477,10 +477,10 @@ internal sealed class Harness
         });
     }
 
-    /// <summary>The left upper corner of a part. A mirrored layout counts from the right.</summary>
+    /// <summary>The left upper corner of a part. A mirrored layout counts from the right. A text is drawn as wide as its line, not as its words.</summary>
     private static global::Windows.Foundation.Point CornerOf(FrameworkElement part, FrameworkElement whole)
     {
-        var place = part.TransformToVisual(whole).TransformBounds(new(0, 0, part.ActualWidth, part.ActualHeight));
+        var place = part.TransformToVisual(whole).TransformBounds(new(0, 0, part.RenderSize.Width, part.RenderSize.Height));
         return new(whole.FlowDirection == FlowDirection.RightToLeft ? whole.ActualWidth - place.Right : place.Left, place.Top);
     }
 

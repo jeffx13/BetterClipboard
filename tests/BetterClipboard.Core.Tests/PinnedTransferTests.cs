@@ -277,7 +277,7 @@ public sealed class PinnedTransferTests : IAsyncLifetime
         Assert.NotNull(Parse("import", "a", "b").Error);
         Assert.Contains("never taken from an argument", Parse("export", "f", "--password", "secret").Error, StringComparison.Ordinal);
         Assert.Contains("never taken from an argument", Parse("import", "f", "--password=secret").Error, StringComparison.Ordinal);
-        Assert.NotNull(Parse("list", "--password-stdin").Request);
+        Assert.Contains("--password-stdin", Parse("list", "--password-stdin").Error, StringComparison.Ordinal);
         Assert.Contains("bclip export <FILE>", CliArguments.Help(CliCommands.Export), StringComparison.Ordinal);
         Assert.Contains("export <FILE>", CliArguments.Help(null), StringComparison.Ordinal);
     }

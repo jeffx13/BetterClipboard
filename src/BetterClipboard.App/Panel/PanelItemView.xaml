@@ -20,7 +20,7 @@
                 </Grid.RowDefinitions>
                 <TextBlock x:Name="ItemTitle" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
                 <TextBlock x:Name="ItemText" Grid.Row="1" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" />
-                <Border x:Name="PictureFrame" Grid.Row="1" HorizontalAlignment="Left" CornerRadius="4" Background="{ThemeResource SubtleFillColorSecondaryBrush}">
+                <Border x:Name="PictureFrame" Grid.Row="1" HorizontalAlignment="Left" FlowDirection="LeftToRight" CornerRadius="4" Background="{ThemeResource SubtleFillColorSecondaryBrush}">
                     <Border x:Name="PictureGround" CornerRadius="4">
                         <Image x:Name="Picture" Stretch="UniformToFill" />
                     </Border>

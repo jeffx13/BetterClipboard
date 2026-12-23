@@ -16,7 +16,6 @@ using Windows.Foundation;
 using Windows.Graphics;
 using Windows.System;
 using Windows.UI.Core;
-using DispatcherQueueTimer = Microsoft.UI.Dispatching.DispatcherQueueTimer;
 
 namespace BetterClipboard.App.Viewer;
 
@@ -43,7 +42,7 @@ public sealed partial class FloatWindow : Window
     private readonly CompositeTransform zoomed = new();
     private readonly Image? picture;
     private readonly ToolTip note = new() { Placement = PlacementMode.Bottom };
-    private readonly DispatcherQueueTimer noteTimer;
+    private int notes;
     private double zoom = 1;
     private Point? dragged;
     private bool closed;
@@ -65,10 +64,6 @@ public sealed partial class FloatWindow : Window
         presenter.IsMinimizable = false;
         AppWindow.SetPresenter(presenter);
         SystemBackdrop = new MicaBackdrop();
-        noteTimer = DispatcherQueue.CreateTimer();
-        noteTimer.Interval = NoteTime;
-        noteTimer.IsRepeating = false;
-        noteTimer.Tick += (_, _) => UiCallbacks.Run(PutNoteAway);
 
         root.Content = viewport;
         Content = root;
@@ -107,7 +102,6 @@ public sealed partial class FloatWindow : Window
         this.OnceClosed(() =>
         {
             closed = true;
-            noteTimer.Stop();
             Activated -= OnActivated;
         });
     }
@@ -316,10 +310,10 @@ public sealed partial class FloatWindow : Window
 
     private static bool IsControlDown => InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(CoreVirtualKeyStates.Down);
 
-    private async Task CopyAsync() => Tell(await copy() ?? UiText.Translate("Copied"));
+    private async Task CopyAsync() => _ = TellAsync(await copy() ?? UiText.Translate("Copied"));
 
     /// <summary>Says something for a moment under the window, where it covers nothing of the item. The next message takes its place.</summary>
-    private void Tell(string text)
+    private async Task TellAsync(string text)
     {
         if (closed)
         {
@@ -329,13 +323,12 @@ public sealed partial class FloatWindow : Window
         note.Content = text;
         ToolTipService.SetToolTip(root, note);
         note.IsOpen = true;
-        noteTimer.Stop();
-        noteTimer.Start();
-    }
-
-    private void PutNoteAway()
-    {
-        note.IsOpen = false;
-        ToolTipService.SetToolTip(root, null);
+        int shown = ++notes;
+        await Task.Delay(NoteTime);
+        if (shown == notes && !closed)
+        {
+            note.IsOpen = false;
+            ToolTipService.SetToolTip(root, null);
+        }
     }
 }
