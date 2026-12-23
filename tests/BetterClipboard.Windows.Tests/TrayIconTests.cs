@@ -134,8 +134,16 @@ public sealed class TrayIconTests
         }
     }
 
-    /// <summary>Everything asked of the icon before has been done when this returns.</summary>
-    private static void Sync(TrayIcon icon) => Send(icon, WM_NULL, 0, 0);
+    /// <summary>Everything asked of the icon before has been done when this returns: it is posted, and a sent message would overtake it.</summary>
+    private static void Sync(TrayIcon icon)
+    {
+        using var reached = new ManualResetEventSlim();
+        void Reach(object? sender, EventArgs e) => reached.Set();
+        icon.Invoked += Reach;
+        PostMessage(TrayIcon.FindWindowOf(Environment.ProcessId), TrayIcon.CallbackMessage, 0, (nint)TrayIcon.NIN_SELECT);
+        Assert.True(reached.Wait(TimeSpan.FromSeconds(30)));
+        icon.Invoked -= Reach;
+    }
 
     private static nint Send(TrayIcon icon, uint message, nint wParam, nint lParam)
     {

@@ -27,6 +27,7 @@ What cost time once, with the reason.
   `AppWindow.IsShownInSwitchers` throws `NotImplementedException`.
 - A program started without the shell inherits its starter's handles: `bclip status | grep …` then waits for the app to end.
 - `THREAD_MODE_BACKGROUND_BEGIN` makes work about five times slower on a busy PC.
+- A sent message overtakes the posted ones. To wait until a window has handled what was posted to it, post one more.
 - A window owned by a cloaked window is cloaked too. `PrintWindow` draws cloaked windows.
 - A cloaked window still gets its taskbar button, and every started window program the busy pointer. Only a desktop of its own
   (`dev/unseen.cs`) keeps a program out of the user's sight; WinUI draws there, and `PrintWindow` takes pictures of it.
@@ -69,6 +70,7 @@ What cost time once, with the reason.
 - A build without analyzers counts as up to date for one with them, hence `check.ps1 -Full` builds the other configuration.
 - Built by its project alone, the app compiles its libraries again for x64, and the next build of the solution compiles all of
   it once more.
+- Two `Uri`s that differ only behind the `#` are equal. Compare their `OriginalString`.
 - Code runs a hundred times slower the first time in a test build (.NET compiles it then): let it run once before a test that
   depends on time.
 - Two runs of the Windows tests at once fight for the same shortcuts, and one fails.
