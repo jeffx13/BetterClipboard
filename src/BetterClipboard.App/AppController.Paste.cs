@@ -39,13 +39,16 @@ public sealed partial class AppController
         static string KeyOf(ClipEntry entry) => $"{entry.Id} {entry.ContentHash}";
     }
 
-    /// <returns>What went wrong, in the user's language; null when it worked.</returns>
-    public async Task<string?> PasteAsync(ClipEntry entry, bool plainText, bool paste, PasteTimeline? timeline = null)
+    /// <summary>Reads an item, which takes seconds when it is very large.</summary>
+    /// <returns>What then pastes it, or only copies it. That tells what went wrong, in the user's language; null when it worked.</returns>
+    public async Task<Func<bool, Task<string?>>> ReadForPasteAsync(ClipEntry entry, bool plainText, PasteTimeline? timeline = null)
     {
-        return await GuardAsync(async () =>
+        var read = FormatsOfAsync(entry);
+        await Task.WhenAny(read);
+        timeline?.Mark("read");
+        return paste => GuardAsync(async () =>
         {
-            var formats = ReplayFormats.Prepare(await FormatsOfAsync(entry), plainText);
-            timeline?.Mark("read");
+            var formats = ReplayFormats.Prepare(await read, plainText);
             if (formats.Count == 0)
             {
                 return UiText.Translate("There is nothing to paste in this item.");
@@ -61,12 +64,14 @@ public sealed partial class AppController
         });
     }
 
-    public async Task<string?> PasteAsync(OutsideItem item, bool plainText, bool paste, PasteTimeline? timeline = null)
+    public async Task<Func<bool, Task<string?>>> ReadForPasteAsync(OutsideItem item, bool plainText, PasteTimeline? timeline = null)
     {
-        return await GuardAsync(async () =>
+        var read = item.FormatsAsync(History, plainText);
+        await Task.WhenAny(read);
+        timeline?.Mark("read");
+        return paste => GuardAsync(async () =>
         {
-            var formats = await item.FormatsAsync(History, plainText);
-            timeline?.Mark("read");
+            var formats = await read;
             if (formats.Count == 0)
             {
                 return UiText.Translate("This item is gone.");

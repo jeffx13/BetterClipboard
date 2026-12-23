@@ -372,7 +372,17 @@ public sealed partial class PanelView : UserControl
 
     private void OnHistoryChanged(object? sender, ClipChangedEventArgs change)
     {
+        int deleted = List.PendingCount;
         List.NoteHistoryChange(change, atNewest: !window.HasKeys && !HasOpenPopup && !List.HasSeveralSelected && ShowsNewest);
+        if (!List.CanUndo && deleted > 0)
+        {
+            EndUndo();
+        }
+        else if (List.PendingCount != deleted)
+        {
+            CountDeleted();
+        }
+
         UpdatePlaceholder();
     }
 
@@ -647,13 +657,18 @@ public sealed partial class PanelView : UserControl
     /// <summary>Says what was deleted and can be brought back, also while the panel is away.</summary>
     private void OfferUndo()
     {
-        int count = List.PendingCount;
-        string text = List.OnlyHides ? UiText.Plural(count, $"Hid {count:N0} item", $"Hid {count:N0} items") : UiText.Plural(count, $"Deleted {count:N0} item", $"Deleted {count:N0} items");
-        UndoText.Text = filesToRecycle > 0 ? UiText.Format($"{text}, {ScreenshotFilesText.Go(filesToRecycle)}.") : text;
+        CountDeleted();
         UndoNote.Visibility = Visibility.Visible;
         Announce(UndoText.Text);
         undoTimer.Stop();
         undoTimer.Start();
+    }
+
+    private void CountDeleted()
+    {
+        int count = List.PendingCount;
+        string text = List.OnlyHides ? UiText.Plural(count, $"Hid {count:N0} item", $"Hid {count:N0} items") : UiText.Plural(count, $"Deleted {count:N0} item", $"Deleted {count:N0} items");
+        UndoText.Text = filesToRecycle > 0 ? UiText.Format($"{text}, {ScreenshotFilesText.Go(filesToRecycle)}.") : text;
     }
 
     private void EndUndo()

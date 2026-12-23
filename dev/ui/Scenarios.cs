@@ -47,6 +47,7 @@ internal static class Scenarios
         ["deleting"] = DeletingAsync,
         ["clearing"] = ClearingAsync,
         ["pinning"] = PinningAsync,
+        ["menus"] = MenusAsync,
         ["pasting"] = PastingAsync,
         ["keys"] = KeysAsync,
         ["converting"] = ConvertingAsync,
@@ -243,8 +244,19 @@ internal static class Scenarios
         h.Check(Rows(list) == "3", $"after one more delete: {Rows(list)}");
         await h.ChangeTextAsync(edited.Id, "qrow 4 typed on");
         await h.SettleAsync(250);
-        h.Check(Rows(list) == "3 4 typed on", $"after its text was edited: {Rows(list)}");
+        h.Check(Rows(list) == "3 4 typed on" && h.Notes().Length == 0, $"after its text was edited: {Rows(list)}, '{h.Notes()}'");
+        await h.AddTextAsync("qrow 8");
+        await h.AddTextAsync("qrow 9");
+        await h.SettleAsync(250);
+        list.Select(list.Items.First(item => Name(item) == "qrow 9"));
+        h.Key(Delete);
+        h.Key(Delete);
+        await h.AddTextAsync("qrow 8");
+        await h.SettleAsync(250);
+        h.Check(Rows(list) == "3 8 4 typed on" && h.Notes() == "Deleted 1 item", $"after one of two was copied again: {Rows(list)}, '{h.Notes()}'");
         await UndoIsOverAsync(h);
+        await h.App.History.DeleteAsync([list.Items.First(item => Name(item) == "qrow 8").Id]);
+        await h.SettleAsync(250);
         h.Check(await StoredRowsAsync(h) == "3 4 typed on", $"stored after an edit: {await StoredRowsAsync(h)}");
         await DeletingInAnotherAppsTabAsync(h);
     }
@@ -406,6 +418,84 @@ internal static class Scenarios
         await h.AddTextAsync("copied while at the top");
         await h.SettleAsync(250);
         h.Check(Name(list.Selected) == "copied while at the top" && h.TopOf(list.Selected!) >= -2, $"a copy at the top: '{Name(list.Selected)}' selected at {h.TopOf(list.Selected!):0}");
+    }
+
+    /// <summary>A menu acts on the items it was opened for and does what it says, also when they moved, changed or went away meanwhile.</summary>
+    private static async Task MenusAsync(Harness h)
+    {
+        var list = await RowsAsync(h, 9);
+        var view = h.Panel.View;
+
+        await ChooseAsync("Delete", async item => await h.AddTextAsync(Name(item)!), "qrow 3");
+        h.Check(Rows(list) == "1 2 4 5 6 7 8 9", $"Delete for the copied-again 3: {Rows(list)}");
+        await ChooseAsync("Pin", item => h.App.History.SetPinnedAsync(item.Id, true), "qrow 4");
+        h.Check(Pinned() == "4", $"Pin for the 4 pinned meanwhile: {Pinned()}");
+        await ChooseAsync("Pin", async item => await h.AddTextAsync(Name(item)!), "qrow 5");
+        h.Check(Pinned() == "4 5", $"Pin for the copied-again 5: {Pinned()}");
+        list.Select(list.Items.First(item => Name(item) == "qrow 6"));
+        h.Key(MenuKey);
+        await h.SettleAsync(200);
+        await h.App.History.DeleteAsync([list.Selected!.Id]);
+        await h.SettleAsync(250);
+        h.Check(h.MenuText().Length == 0, "the menu of an item that is gone stays: " + h.MenuText());
+
+        await ChooseAsync("Copy tidy", async item => await h.AddTextAsync(Name(item)!), "qrow 7");
+        await CopiedAsync("qrow 7");
+        await ChooseAsync("Copy only", async item => await h.AddTextAsync(Name(item)!), "qrow 1", "qrow 2");
+        await CopiedAsync("qrow 2\r\nqrow 1");
+        await ChooseAsync("Unpin", async item => await h.AddTextAsync(Name(item)!), "qrow 4", "qrow 5");
+        h.Check(Pinned().Length == 0, $"Unpin for two: {Pinned()}");
+        await ChooseAsync("Delete", async item => await h.AddTextAsync(Name(item)!), "qrow 8", "qrow 9");
+        h.Check(!Rows(list).Contains('8') && !Rows(list).Contains('9') && Rows(list).Contains('7'), $"Delete for two: {Rows(list)}");
+
+        h.App.History.PictureReader = (_, _) => Task.FromResult("words in the picture");
+        await h.SeedPictureAsync();
+        await h.AddTextAsync("copied after the picture");
+        await h.SettleAsync(250);
+        var picture = list.Items.First(item => item.Kind == ClipKind.Image);
+        list.Select(picture);
+        await ChooseAsync("Copy text", item => h.App.History.MarkUsedAsync(item.Id));
+        await CopiedAsync("words in the picture");
+        list.Select(picture);
+        await ChooseAsync("View", item => h.App.History.MarkUsedAsync(item.Id));
+        h.Check(h.Panel.Viewer is { IsOpen: true } viewer && viewer.View.Item == picture, $"View shows '{Name(h.Panel.Viewer?.View.Item)}'");
+
+        string Pinned() => string.Join(' ', list.Items.Where(item => item.Entry.IsPinned && Name(item)!.StartsWith("qrow ", StringComparison.Ordinal)).Select(item => Name(item)![5..]).Order());
+
+        async Task ChooseAsync(string choice, Func<PanelItem, Task> meanwhile, params string[] names)
+        {
+            for (int i = 0; i < names.Length; i++)
+            {
+                var named = list.Items.First(item => Name(item) == names[i]);
+                if (i == 0)
+                {
+                    list.Select(named);
+                }
+                else
+                {
+                    list.Toggle(named);
+                }
+            }
+
+            await h.SettleAsync();
+            var first = list.Chosen[0];
+            h.Key(MenuKey);
+            await h.SettleAsync(200);
+            await meanwhile(first);
+            await h.SettleAsync(250);
+            h.Check(list.HasSeveralSelected || list.Selected != first, $"{choice}: '{Name(first)}' is still selected, so this shows nothing");
+            Harness.Click(Harness.InPopup(view.XamlRoot, choice));
+            view.ClosePopups();
+            await h.SettleAsync(250);
+        }
+
+        async Task CopiedAsync(string wanted)
+        {
+            await Harness.UntilAsync(() => Headless.Written is not null);
+            await h.OpenPanelAsync();
+            string? written = h.TakeWritten();
+            h.Check(written == wanted, $"copied '{Harness.Short(written)}' instead of '{Harness.Short(wanted)}'");
+        }
     }
 
     /// <summary>Enter right after typing pastes what the typed text finds, and several items go in one paste.</summary>
@@ -757,12 +847,35 @@ internal static class Scenarios
         await h.OpenPanelAsync();
         h.Key(Down, HotkeyModifiers.Shift);
         h.Check(list.Chosen.All(item => item.Kind == ClipKind.Image) && list.HasSeveralSelected, "two pictures are not selected");
-        _ = Harness.Call(h.Panel.View, "PasteTogetherAsync", false, true);
+        _ = Harness.Call(h.Panel.View, "PasteTogetherAsync", list.Chosen, false, true);
         h.App.PasteTarget = ForegroundContext.ForWindow(h.Panel.Handle);
         await Harness.UntilAsync(() => Headless.Written is not null);
         await h.SettleAsync(200);
         h.Check(Headless.KeysSent == 0 && h.Notes().StartsWith("On the clipboard now", StringComparison.Ordinal), $"two pictures, in another window by then: {Headless.KeysSent} keys, '{h.Notes()}'");
         h.TakeWritten();
+
+        // Nor is one very large item, which takes seconds to read, also not after the panel was closed.
+        string large = string.Concat(Enumerable.Repeat("a very large item ", 120_000));
+        await h.AddTextAsync(large);
+        await h.OpenPanelAsync();
+        foreach (var (how, arguments) in new[] { ("PasteAsync", new object?[] { list.Selected, false, true, null }), ("TransformAsync", [list.Selected, TextTransform.Trim, true]) })
+        {
+            _ = Harness.Call(h.Panel.View, how, arguments);
+            h.App.PasteTarget = ForegroundContext.ForWindow(h.Panel.Handle);
+            await Harness.UntilAsync(() => Headless.Written is not null);
+            await h.SettleAsync(200);
+            h.Check(Headless.KeysSent == 0 && h.TakeWritten()?.Length >= large.Length - 1 && h.Notes().StartsWith("On the clipboard now", StringComparison.Ordinal), $"{how} of a very large item, in another window by then: {Headless.KeysSent} keys, '{h.Notes()}'");
+            await h.OpenPanelAsync();
+            _ = Harness.Call(h.Panel.View, how, arguments);
+            h.Panel.CloseByUser();
+            await h.SettleAsync(400);
+            h.Check(h.TakeWritten() is null, $"{how} of a very large item goes on after the panel was closed");
+            await h.OpenPanelAsync();
+        }
+
+        h.Key(Enter);
+        await Harness.UntilAsync(() => Headless.KeysSent > 0);
+        h.Check(Headless.KeysSent > 0 && h.TakeWritten()?.Length >= large.Length - 1, "Enter does not paste a very large item");
         h.Set(s => s with { KeepPanelOpen = false });
         h.Panel.CloseByUser();
         await h.App.History.ClearAsync(includePinned: true);
@@ -914,7 +1027,7 @@ internal static class Scenarios
         long note = list.Selected!.Id;
         h.Key(F4);
         await h.SettleAsync(250);
-        h.Check(!h.Panel.IsOpen, "the panel stays when an item floats");
+        h.Check(!h.Panel.IsOpen && Headless.Foreground == Native.OtherWindow, $"when an item floats: the panel is {(h.Panel.IsOpen ? "open" : "closed")}, window {Headless.Foreground:x} has the keyboard");
         await h.App.History.DeleteAsync([note]);
         var floats = Harness.Member<List<Viewer.FloatWindow>>(h.App, "floats");
         await (Task)Harness.Call(floats[0], "CopyAsync")!;

@@ -167,7 +167,7 @@ public sealed partial class PanelView
 
             if (index is null && List.HasSeveralSelected)
             {
-                await PasteTogetherAsync(tidy: false, paste: true);
+                await PasteTogetherAsync(List.Chosen, tidy: false, paste: true);
             }
             else if ((onTop & HotkeyModifiers.Control) != 0 && item.Outside is null && item.Entry.HasRunHistory)
             {
@@ -184,13 +184,17 @@ public sealed partial class PanelView
         }
     }
 
-    private async Task PasteAsync(PanelItem item, bool plainText, bool paste = true, PasteTimeline? timeline = null) =>
-        Report(item.Outside is { } outside
-            ? await app.PasteAsync(outside, plainText, paste, timeline)
-            : await app.PasteAsync(item.Entry, plainText, paste, timeline), copied: !paste);
+    private async Task PasteAsync(PanelItem item, bool plainText, bool paste = true, PasteTimeline? timeline = null)
+    {
+        var asked = Place;
+        var put = item.Outside is { } outside
+            ? await app.ReadForPasteAsync(outside, plainText, timeline)
+            : await app.ReadForPasteAsync(item.Entry, plainText, timeline);
+        await PasteLateAsync(asked, paste, put);
+    }
 
     private Task CopyChosenAsync() => List.HasSeveralSelected
-        ? PasteTogetherAsync(tidy: false, paste: false)
+        ? PasteTogetherAsync(List.Chosen, tidy: false, paste: false)
         : PasteAsync(List.Selected!, plainText: false, paste: false);
 
     /// <summary>This opening of the panel, and the window its pastes go to.</summary>
@@ -218,10 +222,10 @@ public sealed partial class PanelView
     }
 
     /// <summary>In the order they were copied in. Pictures and files go in as files; among texts, only the texts do.</summary>
-    private async Task PasteTogetherAsync(bool tidy, bool paste)
+    private async Task PasteTogetherAsync(IReadOnlyList<PanelItem> chosen, bool tidy, bool paste)
     {
         var asked = Place;
-        var items = List.Chosen.Reverse().OrderBy(item => item.Entry.LastUsedUtc).ToList();
+        var items = chosen.Reverse().OrderBy(item => item.Entry.LastUsedUtc).ToList();
         if (!tidy && items.All(item => item.Kind is ClipKind.Image or ClipKind.Files))
         {
             var files = new List<string>();
@@ -269,7 +273,7 @@ public sealed partial class PanelView
     {
         if (List.HasSeveralSelected)
         {
-            await PasteTogetherAsync(tidy: true, paste);
+            await PasteTogetherAsync(List.Chosen, tidy: true, paste);
         }
         else if (List.Selected is { Kind: ClipKind.Image } picture)
         {
@@ -287,6 +291,7 @@ public sealed partial class PanelView
 
     private async Task TransformAsync(PanelItem item, TextTransform transform, bool paste)
     {
+        var asked = Place;
         if (await TextOfAsync(item) is not { Length: > 0 } text)
         {
             Notify(UiText.Translate("This item has no text to paste."));
@@ -297,7 +302,7 @@ public sealed partial class PanelView
         }
         else
         {
-            Report(await app.PasteTextAsync(result, text, paste), copied: !paste);
+            await PasteLateAsync(asked, paste, now => app.PasteTextAsync(result, text, now));
         }
     }
 
@@ -364,9 +369,10 @@ public sealed partial class PanelView
 
     private void PinChosen() => TogglePin([.. List.Chosen]);
 
-    internal void TogglePin(params IReadOnlyList<PanelItem> items)
+    internal void TogglePin(params IReadOnlyList<PanelItem> items) => SetPinned(items, items.Any(item => !item.Entry.IsPinned));
+
+    private void SetPinned(IReadOnlyList<PanelItem> items, bool pin)
     {
-        bool pin = items.Any(item => !item.Entry.IsPinned);
         foreach (var item in items.Where(item => item.Entry.IsPinned != pin))
         {
             _ = item.Outside is { } outside ? app.KeepAsync(outside, pin: true) : app.History.SetPinnedAsync(item.Id, pin);
@@ -559,7 +565,15 @@ public sealed partial class PanelView
             new FloatRect(workArea.Left, workArea.Top, workArea.Width, workArea.Height),
             scale,
             new FloatRect(position.X, position.Y, size.Width, size.Height));
-        window.PutAwayAfterLaunch();
+        if (window.StaysOpen)
+        {
+            window.PutAwayAfterLaunch();
+        }
+        else
+        {
+            // Nothing takes the keys from here: they go back to the app.
+            window.CloseByUser();
+        }
     }
 
     private async Task<FloatPicture?> FloatPictureOfAsync(PanelItem item)

@@ -50,17 +50,18 @@ public sealed partial class PanelView
     {
         var items = List.Chosen;
         bool allPinned = items.All(item => item.Entry.IsPinned);
-        Add(menu, UiText.Translate("Paste"), "\uE77F", () => _ = PasteTogetherAsync(tidy: false, paste: true), Keys(PanelShortcuts.Paste));
-        Add(menu, UiText.Translate("Tidy"), TidyGlyph, () => TidyChosen(paste: true), Keys(PanelShortcuts.Tidy));
-        Add(menu, UiText.Translate("Copy only"), "\uE8C8", () => _ = CopyChosenAsync(), Keys(PanelShortcuts.CopyOnly));
-        Add(menu, UiText.Translate("Copy tidy"), "\uE8C8", () => TidyChosen(paste: false), Keys(PanelShortcuts.CopyTidy));
+        Add(menu, UiText.Translate("Paste"), "\uE77F", () => _ = PasteTogetherAsync(items, tidy: false, paste: true), Keys(PanelShortcuts.Paste));
+        Add(menu, UiText.Translate("Tidy"), TidyGlyph, () => _ = PasteTogetherAsync(items, tidy: true, paste: true), Keys(PanelShortcuts.Tidy));
+        Add(menu, UiText.Translate("Copy only"), "\uE8C8", () => _ = PasteTogetherAsync(items, tidy: false, paste: false), Keys(PanelShortcuts.CopyOnly));
+        Add(menu, UiText.Translate("Copy tidy"), "\uE8C8", () => _ = PasteTogetherAsync(items, tidy: true, paste: false), Keys(PanelShortcuts.CopyTidy));
         menu.Add(new MenuFlyoutSeparator());
-        Add(menu, allPinned ? UiText.Translate("Unpin") : UiText.Translate("Pin"), allPinned ? "\uE77A" : PinGlyph, PinChosen, Keys(PanelShortcuts.Pin));
+        Add(menu, allPinned ? UiText.Translate("Unpin") : UiText.Translate("Pin"), allPinned ? "\uE77A" : PinGlyph, () => SetPinned(items, !allPinned), Keys(PanelShortcuts.Pin));
         menu.Add(GroupsOf(items));
         menu.Add(new MenuFlyoutSeparator());
-        Add(menu, DeleteName([.. items]), DeleteGlyph([.. items]), DeleteChosen, Keys(PanelShortcuts.Delete));
+        Add(menu, DeleteName([.. items]), DeleteGlyph([.. items]), () => _ = DeleteAsync(items), Keys(PanelShortcuts.Delete));
     }
 
+    /// <summary>All of it acts on the item itself: another one may be selected by the time the user has chosen.</summary>
     private void FillFor(IList<MenuFlyoutItemBase> menu, PanelItem item)
     {
         var file = item.Outside as OpenedFile;
@@ -86,24 +87,24 @@ public sealed partial class PanelView
         }
         else if (item.Kind == ClipKind.Image)
         {
-            Add(menu, UiText.Translate("Paste text"), TextGlyph, () => TidyChosen(paste: true), Keys(PanelShortcuts.Tidy));
+            Add(menu, UiText.Translate("Paste text"), TextGlyph, () => _ = PasteTextOfPictureAsync(item, tidy: true, paste: true), Keys(PanelShortcuts.Tidy));
         }
 
         Add(menu, UiText.Translate("Copy only"), "\uE8C8", () => _ = PasteAsync(item, plainText: false, paste: false), Keys(PanelShortcuts.CopyOnly));
         if (item.IsText)
         {
-            Add(menu, UiText.Translate("Copy tidy"), "\uE8C8", () => TidyChosen(paste: false), Keys(PanelShortcuts.CopyTidy));
+            Add(menu, UiText.Translate("Copy tidy"), "\uE8C8", () => _ = TransformAsync(item, TextTransform.Tidy, paste: false), Keys(PanelShortcuts.CopyTidy));
         }
         else if (item.Kind == ClipKind.Image)
         {
-            Add(menu, UiText.Translate("Copy text"), TextGlyph, () => TidyChosen(paste: false), Keys(PanelShortcuts.CopyTidy));
+            Add(menu, UiText.Translate("Copy text"), TextGlyph, () => _ = PasteTextOfPictureAsync(item, tidy: true, paste: false), Keys(PanelShortcuts.CopyTidy));
             Add(menu, UiText.Translate("Copy text as read"), TextGlyph, () => _ = PasteTextOfPictureAsync(item, tidy: false, paste: false));
         }
 
         menu.Add(new MenuFlyoutSeparator());
         if (CanView(item))
         {
-            Add(menu, UiText.Translate("View"), "\uE7B3", ViewSelected, Keys(PanelShortcuts.View));
+            Add(menu, UiText.Translate("View"), "\uE7B3", () => window.OpenViewer(item, edit: false), Keys(PanelShortcuts.View));
         }
 
         if (Core.Editing.ClipEdits.CanEdit(item.Entry))
@@ -113,7 +114,8 @@ public sealed partial class PanelView
 
         Add(menu, UiText.Translate("Float on screen"), "\uE8A7", () => _ = FloatAsync(item), Keys(PanelShortcuts.Float));
         Add(menu, UiText.Translate("Title…"), "\uE8AC", () => AskForTitle(item), Keys(PanelShortcuts.Title));
-        Add(menu, item.Entry.IsPinned ? UiText.Translate("Unpin") : UiText.Translate("Pin"), item.Entry.IsPinned ? "\uE77A" : PinGlyph, PinChosen, Keys(PanelShortcuts.Pin));
+        bool pinned = item.Entry.IsPinned;
+        Add(menu, pinned ? UiText.Translate("Unpin") : UiText.Translate("Pin"), pinned ? "\uE77A" : PinGlyph, () => SetPinned([item], !pinned), Keys(PanelShortcuts.Pin));
         menu.Add(GroupsOf([item]));
         AddOpeners(menu, item);
         menu.Add(new MenuFlyoutSeparator());
@@ -122,7 +124,7 @@ public sealed partial class PanelView
             Add(menu, UiText.Format($"Remove from {open.Name}"), "\uE738", () => _ = SetInGroupAsync([item], open, member: false));
         }
 
-        Add(menu, DeleteName(item), DeleteGlyph(item), DeleteChosen, Keys(PanelShortcuts.Delete));
+        Add(menu, DeleteName(item), DeleteGlyph(item), () => _ = DeleteAsync([item]), Keys(PanelShortcuts.Delete));
         Add(menu, UiText.Translate("Forget forever…"), "\uE733", () => AskToForget(item));
     }
 
