@@ -22,7 +22,7 @@ public static class CliExitCodes
         {
             CliErrorCodes.NotFound or CliErrorCodes.Timeout => NothingFound,
             CliErrorCodes.BadRequest => Usage,
-            CliErrorCodes.Unavailable => Unavailable,
+            CliErrorCodes.Unavailable or CliErrorCodes.Paused => Unavailable,
             _ => Error,
         };
     }
@@ -50,6 +50,8 @@ public static class CliOutput
                 return RenderStatus(status);
             case CliCommands.Prompts:
                 return RenderPrompts(response.Prompts ?? [], now);
+            case CliCommands.Groups:
+                return string.Concat((response.Groups ?? []).Select(group => $"{group.Id,7}  {Number(group.Items) + (group.Items == 1 ? " item" : " items"),-12} {group.Name}\n"));
             case CliCommands.Prompt:
                 // The prompt verbatim, like get: bclip prompt 12 > file reproduces it exactly.
                 return response.Content?.Text ?? string.Empty;
@@ -58,6 +60,29 @@ public static class CliOutput
                 return string.IsNullOrEmpty(response.Message) ? string.Empty : response.Message + "\n";
         }
     }
+
+    /// <summary>What a list says about itself; null when its output says it all. Not part of the output, which scripts read line by line.</summary>
+    public static string? Remark(string command, CliResponse response) =>
+        command is CliCommands.List or CliCommands.Search or CliCommands.Grep or CliCommands.Prompts or CliCommands.Groups ? response.Message : null;
+
+    /// <summary>Where a page is in all the results, and how to get the next one: else an assistant takes the first page for everything.</summary>
+    /// <param name="total">Null while it is not known.</param>
+    public static string Place(string thing, int offset, int count, int? total, bool more)
+    {
+        if (count == 0)
+        {
+            return $"No {thing}s{(total > 0 ? $" after the first {Number(total.Value)}" : string.Empty)}.";
+        }
+
+        string rest = more ? $"; the next ones: --offset {offset + count}" : ", no more.";
+        return offset == 0 && !more
+            ? $"{Number(count)} {thing}{(count == 1 ? string.Empty : "s")}{rest}"
+            : char.ToUpperInvariant(thing[0]) + thing[1..]
+                + (count == 1 ? $" {Number(offset + 1)}" : $"s {Number(offset + 1)} to {Number(offset + count)}")
+                + (total is { } all ? $" of {Number(all)}" : string.Empty) + rest;
+    }
+
+    private static string Number(long number) => number.ToString("N0", CultureInfo.InvariantCulture);
 
     /// <summary>The kind of a text that is nothing but paths reads "path", which tells why it is among the files.</summary>
     private static string RenderTable(IReadOnlyList<CliItem> items, DateTimeOffset now, bool showSizes = false)
@@ -71,7 +96,7 @@ public static class CliOutput
             var source = item.Source ?? string.Empty;
             var kind = item.Paths is > 0 ? "path" : item.Kind;
             var size = showSizes ? string.Create(CultureInfo.InvariantCulture, $"{FormatBytes(item.SizeBytes),9} ") : string.Empty;
-            builder.Append(CultureInfo.InvariantCulture, $"{id,7}  {kind,-9} {size}{Cut(age, 14),-14} {Cut(source, 18),-18} {OneLine(item.Preview, PreviewWidth - size.Length)}").Append('\n');
+            builder.Append(CultureInfo.InvariantCulture, $"{id,7}  {kind,-9} {size}{Cut(age, 14),-14} {Cut(source, 18),-18} {OneLine(item.Title is { } title ? $"[{title}] {item.Preview.TrimStart()}" : item.Preview, PreviewWidth - size.Length)}").Append('\n');
             if (item.Text is { } text)
             {
                 builder.Append(Indent(text)).Append('\n');
@@ -114,7 +139,7 @@ public static class CliOutput
         {
             foreach (var match in item.Matches ?? [])
             {
-                builder.Append(CultureInfo.InvariantCulture, $"{item.Id}:{match.Line}: {match.Text}").Append('\n');
+                builder.Append(CultureInfo.InvariantCulture, $"{item.Id}:{(match.Title == true ? "title" : match.Line.ToString(CultureInfo.InvariantCulture))}: {match.Text}").Append('\n');
             }
         }
 

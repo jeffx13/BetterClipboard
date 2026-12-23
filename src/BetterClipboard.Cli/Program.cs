@@ -25,9 +25,10 @@ internal static class Program
         // Scripts read the output, so it is English whatever the language of Windows.
         UiText.Language = UiText.EnglishTag;
         (stdout, stderr) = ConsoleText.CreateWriters();
+        var invocation = CliArguments.Parse(args, DateTimeOffset.Now);
         try
         {
-            return await RunAsync(CliArguments.Parse(args, DateTimeOffset.Now)).ConfigureAwait(false);
+            return await RunAsync(invocation).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -35,7 +36,7 @@ internal static class Program
         }
         catch (Exception ex)
         {
-            return await FailAsync(CliExitCodes.Error, ex.Message).ConfigureAwait(false);
+            return await FailAsync(invocation, CliResponse.Fail(CliErrorCodes.Internal, ex.Message)).ConfigureAwait(false);
         }
         finally
         {
@@ -48,7 +49,7 @@ internal static class Program
     {
         if (invocation.Error is { } error)
         {
-            return await FailAsync(CliExitCodes.Usage, error).ConfigureAwait(false);
+            return await FailAsync(invocation, CliResponse.Fail(CliErrorCodes.BadRequest, error)).ConfigureAwait(false);
         }
 
         if (invocation.ShowHelp || invocation.ShowVersion)
@@ -69,7 +70,7 @@ internal static class Program
         {
             if (!Console.IsInputRedirected)
             {
-                return await FailAsync(CliExitCodes.Usage, "put needs text: pass it as an argument or pipe it in (echo hello | bclip put).").ConfigureAwait(false);
+                return await FailAsync(invocation, CliResponse.Fail(CliErrorCodes.BadRequest, "put needs text: pass it as an argument or pipe it in (echo hello | bclip put).")).ConfigureAwait(false);
             }
 
             request = request with { Text = ConsoleText.TrimOneTrailingNewline(await ConsoleText.ReadStdinAsync().ConfigureAwait(false)) };
@@ -80,7 +81,7 @@ internal static class Program
             var (password, problem) = await ReadPasswordAsync(invocation.PasswordFromStdin, confirm: request.Command == CliCommands.Export).ConfigureAwait(false);
             if (problem is not null)
             {
-                return await FailAsync(CliExitCodes.Usage, problem).ConfigureAwait(false);
+                return await FailAsync(invocation, CliResponse.Fail(CliErrorCodes.BadRequest, problem)).ConfigureAwait(false);
             }
 
             request = request with { Path = Path.GetFullPath(request.Path!), Password = password };
@@ -96,10 +97,12 @@ internal static class Program
         return await EmitAsync(invocation, await SendAsync(request, cancel.Token).ConfigureAwait(false), cancel.Token).ConfigureAwait(false);
     }
 
-    private static async Task<int> FailAsync(int exitCode, string message)
+    private static async Task<int> FailAsync(CliInvocation invocation, CliResponse response)
     {
-        await stderr.WriteLineAsync($"bclip: {message}").ConfigureAwait(false);
-        return exitCode;
+        await (invocation.Json
+            ? stdout.WriteLineAsync(CliJson.Serialize(response, indented: true))
+            : stderr.WriteLineAsync($"bclip: {response.Error}")).ConfigureAwait(false);
+        return CliExitCodes.For(response);
     }
 
     private static CliResponse Unavailable(string message) => CliResponse.Fail(CliErrorCodes.Unavailable, message);
@@ -172,16 +175,17 @@ internal static class Program
             {
                 return await CliClient.SendAsync(pipeName, request, QuickConnect, cancellationToken).ConfigureAwait(false);
             }
-            catch (TimeoutException) when (!IsRunning(paths.InstanceName) && TryStartApp())
+            catch (TimeoutException) when (IsRunning(paths.InstanceName) ? IsSwitchedOn(paths) : TryStartApp())
             {
+                // Just starting, perhaps for another bclip, or busy with several.
                 return await CliClient.SendAsync(pipeName, request, StartupConnect, cancellationToken).ConfigureAwait(false);
             }
         }
         catch (TimeoutException)
         {
-            return Unavailable(IsRunning(paths.InstanceName)
-                ? "BetterClipboard is running but does not accept bclip. Turn it on in Settings › Privacy."
-                : "BetterClipboard is not running and could not be started. Start it, then try again.");
+            return Unavailable(!IsRunning(paths.InstanceName) ? "BetterClipboard is not running and could not be started. Start it, then try again."
+                : IsSwitchedOn(paths) ? "BetterClipboard is running but does not answer. If Settings › Privacy does not say why, start it again."
+                : "BetterClipboard is running but does not accept bclip. Turn it on in Settings › Privacy.");
         }
         catch (CliPipeOwnerException ex)
         {
@@ -196,6 +200,8 @@ internal static class Program
     private static async Task<int> EmitAsync(CliInvocation invocation, CliResponse response, CancellationToken cancellationToken)
     {
         var command = invocation.Request!.Command;
+        string? remark = CliOutput.Remark(command, response);
+        bool showSizes = invocation.Request.Sort == "size";
         if (response.Ok && invocation.OutputFile is { } file)
         {
             if (command == CliCommands.Wait && response.Item is { Kind: "image" } image)
@@ -208,12 +214,12 @@ internal static class Program
             {
                 var bytes = response.Content?.DataBase64 is { } base64
                     ? Convert.FromBase64String(base64)
-                    : Encoding.UTF8.GetBytes(CliOutput.Render(command, response, DateTimeOffset.Now));
+                    : Encoding.UTF8.GetBytes(CliOutput.Render(command, response, DateTimeOffset.Now, showSizes));
                 await File.WriteAllBytesAsync(file, bytes, cancellationToken).ConfigureAwait(false);
                 response = response with
                 {
                     Content = response.Content is null ? null : response.Content with { DataBase64 = null },
-                    Message = $"Saved {bytes.Length} bytes to {Path.GetFullPath(file)}.",
+                    Message = $"Saved {bytes.Length} bytes to {Path.GetFullPath(file)}. {remark}".TrimEnd(),
                 };
                 if (!invocation.Json)
                 {
@@ -223,29 +229,35 @@ internal static class Program
             }
         }
 
+        if (!response.Ok)
+        {
+            return await FailAsync(invocation, response).ConfigureAwait(false);
+        }
+
         // Never a picture's bytes in a terminal or in what an AI agent reads.
         if (response.Content is { DataBase64: not null } picture)
         {
-            response = response with { Content = picture with { DataBase64 = null } };
-            await FailAsync(CliExitCodes.Usage, $"item {response.Item?.Id} is an image. Save it with -o FILE.png").ConfigureAwait(false);
+            string how = $"item {response.Item?.Id} is an image. Save it with -o FILE.png";
             if (!invocation.Json)
             {
-                return CliExitCodes.Usage;
+                return await FailAsync(invocation, CliResponse.Fail(CliErrorCodes.BadRequest, how)).ConfigureAwait(false);
             }
+
+            response = response with { Content = picture with { DataBase64 = null }, Message = how };
+        }
+        else if (command == CliCommands.Wait && response.Item is { Kind: "image" } waited)
+        {
+            remark = $"item {waited.Id} is an image. Save it with: bclip get {waited.Id} -o FILE.png";
+            response = response with { Message = remark };
         }
 
         if (invocation.Json)
         {
             await stdout.WriteLineAsync(CliJson.Serialize(response, indented: true)).ConfigureAwait(false);
-            return CliExitCodes.For(response);
+            return CliExitCodes.Ok;
         }
 
-        if (!response.Ok)
-        {
-            return await FailAsync(CliExitCodes.For(response), response.Error ?? "failed.").ConfigureAwait(false);
-        }
-
-        var text = CliOutput.Render(command, response, DateTimeOffset.Now, showSizes: invocation.Request.Sort == "size");
+        var text = CliOutput.Render(command, response, DateTimeOffset.Now, showSizes);
         await stdout.WriteAsync(text).ConfigureAwait(false);
 
         // Content is printed exactly as it is; only a terminal gets a line end after it.
@@ -254,13 +266,17 @@ internal static class Program
             await stdout.WriteLineAsync().ConfigureAwait(false);
         }
 
-        if (command == CliCommands.Wait && response.Item is { Kind: "image" } waited)
+        // Not into the display of a program that the output is piped to.
+        if (remark is not null && (!Console.IsOutputRedirected || Console.IsErrorRedirected))
         {
-            await FailAsync(CliExitCodes.Ok, $"item {waited.Id} is an image. Save it with: bclip get {waited.Id} -o FILE.png").ConfigureAwait(false);
+            await stdout.FlushAsync().ConfigureAwait(false);
+            await stderr.WriteLineAsync($"bclip: {remark}").ConfigureAwait(false);
         }
 
         return CliExitCodes.Ok;
     }
+
+    private static bool IsSwitchedOn(AppPaths paths) => SettingsStore.TryReadSnapshot(paths.SettingsPath) is { EnableCommandLine: true };
 
     private static bool IsRunning(string instanceName)
     {

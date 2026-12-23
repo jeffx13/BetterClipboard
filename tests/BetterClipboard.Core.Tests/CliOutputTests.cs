@@ -61,6 +61,31 @@ public sealed class CliOutputTests
     }
 
     [Fact]
+    public void Table_ShowsTitles_AndGroups()
+    {
+        var items = new[] { new CliItem { Id = 7, Kind = "text", Title = "Invoice March", Preview = "\n  Dear Sir\nor Madam", LastUsed = Now } };
+        Assert.EndsWith(" [Invoice March] Dear Sir ↵\n", CliOutput.Render(CliCommands.List, new CliResponse { Ok = true, Items = items }, Now), StringComparison.Ordinal);
+
+        var grep = new CliResponse { Ok = true, Items = [new CliItem { Id = 7, Matches = [new CliMatch(0, "Invoice March", Title: true), new CliMatch(2, "an invoice")] }] };
+        Assert.Equal("7:title: Invoice March\n7:2: an invoice\n", CliOutput.Render(CliCommands.Grep, grep, Now));
+
+        var groups = new CliResponse { Ok = true, Groups = [new CliGroup(1, "Work", 1200), new CliGroup(12, "To read", 1)] };
+        Assert.Equal("      1  1,200 items  Work\n     12  1 item       To read\n", CliOutput.Render(CliCommands.Groups, groups, Now));
+    }
+
+    [Theory]
+    [InlineData(0, 0, 0, false, "No items.")]
+    [InlineData(40, 0, 30, false, "No items after the first 30.")]
+    [InlineData(0, 1, 1, false, "1 item, no more.")]
+    [InlineData(0, 3, 3, false, "3 items, no more.")]
+    [InlineData(0, 20, 1234, true, "Items 1 to 20 of 1,234; the next ones: --offset 20")]
+    [InlineData(20, 1, 1234, true, "Item 21 of 1,234; the next ones: --offset 21")]
+    [InlineData(1220, 14, 1234, false, "Items 1,221 to 1,234 of 1,234, no more.")]
+    [InlineData(0, 20, null, true, "Items 1 to 20; the next ones: --offset 20")]
+    public void Place_SaysWhetherMoreFollow(int offset, int count, int? total, bool more, string expected) =>
+        Assert.Equal(expected, CliOutput.Place("item", offset, count, total, more));
+
+    [Fact]
     public void Status_ShowsTheBudget()
     {
         var budget = new CliBudget
@@ -101,6 +126,7 @@ public sealed class CliOutputTests
         Assert.Equal(CliExitCodes.Usage, CliExitCodes.For(CliResponse.Fail(CliErrorCodes.BadRequest, "bad")));
         Assert.Equal(CliExitCodes.Error, CliExitCodes.For(CliResponse.Fail(CliErrorCodes.ClipboardBusy, "busy")));
         Assert.Equal(CliExitCodes.Unavailable, CliExitCodes.For(CliResponse.Fail(CliErrorCodes.Unavailable, "off")));
+        Assert.Equal(CliExitCodes.Unavailable, CliExitCodes.For(CliResponse.Fail(CliErrorCodes.Paused, "paused")));
         Assert.Equal("1.5 KB", CliOutput.FormatBytes(1536));
     }
 }

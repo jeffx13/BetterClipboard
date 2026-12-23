@@ -80,11 +80,11 @@ public sealed partial class ClipHistoryService : IAsyncDisposable
 
             if (stored.IsNew)
             {
-                RaiseAdded(stored.Entry);
+                RaiseAdded(stored.Entry, capture);
             }
             else if (stored.Changed)
             {
-                Raise(ClipChangeKind.Updated, stored.Entry);
+                Raise(ClipChangeKind.Updated, stored.Entry, capture: capture);
             }
 
             return stored.Entry;
@@ -156,9 +156,12 @@ public sealed partial class ClipHistoryService : IAsyncDisposable
     public Task<IReadOnlyList<ClipEntry>> QueryAsync(ClipQuery query, CancellationToken cancellationToken = default) =>
         Task.Run(() => store.Query(query, cancellationToken), cancellationToken);
 
+    public Task<int> CountAsync(ClipQuery query, CancellationToken cancellationToken = default) =>
+        Task.Run(() => store.Count(query, cancellationToken), cancellationToken);
+
     public Task<ClipEntry?> GetEntryAsync(long id) => Task.Run(() => store.GetEntry(id));
 
-    public Task<IReadOnlyList<(long Id, string Text)>> GetSearchTextsAsync(ClipQuery query) => Task.Run(() => store.GetSearchTexts(query));
+    public Task<IReadOnlyList<(long Id, string? Title, string Text)>> GetSearchTextsAsync(ClipQuery query) => Task.Run(() => store.GetSearchTexts(query));
 
     public Task<IReadOnlyList<ClipFormatData>> GetFormatsAsync(long id) => Task.Run(() => store.GetFormats(id));
 
@@ -342,9 +345,9 @@ public sealed partial class ClipHistoryService : IAsyncDisposable
     }
 
     /// <summary>Tells about a new entry, and applies the limits now that there is one more.</summary>
-    private void RaiseAdded(ClipEntry entry)
+    private void RaiseAdded(ClipEntry entry, ClipCapture? capture = null)
     {
-        Raise(ClipChangeKind.Added, entry);
+        Raise(ClipChangeKind.Added, entry, capture: capture);
         if (ApplyLimits() > 0)
         {
             Raise(ClipChangeKind.Reset);
@@ -359,7 +362,8 @@ public sealed partial class ClipHistoryService : IAsyncDisposable
         }
     }
 
-    private void Raise(ClipChangeKind kind, ClipEntry? entry = null, long? id = null) => Notify(() => Changed?.Invoke(this, new ClipChangedEventArgs(kind, entry, id)));
+    private void Raise(ClipChangeKind kind, ClipEntry? entry = null, long? id = null, ClipCapture? capture = null) =>
+        Notify(() => Changed?.Invoke(this, new ClipChangedEventArgs(kind, entry, id, capture)));
 
     private void RaiseGroupsChanged() => Notify(() => GroupsChanged?.Invoke(this, EventArgs.Empty));
 

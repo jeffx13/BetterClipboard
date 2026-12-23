@@ -40,6 +40,9 @@ public sealed partial class ClipHistoryService
     public Task<IReadOnlyList<PromptSummary>> QueryPromptsAsync(PromptQuery query, bool includeText = false, CancellationToken cancellationToken = default) =>
         Task.Run(() => store.QueryPrompts(query, includeText, cancellationToken), cancellationToken);
 
+    public Task<int> CountPromptsAsync(PromptQuery query, CancellationToken cancellationToken = default) =>
+        Task.Run(() => store.CountPrompts(query, cancellationToken), cancellationToken);
+
     public Task<PromptSummary?> GetPromptAsync(long id) => Task.Run(() => store.GetPrompt(id));
 
     /// <param name="agent">Null for both.</param>

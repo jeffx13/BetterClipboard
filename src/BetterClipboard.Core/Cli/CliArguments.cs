@@ -37,6 +37,9 @@ public static class CliArguments
         ["pin"] = CliCommands.Pin, ["unpin"] = CliCommands.Unpin,
         ["delete"] = CliCommands.Delete, ["rm"] = CliCommands.Delete, ["del"] = CliCommands.Delete,
         ["forget"] = CliCommands.Forget,
+        ["title"] = CliCommands.Title, ["name"] = CliCommands.Title,
+        ["groups"] = CliCommands.Groups,
+        ["group"] = CliCommands.Group, ["ungroup"] = CliCommands.Ungroup,
         ["wait"] = CliCommands.Wait, ["watch"] = CliCommands.Wait,
         ["status"] = CliCommands.Status, ["stats"] = CliCommands.Status,
         ["prompts"] = CliCommands.Prompts,
@@ -45,13 +48,41 @@ public static class CliArguments
         ["import"] = CliCommands.Import,
     };
 
-    private static readonly HashSet<string> ValueOptions = new(StringComparer.Ordinal)
+    /// <summary>
+    /// What each command knows, besides --json. Any other option is refused: "delete -r 1 -f links" would delete something else
+    /// than meant.
+    /// </summary>
+    private static readonly Dictionary<string, string[]> Options = new(StringComparer.Ordinal)
     {
-        "-n", "--limit", "--offset", "-f", "--filter", "-s", "--since", "-r", "--recent", "--format", "-o", "--out", "-t", "--timeout",
-        "-a", "--agent", "--sort",
+        [CliCommands.List] = ["--limit", "--offset", "--sort", "--filter", "--group", "--since", "--full", "--out"],
+        [CliCommands.Search] = ["--limit", "--offset", "--sort", "--filter", "--group", "--since", "--full", "--out"],
+        [CliCommands.Grep] = ["--ignore-case", "--limit", "--offset", "--filter", "--group", "--since", "--full", "--out"],
+        [CliCommands.Get] = ["--recent", "--format", "--out"],
+        [CliCommands.Copy] = ["--recent", "--plain"],
+        [CliCommands.Put] = [],
+        [CliCommands.Pin] = ["--recent"],
+        [CliCommands.Unpin] = ["--recent"],
+        [CliCommands.Delete] = ["--recent"],
+        [CliCommands.Forget] = ["--recent"],
+        [CliCommands.Title] = ["--recent", "--remove"],
+        [CliCommands.Groups] = ["--out"],
+        [CliCommands.Group] = ["--recent"],
+        [CliCommands.Ungroup] = ["--recent"],
+        [CliCommands.Wait] = ["--timeout", "--out"],
+        [CliCommands.Status] = ["--out"],
+        [CliCommands.Prompts] = ["--agent", "--limit", "--offset", "--since", "--all", "--full", "--out"],
+        [CliCommands.Prompt] = ["--out"],
+        [CliCommands.Export] = ["--password-stdin"],
+        [CliCommands.Import] = ["--password-stdin"],
     };
 
-    public static CliInvocation Parse(IReadOnlyList<string> args, DateTimeOffset now)
+    private static readonly HashSet<string> Switches = ["--ignore-case", "--full", "--plain", "--all", "--remove", "--password-stdin", "--json"];
+
+    public static CliInvocation Parse(IReadOnlyList<string> args, DateTimeOffset now) =>
+        // Looked up on its own, because a mistake before it is answered as JSON, too.
+        ParseCommand(args, now) with { Json = args.TakeWhile(arg => arg != "--").Contains("--json") };
+
+    private static CliInvocation ParseCommand(IReadOnlyList<string> args, DateTimeOffset now)
     {
         if (args.Count == 0)
         {
@@ -101,16 +132,6 @@ public static class CliArguments
                 value = arg[(equals + 1)..];
             }
 
-            if (ValueOptions.Contains(name) && value is null)
-            {
-                if (i + 1 >= args.Count)
-                {
-                    return Fail($"Option {name} needs a value.");
-                }
-
-                value = args[++i];
-            }
-
             if (name is "-h" or "--help")
             {
                 return new CliInvocation { ShowHelp = true, HelpTopic = command };
@@ -121,12 +142,29 @@ public static class CliArguments
                 return Fail("A password is never taken from an argument (it would stay in your shell's history and in the process list). Use --password-stdin, or type it at the prompt.");
             }
 
-            if (!ValueOptions.Contains(name) && name is not ("-i" or "--ignore-case" or "--full" or "--plain" or "--json" or "--all" or "--password-stdin"))
+            string option = Canonical(name);
+            if (option != "--json" && !Options[command].Contains(option))
             {
-                return Fail($"Unknown option '{name}' for {command}. Run 'bclip help {command}'.");
+                return Fail($"{command} has no option {name}, only {string.Join(", ", Options[command].Append("--json"))} (see: bclip help {command})."
+                    + (command is CliCommands.Search or CliCommands.Grep or CliCommands.Put or CliCommands.Title or CliCommands.Prompts ? " Put -- before a text that begins with '-'." : string.Empty));
             }
 
-            options[Canonical(name)] = value;
+            if (Switches.Contains(option) && value is not null)
+            {
+                return Fail($"Option {name} takes no value.");
+            }
+
+            if (!Switches.Contains(option) && value is null)
+            {
+                if (i + 1 >= args.Count)
+                {
+                    return Fail($"Option {name} needs a value.");
+                }
+
+                value = args[++i];
+            }
+
+            options[option] = value;
         }
 
         return Build(command, positional, options, now);
@@ -137,8 +175,11 @@ public static class CliArguments
     private static string HelpBody(string? topic) => topic switch
     {
         CliCommands.List => $$"""
-            bclip list [-n N] [--offset N] [-f FILTER] [-s SINCE] [--sort recent|size] [--full] [--json]
-              Recent items, newest first: id (* = pinned, + = in a group), kind, age, source app, first line.
+            bclip list [-n N] [--offset N] [-f FILTER] [-g GROUP] [-s SINCE] [--sort recent|size] [--full] [-o FILE] [--json]
+              Recent items, newest first: id (* = pinned, + = in a group), kind, age, source app, [title] first line.
+              A last line on standard error says how many there are and how to get the next ones; in JSON that is
+              "total" and "more".
+              -g shows only what is in that group (bclip groups lists them). JSON "groupNames": an item's groups.
               --sort size lists the largest items first, with their sizes: where to start when the history size
               budget fills up (bclip status shows how full it is). Pinned items (*) and items in groups (+; JSON
               "groups": N) do not count toward the budget, so deleting them frees no room in it.
@@ -160,9 +201,10 @@ public static class CliArguments
               "codex"); every prompt you sent is in the prompt archive instead: bclip prompts.
             """,
         CliCommands.Search => """
-            bclip search <words...> [-n N] [-f FILTER] [-s SINCE] [--sort recent|size] [--full] [--json]
-              Items whose text contains every word (case-insensitive substring, any language).
+            bclip search <words...> [-n N] [--offset N] [-f FILTER] [-g GROUP] [-s SINCE] [--sort recent|size] [--full] [-o FILE] [--json]
+              Items whose text or title contains every word (case-insensitive substring, any language).
               Exit code 1 when nothing matches. --sort size: the largest matches first.
+              Says how many match and whether more follow, like bclip list.
             """,
         CliCommands.Copy => """
             bclip copy [ID | -r N] [--plain]
@@ -185,8 +227,22 @@ public static class CliArguments
               Line endings and surrounding spaces don't matter; everything else must match.
               Undo it in Settings › Privacy › Forgotten forever (bclip cannot allow it again).
             """,
+        CliCommands.Title => """
+            bclip title <ID | -r N> <WORDS...>    bclip title <ID | -r N> --remove
+              Gives an item a title, or takes it away. Titles show in lists as [title]; search and grep find them.
+            """,
+        CliCommands.Groups => """
+            bclip groups [-o FILE] [--json]
+              Your groups: id, number of items, name. bclip list -g NAME shows what is in one.
+            """,
+        CliCommands.Group or CliCommands.Ungroup => """
+            bclip group <NAME> <ID... | -r N>    bclip ungroup <NAME> <ID... | -r N>
+              Puts items into a group, or takes them out: bclip group "To read" 812 640.
+              NAME is a group's name (upper or lower case) or its id, see bclip groups. Items in a group are kept
+              like pinned ones; an item can be in several. New groups are made in the panel.
+            """,
         CliCommands.Status => """
-            bclip status [--json]
+            bclip status [-o FILE] [--json]
               Version, item count and size, whether capture is paused, and listener statistics.
               Also the history's limits and how full they are (JSON "budget"): the size budget used, in per cent
               (once it is full the oldest pictures and files are removed first, then the oldest text), how long items
@@ -195,12 +251,13 @@ public static class CliArguments
               To free space: bclip list --sort size, then bclip delete the ids you no longer need.
             """,
         CliCommands.Prompts => """
-            bclip prompts [WORDS...] [-a claude|codex] [-n N] [--offset N] [-s SINCE] [--all] [--full] [--json]
+            bclip prompts [WORDS...] [-a claude|codex] [-n N] [--offset N] [-s SINCE] [--all] [--full] [-o FILE] [--json]
               Prompts you sent to Claude Code and Codex, newest first, from BetterClipboard's prompt archive
               (Settings › App tabs): id, agent, age, project folder, times sent, first line.
               WORDS narrow it like search (every word, case-insensitive substring); exit code 1 when nothing matches.
               One row per prompt text (with how often it was sent); --all lists every send with its own time.
               --full adds each prompt's whole text. The ids are the archive's: print one with bclip prompt ID.
+              Says how many there are and whether more follow, like bclip list.
             """,
         CliCommands.Prompt => """
             bclip prompt <ID> [-o FILE] [--json]
@@ -222,9 +279,12 @@ public static class CliArguments
               hidden prompt or read from the first line of standard input with --password-stdin.
             """,
         CliCommands.Grep => """
-            bclip grep <regex> [-i] [-n N] [-f FILTER] [-s SINCE] [--full] [--json]
-              Lines matching a .NET regular expression, printed as id:line: text, newest items first.
-              N counts items, not lines. Exit code 1 when nothing matches.
+            bclip grep <regex> [-i] [-n N] [--offset N] [-f FILTER] [-g GROUP] [-s SINCE] [--full] [-o FILE] [--json]
+              Lines matching a .NET regular expression, printed as id:line: text, newest items first; a matching
+              title as id:title: text (JSON "title": true, "line": 0).
+              -n and --offset count items, not lines. Exit code 1 when nothing matches.
+              A last line on standard error says whether more items match (JSON "more"). It stops looking at the
+              first one that no longer fits, so JSON "total" is there only when no more follow.
               Quote the pattern; use -- before patterns that start with '-'.
             """,
         CliCommands.Get => """
@@ -239,8 +299,9 @@ public static class CliArguments
             """,
         CliCommands.Wait => """
             bclip wait [-t SECONDS] [-o FILE] [--json]
-              Waits until something new is copied (default 60 s, max 3600) and prints it.
-              Exit code 1 on timeout. Handy for "copy the error and I will read it".
+              Waits until something is copied (default 60 s, max 3600) and prints it. What is pasted from the
+              history meanwhile does not count.
+              Exit code 1 on timeout, 3 at once while recording is paused. Handy for "copy the error and I will read it".
             """,
         _ => $$"""
             bclip — BetterClipboard's command line (turn it on in Settings › Privacy)
@@ -256,6 +317,9 @@ public static class CliArguments
               pin [ID] | unpin [ID] Pin or unpin (default: the latest)
               delete <ID...>        Delete items (several ids at once)
               forget <ID>           Delete an item and never record its content again
+              title <ID> <WORDS...> Give an item a title (--remove takes it away)
+              groups                Your groups, and how many items are in each
+              group <NAME> <ID...>  Put items into a group | ungroup <NAME> <ID...>  Take them out
               wait                  Wait for the next copy and print it
               status                Version, item counts, how full the history's limits are, capture statistics
               prompts [WORDS...]    Prompts you sent to Claude Code and Codex (see: bclip help prompts)
@@ -270,21 +334,25 @@ public static class CliArguments
               -n, --limit N         Maximum items (default 20)        --offset N  Skip N items
                   --sort S          list/search: recent (default) | size (largest first)
               -f, --filter F        {{CliCommandProcessor.FilterNames}}
+              -g, --group NAME      list/search/grep: only what is in this group
               -s, --since T         Used within T (30s, 10m, 2h, 7d, 2w) or since a date/time
               -r, --recent N        Target the N-th most recent item (1 = latest) instead of an ID
               -i, --ignore-case     grep: ignore case
-                  --full            list/search/grep: include full text (useful with --json)
+                  --full            list/search/grep/prompts: include full text (useful with --json)
                   --format F        get: auto | text | html | rtf | files | png | formats
-              -o, --out FILE        get/wait: write the content to FILE (required for images)
+              -o, --out FILE        Write what the command prints to FILE (required for images)
                   --plain           copy: plain text only
+                  --remove          title: take the title away
               -t, --timeout S       wait: seconds to wait (default 60)
               -a, --agent A         prompts: claude | codex (default both)
                   --all             prompts: every send instead of one row per prompt text
                   --password-stdin  export/import: read the password from standard input (never an argument)
-                  --json            Machine-readable output (for scripts and AI agents)
+                  --json            Machine-readable output, errors too (for scripts and AI agents)
+
+            Each command takes only its own options (bclip help COMMAND); with another one it does nothing.
 
             Exit codes: 0 ok · 1 nothing found / timeout · 2 bad usage · 3 BetterClipboard not
-            reachable or command-line access off · 4 other error.
+            reachable, command-line access off or, for wait, recording paused · 4 other error.
             """,
     };
 
@@ -323,8 +391,7 @@ public static class CliArguments
                 break;
 
             case CliCommands.Prompt:
-                if (positional.Count != 1
-                    || !long.TryParse(positional[0], NumberStyles.None, CultureInfo.InvariantCulture, out long promptId) || promptId <= 0)
+                if (positional.Count != 1 || !TryId(positional[0], out long promptId))
                 {
                     return Fail("prompt needs one prompt id (the numbers shown by bclip prompts).");
                 }
@@ -350,24 +417,67 @@ public static class CliArguments
 
                 break;
 
-            case CliCommands.Get or CliCommands.Copy or CliCommands.Pin or CliCommands.Unpin or CliCommands.Delete or CliCommands.Forget:
+            case CliCommands.Title:
+                // The first word is the id, unless --recent names the item.
+                if (!options.ContainsKey("--recent"))
+                {
+                    if (positional.Count == 0)
+                    {
+                        return Fail("title needs an item id and the words of the title, e.g. bclip title 812 Invoice March");
+                    }
+
+                    if (!TryId(positional[0], out long titled))
+                    {
+                        return NoId(positional[0]);
+                    }
+
+                    request = request with { Id = titled };
+                    positional.RemoveAt(0);
+                }
+
+                if (positional.Count > 0 == options.ContainsKey("--remove"))
+                {
+                    return Fail("title needs either the words of the title or --remove, which takes the title away.");
+                }
+
+                request = request with { Text = string.Join(' ', positional) };
+                break;
+
+            case CliCommands.Get or CliCommands.Copy or CliCommands.Pin or CliCommands.Unpin or CliCommands.Delete or CliCommands.Forget
+                or CliCommands.Group or CliCommands.Ungroup:
+                bool several = command is CliCommands.Delete or CliCommands.Group or CliCommands.Ungroup;
+                if (command is CliCommands.Group or CliCommands.Ungroup)
+                {
+                    if (positional.Count == 0)
+                    {
+                        return Fail($"{command} needs the name of a group and the ids of the items, e.g. bclip {command} Work 812 640");
+                    }
+
+                    request = request with { Group = positional[0] };
+                    positional.RemoveAt(0);
+                    if (positional.Count == 0 && !options.ContainsKey("--recent"))
+                    {
+                        return Fail($"{command} needs the ids of the items (or --recent N). To see what is in the group: bclip list --group \"{request.Group}\"");
+                    }
+                }
+
                 var ids = new List<long>(positional.Count);
                 foreach (var text in positional)
                 {
-                    if (!long.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out long id) || id <= 0)
+                    if (!TryId(text, out long id))
                     {
-                        return Fail($"'{text}' is not an item id (ids are the numbers shown by bclip list).");
+                        return NoId(text);
                     }
 
                     ids.Add(id);
                 }
 
-                if (ids.Count > 1 && command != CliCommands.Delete)
+                if (ids.Count > 1 && !several)
                 {
                     return Fail($"{command} takes at most one item id.");
                 }
 
-                request = command == CliCommands.Delete
+                request = several
                     ? request with { Ids = ids.Count > 0 ? ids : null }
                     : request with { Id = ids.Count > 0 ? ids[0] : null };
                 break;
@@ -413,6 +523,9 @@ public static class CliArguments
 
                     request = request with { Since = since };
                     break;
+                case "--group":
+                    request = request with { Group = value };
+                    break;
                 case "--format":
                     request = request with { Format = value };
                     break;
@@ -444,8 +557,8 @@ public static class CliArguments
 
                     request = request with { Sort = sort };
                     break;
-                case "--out" or "--json" or "--password-stdin":
-                    break; // client-side only, handled below
+                case "--out" or "--json" or "--password-stdin" or "--remove":
+                    break; // read above or below
                 default:
                     return Fail($"Invalid value '{value}' for {name}.");
             }
@@ -459,7 +572,6 @@ public static class CliArguments
         return new CliInvocation
         {
             Request = request,
-            Json = options.ContainsKey("--json"),
             OutputFile = options.GetValueOrDefault("--out"),
             ReadStdin = readStdin,
             PasswordFromStdin = options.ContainsKey("--password-stdin"),
@@ -502,6 +614,7 @@ public static class CliArguments
     {
         "-n" => "--limit",
         "-f" => "--filter",
+        "-g" => "--group",
         "-s" => "--since",
         "-r" => "--recent",
         "-o" => "--out",
@@ -510,6 +623,10 @@ public static class CliArguments
         "-a" => "--agent",
         _ => name,
     };
+
+    private static bool TryId(string text, out long id) => long.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out id) && id > 0;
+
+    private static CliInvocation NoId(string text) => Fail($"'{text}' is not an item id (ids are the numbers shown by bclip list).");
 
     private static bool TryPositive(string? value, out int number) =>
         int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out number) && number > 0;

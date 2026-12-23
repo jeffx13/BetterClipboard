@@ -25,11 +25,7 @@ public sealed partial class ClipStore
         using var connection = Open();
         using var command = connection.CreateCommand();
         var conditions = Scope(query, command);
-
-        // The text read in a picture comes later than the picture, whose hash stays the same.
-        const string stamp = "c.content_hash || iif(c.kind = 4, length(c.search_text), '')";
-        var search = TextSearch.Start(connection, query.SearchText, query.SearchOptions, query.SearchAlternates, ref clipMemo, query.PinnedFirst, cancellationToken);
-        search?.AddTo(command, conditions, "clips", "c.id", stamp, "c.search_text", "c.title");
+        var search = Search(query, command, conditions, cancellationToken);
         string order = query.LargestFirst ? "c.size_bytes DESC, c.last_used_utc DESC"
             : search is { IsRanked: true } ? $"{TextSearch.Rank("c.id", "c.is_pinned", "c.last_used_utc")} DESC, c.last_used_utc DESC"
             : query.PinnedFirst ? "c.is_pinned DESC, c.last_used_utc DESC"
@@ -39,6 +35,28 @@ public sealed partial class ClipStore
         return TextSearch.Run(search, () => command.Read(row => ReadEntry(row, search is { IsRanked: true } ? search.QualityOf(row.GetInt64(0)) : null)));
     }
 
+    /// <summary>How many entries a query finds, whatever its page.</summary>
+    /// <exception cref="SearchPatternException">The typed pattern is not valid.</exception>
+    /// <exception cref="SearchTooSlowException">The typed pattern takes too long.</exception>
+    public int Count(ClipQuery query, CancellationToken cancellationToken = default)
+    {
+        using var connection = Open();
+        using var command = connection.CreateCommand();
+        var conditions = Scope(query, command);
+        var search = Search(query, command, conditions, cancellationToken);
+        command.CommandText = $"SELECT count(*) FROM clips c{Where(conditions)};";
+        return TextSearch.Run(search, () => command.Read(row => row.GetInt32(0))[0]);
+    }
+
+    private TextSearch? Search(ClipQuery query, SqliteCommand command, List<string> conditions, CancellationToken cancellationToken)
+    {
+        // The text read in a picture comes later than the picture, whose hash stays the same.
+        const string stamp = "c.content_hash || iif(c.kind = 4, length(c.search_text), '')";
+        var search = TextSearch.Start(command.Connection!, query.SearchText, query.SearchOptions, query.SearchAlternates, ref clipMemo, query.PinnedFirst, cancellationToken);
+        search?.AddTo(command, conditions, "clips", "c.id", stamp, "c.search_text", "c.title");
+        return search;
+    }
+
     /// <summary>Which of <paramref name="filters"/> have an entry.</summary>
     public IReadOnlySet<ClipFilter> FindFilled(params IReadOnlyList<ClipFilter> filters)
     {
@@ -46,15 +64,15 @@ public sealed partial class ClipStore
         return filters.Where(filter => connection.Exists($"SELECT 1 FROM clips c WHERE {Condition(filter) ?? "1"}")).ToHashSet();
     }
 
-    /// <summary>The searchable texts of what a query without a search finds, last used first.</summary>
-    public IReadOnlyList<(long Id, string Text)> GetSearchTexts(ClipQuery query)
+    /// <summary>The titles and searchable texts of what a query without a search finds, last used first.</summary>
+    public IReadOnlyList<(long Id, string? Title, string Text)> GetSearchTexts(ClipQuery query)
     {
         using var connection = Open();
         using var command = connection.CreateCommand();
         var conditions = Scope(query, command);
-        conditions.Add("c.search_text <> ''");
-        command.CommandText = $"SELECT c.id, c.search_text FROM clips c{Where(conditions)} ORDER BY c.last_used_utc DESC, c.id DESC LIMIT $limit OFFSET $offset;";
-        return command.Read(row => (row.GetInt64(0), row.GetString(1)));
+        conditions.Add("(c.search_text <> '' OR c.title IS NOT NULL)");
+        command.CommandText = $"SELECT c.id, c.title, c.search_text FROM clips c{Where(conditions)} ORDER BY c.last_used_utc DESC, c.id DESC LIMIT $limit OFFSET $offset;";
+        return command.Read(row => (row.GetInt64(0), row.IsDBNull(1) ? null : row.GetString(1), row.GetString(2)));
     }
 
     private static List<string> Scope(ClipQuery query, SqliteCommand command)

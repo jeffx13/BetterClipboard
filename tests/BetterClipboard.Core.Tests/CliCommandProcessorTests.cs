@@ -246,13 +246,119 @@ public sealed class CliCommandProcessorTests : IAsyncLifetime
         await Task.Delay(100, TestContext.Current.CancellationToken);
         Assert.False(waiting.IsCompleted);
 
-        await history.AddAsync(TestData.Text("copied while waiting\nline 2"));
+        // Pasted, kept from a Notepad++ tab, and pasted as another text: none of it was copied.
+        await history.MarkUsedAsync(1);
+        await history.AddAsync(TestData.Text("from a tab", origin: ClipOrigin.NotepadPlusPlusTab));
+        await history.AddAsync(TestData.Text("PASTED IN CAPITALS"));
+        await history.AddAsync(FromClipboard("copied while waiting\nline 2"));
         var arrived = await waiting.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
         Assert.True(arrived.Ok);
         Assert.Equal("copied while waiting\nline 2", arrived.Item!.Text);
 
+        // Copied again, and put there by another bclip.
+        waiting = Run(new CliRequest { Command = CliCommands.Wait, TimeoutSeconds = 10 });
+        await Task.Delay(100, TestContext.Current.CancellationToken);
+        await history.AddAsync(FromClipboard("before waiting"));
+        Assert.Equal("before waiting", (await waiting).Item!.Text);
+        waiting = Run(new CliRequest { Command = CliCommands.Wait, TimeoutSeconds = 10 });
+        await Task.Delay(100, TestContext.Current.CancellationToken);
+        await Run(new CliRequest { Command = CliCommands.Put, Text = "from a script" });
+        Assert.Equal("from a script", (await waiting).Item!.Text);
+
         var timeout = await Run(new CliRequest { Command = CliCommands.Wait, TimeoutSeconds = 1 });
         Assert.Equal(CliErrorCodes.Timeout, timeout.ErrorCode);
+
+        settings = settings with { IsCapturePaused = true };
+        Assert.Equal(CliErrorCodes.Paused, (await Run(new CliRequest { Command = CliCommands.Wait, TimeoutSeconds = 3600 })).ErrorCode);
+
+        static ClipCapture FromClipboard(string text) => new()
+        {
+            Formats = [new ClipFormatData(ClipFormatNames.UnicodeText, UnicodeTextCodec.Encode(text))],
+            CapturedAtUtc = TestData.Now.AddMinutes(1),
+            ClipboardSequence = 7,
+        };
+    }
+
+    [Fact]
+    public async Task Lists_SayWhetherMoreFollow()
+    {
+        for (int i = 1; i <= 5; i++)
+        {
+            await AddText($"BC-TEST row {i}", TestData.Now.AddMinutes(i));
+        }
+
+        await AddText("unrelated", TestData.Now.AddMinutes(9));
+        var list = await Run(new CliRequest { Command = CliCommands.List, Limit = 2 });
+        Assert.Equal((6, true, "Items 1 to 2 of 6; the next ones: --offset 2"), (list.Total, list.More, list.Message));
+
+        foreach (string command in new[] { CliCommands.Search, CliCommands.Grep })
+        {
+            var first = await Run(new CliRequest { Command = command, Query = "row", Limit = 2 });
+            Assert.True(first.More);
+            Assert.Equal(["BC-TEST row 5", "BC-TEST row 4"], first.Items!.Select(item => item.Preview));
+            var last = await Run(new CliRequest { Command = command, Query = "row", Limit = 2, Offset = 4 });
+            Assert.Equal(["BC-TEST row 1"], last.Items!.Select(item => item.Preview));
+            Assert.Equal((5, false), (last.Total, last.More));
+            var beyond = await Run(new CliRequest { Command = command, Query = "row", Offset = 5 });
+            Assert.Equal((CliErrorCodes.NotFound, 5), (beyond.ErrorCode, beyond.Total));
+            Assert.StartsWith("Only 5 items match", beyond.Error, StringComparison.Ordinal);
+            Assert.False((await Run(new CliRequest { Command = command, Query = "row", Limit = 5 })).More);
+        }
+    }
+
+    [Fact]
+    public async Task Titles_SetFoundAndRemoved()
+    {
+        var text = await AddText("Dear Sir or Madam", TestData.Now);
+        var picture = (await history.AddAsync(new ClipCapture { Formats = [new ClipFormatData(ClipFormatNames.Dib, [1, 2, 3])], CapturedAtUtc = TestData.Now.AddMinutes(1) }))!;
+
+        var titled = await Run(new CliRequest { Command = CliCommands.Title, Id = picture.Id, Text = " Invoice\nMarch " });
+        Assert.Equal(("Invoice March", $"Item {picture.Id} has the title \"Invoice March\" now."), (titled.Item!.Title, titled.Message));
+        Assert.Equal(CliErrorCodes.BadRequest, (await Run(new CliRequest { Command = CliCommands.Title, Text = "no item" })).ErrorCode);
+        Assert.Equal(CliErrorCodes.NotFound, (await Run(new CliRequest { Command = CliCommands.Title, Id = 999, Text = "x" })).ErrorCode);
+
+        await Run(new CliRequest { Command = CliCommands.Title, Id = text.Id, Text = "Letter" });
+        var found = (await Run(new CliRequest { Command = CliCommands.Grep, Query = "^invoice", IgnoreCase = true, Full = true })).Items!.Single();
+        Assert.Equal((picture.Id, null), (found.Id, found.Text));
+        Assert.Equal([new CliMatch(0, "Invoice March", Title: true)], found.Matches!);
+        Assert.Equal([1], (await Run(new CliRequest { Command = CliCommands.Grep, Query = "Madam" })).Items!.Single().Matches!.Select(match => match.Line));
+
+        Assert.Null((await Run(new CliRequest { Command = CliCommands.Title, Id = picture.Id, Text = "" })).Item!.Title);
+        Assert.Equal(CliErrorCodes.NotFound, (await Run(new CliRequest { Command = CliCommands.Grep, Query = "Invoice" })).ErrorCode);
+    }
+
+    [Fact]
+    public async Task Groups_ListedFilledAndEmptied()
+    {
+        var a = await AddText("BC-TEST a", TestData.Now);
+        var b = await AddText("BC-TEST b", TestData.Now.AddMinutes(1));
+        var none = await Run(new CliRequest { Command = CliCommands.Groups });
+        Assert.Empty(none.Groups!);
+        Assert.StartsWith("There are no groups yet.", none.Message, StringComparison.Ordinal);
+
+        string icon = Presentation.GroupIconCatalog.All[0].Glyph;
+        await history.CreateGroupAsync("Work", icon);
+        await history.CreateGroupAsync("Twice", icon);
+        var twin = await history.CreateGroupAsync("Twice", icon);
+
+        var put = await Run(new CliRequest { Command = CliCommands.Group, Group = "work", Ids = [a.Id, 999, b.Id] });
+        Assert.Equal("Put 2 items into the group \"Work\". Not found: 999.", put.Message);
+        Assert.All(put.Items!, item => Assert.Equal(["Work"], item.GroupNames!));
+        Assert.Equal($"Already in the group \"Work\": {b.Id}.", (await Run(new CliRequest { Command = CliCommands.Group, Group = "Work", Recent = 1 })).Message);
+        Assert.Equal([2L, 0L, 0L], (await Run(new CliRequest { Command = CliCommands.Groups })).Groups!.Select(group => group.Items));
+
+        var taken = await Run(new CliRequest { Command = CliCommands.Ungroup, Group = "Work", Ids = [a.Id] });
+        Assert.Equal(($"Took item {a.Id} out of the group \"Work\".", (int?)null), (taken.Message, taken.Items!.Single().Groups));
+        foreach (var request in new[] { new CliRequest { Command = CliCommands.List }, new CliRequest { Command = CliCommands.Search, Query = "test" }, new CliRequest { Command = CliCommands.Grep, Query = "TEST" } })
+        {
+            Assert.Equal(b.Id, (await Run(request with { Group = "Work" })).Items!.Single().Id);
+        }
+
+        var unknown = await Run(new CliRequest { Command = CliCommands.List, Group = "Wrok" });
+        Assert.Equal((CliErrorCodes.BadRequest, "Unknown group 'Wrok' (use Work, Twice, Twice)."), (unknown.ErrorCode, unknown.Error));
+        Assert.Contains("Use the id", (await Run(new CliRequest { Command = CliCommands.Group, Group = "Twice", Ids = [a.Id] })).Error, StringComparison.Ordinal);
+        Assert.True((await Run(new CliRequest { Command = CliCommands.Group, Group = $"{twin.Id}", Ids = [a.Id] })).Ok);
+        Assert.Equal(CliErrorCodes.NotFound, (await Run(new CliRequest { Command = CliCommands.Group, Group = "Work", Ids = [999] })).ErrorCode);
     }
 
     [Fact]

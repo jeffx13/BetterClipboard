@@ -86,6 +86,10 @@ public sealed class PromptCliTests : IAsyncLifetime
         Assert.Equal("BC-TEST fix the test\nsecond line", (await Run(new CliRequest { Command = CliCommands.Prompts, Query = "second", Full = true })).Prompts!.Single().Text);
         Assert.Equal(2, (await Run(new CliRequest { Command = CliCommands.Prompts, Since = Now.AddMinutes(-15) })).Prompts!.Count);
 
+        var page = await Run(new CliRequest { Command = CliCommands.Prompts, Limit = 2 });
+        Assert.Equal((3, true, "Prompts 1 to 2 of 3; the next ones: --offset 2"), (page.Total, page.More, page.Message));
+        Assert.Equal((4, false), ((await Run(new CliRequest { Command = CliCommands.Prompts, AllSends = true })).Total, (await Run(new CliRequest { Command = CliCommands.Prompts, Query = "fix" })).More));
+
         var none = await Run(new CliRequest { Command = CliCommands.Prompts, Query = "nothing-like-it" });
         Assert.Equal(CliErrorCodes.NotFound, none.ErrorCode);
         Assert.Equal(CliExitCodes.NothingFound, CliExitCodes.For(none));

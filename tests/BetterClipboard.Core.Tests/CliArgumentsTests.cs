@@ -26,6 +26,7 @@ public sealed class CliArgumentsTests
             CliCommands.List, CliCommands.Search, CliCommands.Grep, CliCommands.Get, CliCommands.Copy, CliCommands.Put,
             CliCommands.Pin, CliCommands.Unpin, CliCommands.Delete, CliCommands.Forget, CliCommands.Wait, CliCommands.Status,
             CliCommands.Prompts, CliCommands.Prompt, CliCommands.Export, CliCommands.Import,
+            CliCommands.Title, CliCommands.Groups, CliCommands.Group, CliCommands.Ungroup,
         ];
         foreach (var command in commands)
         {
@@ -136,13 +137,63 @@ public sealed class CliArgumentsTests
         Assert.NotNull(Parse("delete", "1", "x").Error);
         Assert.NotNull(Parse("delete", "1", "0").Error);
         Assert.NotNull(Parse("delete", "1", "2", "-r", "1").Error);
-        Assert.NotNull(Parse("pin", "1", "2").Error); // only delete takes several
+        Assert.NotNull(Parse("pin", "1", "2").Error);
 
         Assert.Equal("size", Parse("list", "--sort", "size").Request!.Sort);
         Assert.Equal("size", Parse("list", "--sort=Largest").Request!.Sort);
         Assert.Equal("recent", Parse("search", "report", "--sort", " recent ").Request!.Sort);
         Assert.Null(Parse("list").Request!.Sort);
         Assert.Contains("Unknown sort", Parse("list", "--sort", "alphabetical").Error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Options_OnlyThoseOfTheCommand()
+    {
+        var refused = Parse("delete", "-r", "1", "-f", "links");
+        Assert.Null(refused.Request);
+        Assert.StartsWith("delete has no option -f, only --recent, --json", refused.Error, StringComparison.Ordinal);
+        Assert.NotNull(Parse("list", "--recent", "5").Error);
+        Assert.NotNull(Parse("get", "5", "--full").Error);
+        Assert.StartsWith("put has no option -v, only --json", Parse("put", "-v").Error, StringComparison.Ordinal);
+        Assert.Equal("-v", Parse("put", "--", "-v").Request!.Text);
+        Assert.Equal("Option --full takes no value.", Parse("list", "--full=no").Error);
+        Assert.Equal("report.txt", Parse("list", "-o", "report.txt").OutputFile);
+    }
+
+    [Theory]
+    [InlineData("frobnicate", "--json")]
+    [InlineData("list", "--bogus", "--json")]
+    [InlineData("list", "-n", "many", "--json")]
+    [InlineData("--json")]
+    public void Mistakes_AreAnsweredAsJsonToo(params string[] args)
+    {
+        var invocation = Parse(args);
+        Assert.NotNull(invocation.Error);
+        Assert.True(invocation.Json);
+        Assert.False(Parse("grep", "--bogus", "--", "--json").Json);
+    }
+
+    [Fact]
+    public void Groups_AndTitles()
+    {
+        Assert.Equal("Work", Parse("search", "tax", "-g", "Work").Request!.Group);
+        Assert.Equal(CliCommands.Groups, Parse("groups").Request!.Command);
+
+        var group = Parse("group", "To read", "812", "640").Request!;
+        Assert.Equal((CliCommands.Group, "To read"), (group.Command, group.Group));
+        Assert.Equal([812L, 640L], group.Ids!);
+        Assert.Equal(1, Parse("ungroup", "2026", "-r", "1").Request!.Recent);
+        Assert.NotNull(Parse("group").Error);
+        Assert.NotNull(Parse("group", "Work", "tax").Error);
+        Assert.Contains("bclip list --group \"Work\"", Parse("group", "Work").Error, StringComparison.Ordinal);
+
+        var title = Parse("title", "812", "Invoice", "March").Request!;
+        Assert.Equal((812L, "Invoice March"), (title.Id, title.Text));
+        Assert.Equal((1, "2026 budget"), (Parse("title", "-r", "1", "2026", "budget").Request!.Recent, Parse("title", "-r", "1", "2026", "budget").Request!.Text));
+        Assert.Equal(string.Empty, Parse("title", "812", "--remove").Request!.Text);
+        Assert.NotNull(Parse("title", "812").Error);
+        Assert.NotNull(Parse("title", "812", "Invoice", "--remove").Error);
+        Assert.NotNull(Parse("title", "Invoice").Error);
     }
 
     private static CliInvocation Parse(params string[] args) => CliArguments.Parse(args, Now);

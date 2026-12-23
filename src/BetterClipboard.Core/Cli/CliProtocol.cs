@@ -26,6 +26,14 @@ public static class CliCommands
 
     public const string Forget = "forget";
 
+    public const string Title = "title";
+
+    public const string Groups = "groups";
+
+    public const string Group = "group";
+
+    public const string Ungroup = "ungroup";
+
     public const string Wait = "wait";
 
     public const string Status = "status";
@@ -48,6 +56,9 @@ public static class CliErrorCodes
     public const string Unsupported = "unsupported";
 
     public const string Timeout = "timeout";
+
+    /// <summary>Recording is paused, so no copy arrives.</summary>
+    public const string Paused = "paused";
 
     public const string ClipboardBusy = "clipboard_busy";
 
@@ -77,8 +88,11 @@ public sealed record CliRequest
 
     public long? Id { get; init; }
 
-    /// <summary>What <c>delete</c> deletes; the other commands take one <c>Id</c>.</summary>
+    /// <summary>For <c>delete</c>, <c>group</c> and <c>ungroup</c>; the other commands take one <c>Id</c>.</summary>
     public IReadOnlyList<long>? Ids { get; init; }
+
+    /// <summary>A group's name, or its id.</summary>
+    public string? Group { get; init; }
 
     public string? Sort { get; init; }
 
@@ -92,6 +106,7 @@ public sealed record CliRequest
 
     public string? Format { get; init; }
 
+    /// <summary>What <c>put</c> copies, or the title; an empty title takes the old one away.</summary>
     public string? Text { get; init; }
 
     public int? TimeoutSeconds { get; init; }
@@ -115,6 +130,12 @@ public sealed record CliResponse
 
     public string? Message { get; init; }
 
+    /// <summary>How many results there are, whatever the page; null while <c>grep</c> has not looked at every item.</summary>
+    public int? Total { get; init; }
+
+    /// <summary>Whether results follow after these.</summary>
+    public bool? More { get; init; }
+
     public IReadOnlyList<CliItem>? Items { get; init; }
 
     public CliItem? Item { get; init; }
@@ -126,6 +147,8 @@ public sealed record CliResponse
     public int? Scanned { get; init; }
 
     public IReadOnlyList<CliPrompt>? Prompts { get; init; }
+
+    public IReadOnlyList<CliGroup>? Groups { get; init; }
 
     public static CliResponse Fail(string code, string error) => new() { Ok = false, ErrorCode = code, Error = error };
 }
@@ -144,6 +167,8 @@ public sealed record CliItem
 
     /// <summary>A grouped item is kept like a pinned one, so deleting it makes no room for others.</summary>
     public int? Groups { get; init; }
+
+    public IReadOnlyList<string>? GroupNames { get; init; }
 
     public string? Source { get; init; }
 
@@ -224,7 +249,10 @@ public sealed record CliPrompt
     public int Length { get; init; }
 }
 
-public sealed record CliMatch(int Line, string Text);
+/// <param name="Line">0 for the title.</param>
+public sealed record CliMatch(int Line, string Text, bool? Title = null);
+
+public sealed record CliGroup(long Id, string Name, long Items);
 
 public sealed record CliContent
 {

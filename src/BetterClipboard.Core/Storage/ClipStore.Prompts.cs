@@ -56,21 +56,7 @@ public sealed partial class ClipStore
     {
         using var connection = Open();
         using var command = connection.CreateCommand();
-        var conditions = new List<string>();
-        if (query.Agent is { } agent)
-        {
-            conditions.Add("p.agent = $agent");
-            command.Add(("$agent", agent));
-        }
-
-        if (query.SentSince is { } since)
-        {
-            conditions.Add("p.sent_utc >= $since");
-            command.Add(("$since", since));
-        }
-
-        var search = TextSearch.Start(connection, query.SearchText, query.SearchOptions, query.SearchAlternates, ref promptMemo, pinnedFirst: false, cancellationToken);
-        search?.AddTo(command, conditions, "prompts", "p.id", "p.text_hash", "p.search_text", title: null);
+        var (conditions, search) = Scope(query, command, cancellationToken);
         string Rank(string id, string sent) => search is { IsRanked: true } ? TextSearch.Rank(id, "0", sent) : "NULL";
         string text = includeText ? "p.text" : "NULL";
         // The texts are grouped and cut to a page before anything else is read of them.
@@ -97,6 +83,38 @@ public sealed partial class ClipStore
             var prompt = ReadPrompt(row);
             return search is { IsRanked: true } ? prompt with { SearchQuality = search.QualityOf(prompt.Id) } : prompt;
         }));
+    }
+
+    /// <summary>How many prompts a query finds, whatever its page.</summary>
+    public int CountPrompts(PromptQuery query, CancellationToken cancellationToken = default)
+    {
+        using var connection = Open();
+        using var command = connection.CreateCommand();
+        var (conditions, search) = Scope(query, command, cancellationToken);
+        command.CommandText = query.Distinct
+            ? $"SELECT count(*) FROM (SELECT 1 FROM prompts p{Where(conditions)} GROUP BY p.agent, p.text_hash);"
+            : $"SELECT count(*) FROM prompts p{Where(conditions)};";
+        return TextSearch.Run(search, () => command.Read(row => row.GetInt32(0))[0]);
+    }
+
+    private (List<string> Conditions, TextSearch? Search) Scope(PromptQuery query, SqliteCommand command, CancellationToken cancellationToken)
+    {
+        var conditions = new List<string>();
+        if (query.Agent is { } agent)
+        {
+            conditions.Add("p.agent = $agent");
+            command.Add(("$agent", agent));
+        }
+
+        if (query.SentSince is { } since)
+        {
+            conditions.Add("p.sent_utc >= $since");
+            command.Add(("$since", since));
+        }
+
+        var search = TextSearch.Start(command.Connection!, query.SearchText, query.SearchOptions, query.SearchAlternates, ref promptMemo, pinnedFirst: false, cancellationToken);
+        search?.AddTo(command, conditions, "prompts", "p.id", "p.text_hash", "p.search_text", title: null);
+        return (conditions, search);
     }
 
     public PromptSummary? GetPrompt(long id)

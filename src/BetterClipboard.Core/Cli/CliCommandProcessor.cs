@@ -21,6 +21,8 @@ public sealed class CliCommandProcessor
 
     public const string FilterNames = "all, pinned, text, images, links, files, run, snipping, sharex, everything, notepad++, pwsh, cmd, claude, codex";
 
+    private const string NewGroups = "The panel makes them: right-click an item, then Groups › New group…";
+
     private const int GrepPage = 1000;
 
     /// <summary>For each line, so that a bad pattern cannot keep a processor core busy.</summary>
@@ -80,6 +82,10 @@ public sealed class CliCommandProcessor
                 CliCommands.Unpin => await SetPinnedAsync(request, pinned: false, cancellationToken).ConfigureAwait(false),
                 CliCommands.Delete => await DeleteAsync(request, cancellationToken).ConfigureAwait(false),
                 CliCommands.Forget => await ForgetAsync(request, cancellationToken).ConfigureAwait(false),
+                CliCommands.Title => await SetTitleAsync(request, cancellationToken).ConfigureAwait(false),
+                CliCommands.Groups => await GroupsAsync().ConfigureAwait(false),
+                CliCommands.Group => await SetInGroupAsync(request, member: true, cancellationToken).ConfigureAwait(false),
+                CliCommands.Ungroup => await SetInGroupAsync(request, member: false, cancellationToken).ConfigureAwait(false),
                 CliCommands.Wait => await WaitAsync(request, cancellationToken).ConfigureAwait(false),
                 CliCommands.Status => await StatusAsync().ConfigureAwait(false),
                 CliCommands.Prompts => await PromptsAsync(request, cancellationToken).ConfigureAwait(false),
@@ -196,9 +202,10 @@ public sealed class CliCommandProcessor
 
     private async Task<CliResponse> ListAsync(CliRequest request, string? search, CancellationToken cancellationToken)
     {
-        if (!TryParseFilter(request.Filter, out var filter))
+        var (query, failure) = await ScopeAsync(request).ConfigureAwait(false);
+        if (query is null)
         {
-            return BadFilter(request.Filter);
+            return failure!;
         }
 
         string sort = "recent";
@@ -207,27 +214,44 @@ public sealed class CliCommandProcessor
             return CliResponse.Fail(CliErrorCodes.BadRequest, $"Unknown sort '{request.Sort}' (use recent or size).");
         }
 
-        var entries = await history.QueryAsync(new ClipQuery
+        query = query with
         {
             SearchText = search,
             SearchOptions = TextSearch(),
-            Filter = filter,
             Limit = request.Limit ?? DefaultLimit,
-            Offset = request.Offset ?? 0,
-            PinnedFirst = false,
+            Offset = Math.Max(0, request.Offset ?? 0),
             LargestFirst = sort == "size",
-            UsedSince = request.Since,
-        }, cancellationToken).ConfigureAwait(false);
-
-        var items = new List<CliItem>(entries.Count);
-        foreach (var entry in entries)
+        };
+        var entries = await history.QueryAsync(query, cancellationToken).ConfigureAwait(false);
+        int total = await history.CountAsync(query, cancellationToken).ConfigureAwait(false);
+        var items = await ItemsAsync(entries).ConfigureAwait(false);
+        for (int i = 0; request.Full && i < items.Count; i++)
         {
-            items.Add(request.Full ? ToItem(entry) with { Text = await FullTextAsync(entry).ConfigureAwait(false) } : ToItem(entry));
+            items[i] = items[i] with { Text = await FullTextAsync(entries[i]).ConfigureAwait(false) };
         }
 
+        bool more = query.Offset + items.Count < total;
         return search is not null && items.Count == 0
-            ? CliResponse.Fail(CliErrorCodes.NotFound, $"Nothing in history matches '{search}'.") with { Items = items }
-            : new CliResponse { Ok = true, Items = items };
+            ? CliResponse.Fail(CliErrorCodes.NotFound, total == 0 ? $"Nothing in history matches '{search}'." : $"Only {total} items match '{search}'.") with { Items = items, Total = total, More = more }
+            : new CliResponse { Ok = true, Items = items, Total = total, More = more, Message = CliOutput.Place("item", query.Offset, items.Count, total, more) };
+    }
+
+    /// <summary>What list, search and grep have in common: the filter, the group and the time.</summary>
+    private async Task<(ClipQuery? Query, CliResponse? Failure)> ScopeAsync(CliRequest request)
+    {
+        if (!TryParseFilter(request.Filter, out var filter))
+        {
+            return (null, CliResponse.Fail(CliErrorCodes.BadRequest, $"Unknown filter '{request.Filter}' (use {FilterNames})."));
+        }
+
+        var query = new ClipQuery { Filter = filter, UsedSince = request.Since, PinnedFirst = false };
+        if (request.Group is null)
+        {
+            return (query, null);
+        }
+
+        var (group, failure) = await FindGroupAsync(request.Group).ConfigureAwait(false);
+        return group is null ? (null, failure) : (query with { GroupId = group.Id }, null);
     }
 
     private async Task<CliResponse> GrepAsync(CliRequest request, CancellationToken cancellationToken)
@@ -237,9 +261,10 @@ public sealed class CliCommandProcessor
             return CliResponse.Fail(CliErrorCodes.BadRequest, "grep needs a pattern.");
         }
 
-        if (!TryParseFilter(request.Filter, out var filter))
+        var (query, failure) = await ScopeAsync(request).ConfigureAwait(false);
+        if (query is null)
         {
-            return BadFilter(request.Filter);
+            return failure!;
         }
 
         Regex regex;
@@ -254,15 +279,18 @@ public sealed class CliCommandProcessor
         }
 
         int wanted = request.Limit ?? DefaultLimit;
+        int offset = Math.Max(0, request.Offset ?? 0);
         var items = new List<CliItem>();
         int scanned = 0;
-        var query = new ClipQuery { Filter = filter, UsedSince = request.Since, Limit = GrepPage, PinnedFirst = false };
+        int found = 0;
+        bool more = false;
+        query = query with { Limit = GrepPage };
         try
         {
-            while (items.Count < wanted && await history.GetSearchTextsAsync(query).ConfigureAwait(false) is { Count: > 0 } page)
+            while (!more && await history.GetSearchTextsAsync(query).ConfigureAwait(false) is { Count: > 0 } page)
             {
                 query = query with { Offset = query.Offset + page.Count };
-                foreach (var (id, indexed) in page)
+                foreach (var (id, title, indexed) in page)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     scanned++;
@@ -271,25 +299,40 @@ public sealed class CliCommandProcessor
                     var text = indexed.Length >= ContentClassifier.SearchMaxChars
                         ? await FullTextAsync(id).ConfigureAwait(false) ?? indexed
                         : indexed;
-                    if (MatchLines(regex, text) is { Count: > 0 } matches && await history.GetEntryAsync(id).ConfigureAwait(false) is { } entry)
+                    if (MatchLines(regex, title, text) is not { Count: > 0 } matches)
                     {
-                        items.Add(ToItem(entry) with { Matches = matches, Text = request.Full ? text : null });
-                        if (items.Count == wanted)
-                        {
-                            break;
-                        }
+                        continue;
+                    }
+
+                    if (items.Count == wanted)
+                    {
+                        more = true;
+                        break;
+                    }
+
+                    if (++found > offset && await history.GetEntryAsync(id).ConfigureAwait(false) is { } entry)
+                    {
+                        items.Add(await ItemAsync(entry).ConfigureAwait(false) with { Matches = matches, Text = request.Full && text.Length > 0 ? text : null });
                     }
                 }
             }
+        }
+        catch (RegexMatchTimeoutException) when (items.Count == wanted)
+        {
+            // What was asked for is found; whoever asks for more hears that the pattern is too slow.
+            more = true;
         }
         catch (RegexMatchTimeoutException)
         {
             return CliResponse.Fail(CliErrorCodes.BadRequest, "The pattern is too slow to evaluate (catastrophic backtracking?); simplify it.");
         }
 
+        int? total = more ? null : found;
         return items.Count == 0
-            ? CliResponse.Fail(CliErrorCodes.NotFound, string.Create(CultureInfo.InvariantCulture, $"No line of {scanned:N0} items matches /{request.Query}/.")) with { Items = items, Scanned = scanned }
-            : new CliResponse { Ok = true, Items = items, Scanned = scanned };
+            ? CliResponse.Fail(CliErrorCodes.NotFound, found == 0
+                ? string.Create(CultureInfo.InvariantCulture, $"Nothing in {scanned:N0} items matches /{request.Query}/.")
+                : $"Only {found} items match /{request.Query}/.") with { Items = items, Total = total, More = more, Scanned = scanned }
+            : new CliResponse { Ok = true, Items = items, Total = total, More = more, Scanned = scanned, Message = CliOutput.Place("item", offset, items.Count, total, more) };
     }
 
     private async Task<CliResponse> GetAsync(CliRequest request, CancellationToken cancellationToken)
@@ -328,11 +371,11 @@ public sealed class CliCommandProcessor
         if (content is null)
         {
             return format is "auto" or "text" or "html" or "rtf" or "files" or "png" or "image" or "formats"
-                ? CliResponse.Fail(CliErrorCodes.Unsupported, $"Item {entry.Id} ({KindName(entry.Kind)}) has no {format} representation. Try --format formats.") with { Item = ToItem(entry) }
+                ? CliResponse.Fail(CliErrorCodes.Unsupported, $"Item {entry.Id} ({KindName(entry.Kind)}) has no {format} representation. Try --format formats.") with { Item = await ItemAsync(entry).ConfigureAwait(false) }
                 : CliResponse.Fail(CliErrorCodes.BadRequest, $"Unknown format '{request.Format}' (use auto, text, html, rtf, files, png or formats).");
         }
 
-        return new CliResponse { Ok = true, Item = ToItem(entry), Content = content };
+        return new CliResponse { Ok = true, Item = await ItemAsync(entry).ConfigureAwait(false), Content = content };
     }
 
     private async Task<CliResponse> CopyAsync(CliRequest request, CancellationToken cancellationToken)
@@ -346,7 +389,7 @@ public sealed class CliCommandProcessor
         var replay = ReplayFormats.Prepare(await history.GetFormatsAsync(entry.Id).ConfigureAwait(false), request.PlainText);
         if (replay.Count == 0)
         {
-            return CliResponse.Fail(CliErrorCodes.Unsupported, $"Item {entry.Id} ({KindName(entry.Kind)}) has no plain-text form.") with { Item = ToItem(entry) };
+            return CliResponse.Fail(CliErrorCodes.Unsupported, $"Item {entry.Id} ({KindName(entry.Kind)}) has no plain-text form.") with { Item = await ItemAsync(entry).ConfigureAwait(false) };
         }
 
         await clipboard.WriteAsync(replay).ConfigureAwait(false);
@@ -359,7 +402,7 @@ public sealed class CliCommandProcessor
         return new CliResponse
         {
             Ok = true,
-            Item = ToItem(entry),
+            Item = await ItemAsync(entry).ConfigureAwait(false),
             Message = $"Copied item {entry.Id}{(request.PlainText ? " as plain text" : string.Empty)} to the clipboard.",
         };
     }
@@ -385,7 +428,7 @@ public sealed class CliCommandProcessor
 
         return stored is null
             ? new CliResponse { Ok = true, Message = "Copied to the clipboard (not saved to history: capture is paused, the text exceeds the size limit, it is only whitespace, or it was forgotten forever)." }
-            : new CliResponse { Ok = true, Item = ToItem(stored), Message = $"Copied to the clipboard and saved as item {stored.Id}." };
+            : new CliResponse { Ok = true, Item = await ItemAsync(stored).ConfigureAwait(false), Message = $"Copied to the clipboard and saved as item {stored.Id}." };
     }
 
     private async Task<CliResponse> SetPinnedAsync(CliRequest request, bool pinned, CancellationToken cancellationToken)
@@ -398,7 +441,7 @@ public sealed class CliCommandProcessor
 
         await history.SetPinnedAsync(entry.Id, pinned).ConfigureAwait(false);
         entry = await history.GetEntryAsync(entry.Id).ConfigureAwait(false) ?? entry;
-        return new CliResponse { Ok = true, Item = ToItem(entry), Message = $"{(pinned ? "Pinned" : "Unpinned")} item {entry.Id}." };
+        return new CliResponse { Ok = true, Item = await ItemAsync(entry).ConfigureAwait(false), Message = $"{(pinned ? "Pinned" : "Unpinned")} item {entry.Id}." };
     }
 
     private async Task<CliResponse> TransferAsync(CliRequest request)
@@ -439,40 +482,123 @@ public sealed class CliCommandProcessor
 
     private async Task<CliResponse> DeleteAsync(CliRequest request, CancellationToken cancellationToken)
     {
-        var ids = request.Ids ?? [];
-        if (ids.Count == 0)
+        var (entries, missing, failure) = await ResolveSeveralAsync(request, cancellationToken).ConfigureAwait(false);
+        if (failure is not null)
         {
-            var (latest, failure) = await ResolveAsync(request, allowLatest: false, cancellationToken).ConfigureAwait(false);
-            if (latest is null)
-            {
-                return failure!;
-            }
-
-            ids = [latest.Id];
+            return failure;
         }
 
-        var entries = new List<ClipEntry>();
-        foreach (long id in ids.Distinct())
-        {
-            if (await history.GetEntryAsync(id).ConfigureAwait(false) is { } entry)
-            {
-                entries.Add(entry);
-            }
-        }
-
-        var deleted = await history.DeleteAsync(ids, recycleFiles: false).ConfigureAwait(false);
-        var items = entries.Where(entry => deleted.Contains(entry.Id)).Select(ToItem).ToList();
-        string missing = string.Join(", ", ids.Distinct().Except(deleted).Select(id => id.ToString(CultureInfo.InvariantCulture)));
+        var items = await ItemsAsync(entries).ConfigureAwait(false);
+        var deleted = await history.DeleteAsync(entries.Select(entry => entry.Id).ToList(), recycleFiles: false).ConfigureAwait(false);
+        missing.AddRange(items.Select(item => item.Id).Except(deleted));
+        items.RemoveAll(item => !deleted.Contains(item.Id));
         return items.Count == 0
-            ? CliResponse.Fail(CliErrorCodes.NotFound, $"Not found: {missing}.")
+            ? CliResponse.Fail(CliErrorCodes.NotFound, $"Not found: {string.Join(", ", missing)}.")
             : new CliResponse
             {
                 Ok = true,
                 Items = items,
-                Message = $"Deleted {(items.Count == 1 ? $"item {items[0].Id}" : $"{items.Count} items")} ({CliOutput.FormatBytes(items.Sum(item => item.SizeBytes))})."
-                    + (missing.Length > 0 ? $" Not found: {missing}." : string.Empty),
+                Message = $"Deleted {Counted(items.ConvertAll(item => item.Id))} ({CliOutput.FormatBytes(items.Sum(item => item.SizeBytes))})."
+                    + (missing.Count > 0 ? $" Not found: {string.Join(", ", missing)}." : string.Empty),
             };
     }
+
+    private async Task<CliResponse> SetTitleAsync(CliRequest request, CancellationToken cancellationToken)
+    {
+        if (request.Text is null)
+        {
+            return CliResponse.Fail(CliErrorCodes.BadRequest, "title needs the words of the title.");
+        }
+
+        var (entry, failure) = await ResolveAsync(request, allowLatest: false, cancellationToken).ConfigureAwait(false);
+        if (entry is null)
+        {
+            return failure!;
+        }
+
+        entry = await history.SetTitleAsync(entry.Id, request.Text).ConfigureAwait(false) ?? entry;
+        return new CliResponse
+        {
+            Ok = true,
+            Item = await ItemAsync(entry).ConfigureAwait(false),
+            Message = entry.Title is { } title ? $"Item {entry.Id} has the title \"{title}\" now." : $"Item {entry.Id} has no title now.",
+        };
+    }
+
+    private async Task<CliResponse> GroupsAsync()
+    {
+        var groups = await history.GetGroupsAsync().ConfigureAwait(false);
+        return new CliResponse
+        {
+            Ok = true,
+            Groups = groups.Select(group => new CliGroup(group.Id, group.Name, group.ItemCount)).ToList(),
+            Message = groups.Count == 0 ? $"There are no groups yet. {NewGroups}" : null,
+        };
+    }
+
+    private async Task<CliResponse> SetInGroupAsync(CliRequest request, bool member, CancellationToken cancellationToken)
+    {
+        var (group, unknown) = await FindGroupAsync(request.Group).ConfigureAwait(false);
+        if (group is null)
+        {
+            return unknown!;
+        }
+
+        var (entries, missing, failure) = await ResolveSeveralAsync(request, cancellationToken).ConfigureAwait(false);
+        if (failure is not null)
+        {
+            return failure;
+        }
+
+        var changing = entries.Where(entry => entry.GroupIds.Contains(group.Id) != member).Select(entry => entry.Id).ToList();
+        var asBefore = entries.Select(entry => entry.Id).Except(changing).ToList();
+        if (member)
+        {
+            await history.AddToGroupAsync(changing, group.Id).ConfigureAwait(false);
+        }
+        else
+        {
+            foreach (long id in changing)
+            {
+                await history.RemoveFromGroupAsync(id, group.Id).ConfigureAwait(false);
+            }
+        }
+
+        for (int i = 0; i < entries.Count; i++)
+        {
+            entries[i] = await history.GetEntryAsync(entries[i].Id).ConfigureAwait(false) ?? entries[i];
+        }
+
+        string[] said =
+        [
+            changing.Count == 0 ? string.Empty : $"{(member ? "Put" : "Took")} {Counted(changing)} {(member ? "into" : "out of")} the group \"{group.Name}\".",
+            asBefore.Count == 0 ? string.Empty : $"{(member ? "Already" : "Not")} in the group \"{group.Name}\": {string.Join(", ", asBefore)}.",
+            missing.Count == 0 ? string.Empty : $"Not found: {string.Join(", ", missing)}.",
+        ];
+        return new CliResponse { Ok = true, Items = await ItemsAsync(entries).ConfigureAwait(false), Message = string.Join(' ', said.Where(part => part.Length > 0)) };
+    }
+
+    /// <summary>A group by its name, or by its id, because two groups can have the same name.</summary>
+    private async Task<(ClipGroup? Group, CliResponse? Failure)> FindGroupAsync(string? name)
+    {
+        string wanted = (name ?? string.Empty).Trim();
+        Func<ClipGroup, bool>[] ways =
+        [
+            group => group.Name == wanted,
+            group => string.Equals(group.Name, wanted, StringComparison.OrdinalIgnoreCase),
+            group => group.Id.ToString(CultureInfo.InvariantCulture) == wanted,
+        ];
+        var groups = await history.GetGroupsAsync().ConfigureAwait(false);
+        var found = ways.Select(way => groups.Where(way).ToList()).FirstOrDefault(named => named.Count > 0) ?? [];
+        return found.Count == 1
+            ? (found[0], null)
+            : (null, CliResponse.Fail(CliErrorCodes.BadRequest,
+                found.Count > 1 ? $"{found.Count} groups are called '{wanted}'. Use the id of one instead ({string.Join(", ", found.Select(group => group.Id))}); bclip groups shows them."
+                : groups.Count == 0 ? $"Unknown group '{wanted}': there are no groups yet. {NewGroups}"
+                : $"Unknown group '{wanted}' (use {string.Join(", ", groups.Select(group => group.Name))})."));
+    }
+
+    private static string Counted(IReadOnlyList<long> ids) => ids.Count == 1 ? $"item {ids[0]}" : $"{ids.Count} items";
 
     private async Task<CliResponse> ForgetAsync(CliRequest request, CancellationToken cancellationToken)
     {
@@ -499,22 +625,24 @@ public sealed class CliCommandProcessor
         return new CliResponse
         {
             Ok = true,
-            Item = ToItem(entry),
+            Item = await ItemAsync(entry).ConfigureAwait(false),
             Message = $"Forgot item {entry.Id}{also} forever: deleted, and never recorded again. Undo in Settings › Privacy › Forgotten forever.",
         };
     }
 
     private async Task<CliResponse> WaitAsync(CliRequest request, CancellationToken cancellationToken)
     {
-        int seconds = Math.Clamp(request.TimeoutSeconds ?? 60, 1, 3600);
+        if (settings().IsCapturePaused)
+        {
+            return Paused();
+        }
 
-        // Millisecond precision like the store, so a copy in the same millisecond as the start still counts.
-        var start = DateTimeOffset.FromUnixTimeMilliseconds(time.GetUtcNow().ToUnixTimeMilliseconds());
+        int seconds = Math.Clamp(request.TimeoutSeconds ?? 60, 1, 3600);
         var arrived = new TaskCompletionSource<ClipEntry>(TaskCreationOptions.RunContinuationsAsynchronously);
         void OnChanged(object? sender, ClipChangedEventArgs e)
         {
-            // Pin toggles are updates too, but they do not move LastUsed — so they are ignored.
-            if (e.Entry is { } entry && (e.Kind == ClipChangeKind.Added || (e.Kind == ClipChangeKind.Updated && entry.LastUsedUtc >= start)))
+            // Read from the clipboard, or put there by another bclip: a paste, a command run with Win+R or a Notepad++ tab is no copy.
+            if (e is { Entry: { } entry, Capture: { } copy } && (copy.ClipboardSequence is not null || copy.Source == CommandLineSource))
             {
                 arrived.TrySetResult(entry);
             }
@@ -526,16 +654,18 @@ public sealed class CliCommandProcessor
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(TimeSpan.FromSeconds(seconds));
             var entry = await arrived.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
-            return new CliResponse { Ok = true, Item = ToItem(entry) with { Text = await FullTextAsync(entry).ConfigureAwait(false) } };
+            return new CliResponse { Ok = true, Item = await ItemAsync(entry).ConfigureAwait(false) with { Text = await FullTextAsync(entry).ConfigureAwait(false) } };
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            return CliResponse.Fail(CliErrorCodes.Timeout, $"Nothing new was copied within {seconds} s.");
+            return settings().IsCapturePaused ? Paused() : CliResponse.Fail(CliErrorCodes.Timeout, $"Nothing new was copied within {seconds} s.");
         }
         finally
         {
             history.Changed -= OnChanged;
         }
+
+        static CliResponse Paused() => CliResponse.Fail(CliErrorCodes.Paused, "Recording is paused, so no copy arrives here. Resume it in the panel or in the tray icon's menu, then wait again.");
     }
 
     private async Task<CliResponse> StatusAsync()
@@ -593,7 +723,7 @@ public sealed class CliCommandProcessor
             agent = parsed;
         }
 
-        var rows = await history.QueryPromptsAsync(new PromptQuery
+        var query = new PromptQuery
         {
             Agent = agent,
             SearchText = request.Query,
@@ -602,13 +732,16 @@ public sealed class CliCommandProcessor
             Offset = Math.Max(0, request.Offset ?? 0),
             Limit = request.Limit ?? DefaultLimit,
             SentSince = request.Since,
-        }, includeText: request.Full, cancellationToken).ConfigureAwait(false);
+        };
+        var rows = await history.QueryPromptsAsync(query, includeText: request.Full, cancellationToken).ConfigureAwait(false);
+        int total = await history.CountPromptsAsync(query, cancellationToken).ConfigureAwait(false);
+        bool more = query.Offset + rows.Count < total;
         if (rows.Count == 0 && !string.IsNullOrWhiteSpace(request.Query))
         {
-            return CliResponse.Fail(CliErrorCodes.NotFound, $"No prompt contains \"{request.Query}\".");
+            return CliResponse.Fail(CliErrorCodes.NotFound, total == 0 ? $"No prompt contains \"{request.Query}\"." : $"Only {total} prompts contain \"{request.Query}\".") with { Total = total, More = more };
         }
 
-        return new CliResponse { Ok = true, Prompts = rows.Select(ToPrompt).ToList() };
+        return new CliResponse { Ok = true, Prompts = rows.Select(ToPrompt).ToList(), Total = total, More = more, Message = CliOutput.Place("prompt", query.Offset, rows.Count, total, more) };
     }
 
     private SearchOptions TextSearch() => settings().SearchPinyin ? SearchOptions.Pinyin : SearchOptions.None;
@@ -677,6 +810,43 @@ public sealed class CliCommandProcessor
             : (page[0], null);
     }
 
+    /// <summary>What <c>Ids</c> or <c>Recent</c> names, and the ids that name nothing. Fails when nothing is there.</summary>
+    private async Task<(List<ClipEntry> Entries, List<long> Missing, CliResponse? Failure)> ResolveSeveralAsync(CliRequest request, CancellationToken cancellationToken)
+    {
+        if (request.Ids is not { Count: > 0 } ids)
+        {
+            var (latest, failure) = await ResolveAsync(request, allowLatest: false, cancellationToken).ConfigureAwait(false);
+            return (latest is null ? [] : [latest], [], failure);
+        }
+
+        List<ClipEntry> entries = [];
+        List<long> missing = [];
+        foreach (long id in ids.Distinct())
+        {
+            if (await history.GetEntryAsync(id).ConfigureAwait(false) is { } entry)
+            {
+                entries.Add(entry);
+            }
+            else
+            {
+                missing.Add(id);
+            }
+        }
+
+        return (entries, missing, entries.Count > 0 ? null : CliResponse.Fail(CliErrorCodes.NotFound, $"Not found: {string.Join(", ", missing)}."));
+    }
+
+    private async Task<CliItem> ItemAsync(ClipEntry entry) => (await ItemsAsync([entry]).ConfigureAwait(false))[0];
+
+    /// <summary>Entries with the names of their groups.</summary>
+    private async Task<List<CliItem>> ItemsAsync(IReadOnlyList<ClipEntry> entries)
+    {
+        var groups = entries.Any(entry => entry.GroupIds.Count > 0) ? await history.GetGroupsAsync().ConfigureAwait(false) : [];
+        return entries.Select(entry => entry.GroupIds.Count == 0
+            ? ToItem(entry)
+            : ToItem(entry) with { GroupNames = groups.Where(group => entry.GroupIds.Contains(group.Id)).Select(group => group.Name).ToList() }).ToList();
+    }
+
     private async Task<string?> FullTextAsync(ClipEntry entry) =>
         entry.Kind == ClipKind.Image ? entry.PictureText : await FullTextAsync(entry.Id).ConfigureAwait(false);
 
@@ -686,9 +856,14 @@ public sealed class CliCommandProcessor
         return TextContent(formats)?.Text ?? FilesContent(formats)?.Text;
     }
 
-    private static List<CliMatch> MatchLines(Regex regex, string text)
+    private static List<CliMatch> MatchLines(Regex regex, string? title, string text)
     {
         var matches = new List<CliMatch>();
+        if (title is not null && regex.IsMatch(title))
+        {
+            matches.Add(new CliMatch(0, title, Title: true));
+        }
+
         int lineNumber = 0;
         foreach (var rawLine in text.AsSpan().EnumerateLines())
         {
@@ -759,7 +934,4 @@ public sealed class CliCommandProcessor
             ? null
             : new CliContent { Format = "png", MediaType = "image/png", DataBase64 = Convert.ToBase64String(png), Bytes = png.Length };
     }
-
-    private static CliResponse BadFilter(string? filter) =>
-        CliResponse.Fail(CliErrorCodes.BadRequest, $"Unknown filter '{filter}' (use {FilterNames}).");
 }

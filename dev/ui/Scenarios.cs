@@ -1334,6 +1334,25 @@ internal static class Scenarios
         h.Check(await h.App.History.GetEntryAsync(1) is null, "bclip delete left the item");
         await ExpectAsync(0, AppController.Version, "status");
 
+        await ExpectAsync(2, "delete has no option -f", "delete", "-r", "1", "-f", "links");
+        await ExpectAsync(2, "\"errorCode\": \"bad_request\"", "list", "--bogus", "--json");
+        await ExpectAsync(0, "Item 1 of 2; the next ones: --offset 1", "list", "-n", "1");
+        await h.App.History.CreateGroupAsync("To read", GroupIconCatalog.Default.Glyph);
+        await ExpectAsync(0, "Put item 2 into", "group", "to read", "2");
+        await ExpectAsync(0, "1 item       To read", "groups");
+        await ExpectAsync(0, "\"Garden\"", "title", "2", "Garden");
+        await ExpectAsync(0, "[Garden] Repair the greenhouse door", "list", "--group", "To read");
+        await ExpectAsync(0, "2:title: Garden", "grep", "-i", "garden");
+
+        // Eight are answered at once. The ninth has to wait longer than for an app that is not there; this one lacks the sign that it is.
+        using var sign = new Mutex(false, $@"Local\{h.App.Paths.InstanceName}.Instance");
+        var waiting = Enumerable.Range(0, 8).Select(_ => ExpectAsync(1, "Nothing new was copied", "wait", "-t", "2")).ToList();
+        await h.SettleAsync(1000);
+        await ExpectAsync(0, "Repair the greenhouse door", "list");
+        await Task.WhenAll(waiting);
+        h.Set(s => s with { IsCapturePaused = true });
+        await ExpectAsync(3, "Recording is paused", "wait");
+
         async Task ExpectAsync(int code, string output, params string[] arguments)
         {
             var start = new ProcessStartInfo(Path.GetFullPath("../../../../../../BetterClipboard.Cli/bin/Debug/net10.0-windows/bclip.exe", AppContext.BaseDirectory), arguments)
