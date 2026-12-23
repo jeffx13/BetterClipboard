@@ -910,7 +910,7 @@ public static class MarkdownParser
             return;
         }
 
-        if (output.Count > 0 && output[^1] is { } last && last.Style == style && Equals(last.Link, link))
+        if (output.Count > 0 && output[^1] is { } last && last.Style == style && last.Link?.OriginalString == link?.OriginalString)
         {
             output[^1] = last with { Text = last.Text + text };
         }

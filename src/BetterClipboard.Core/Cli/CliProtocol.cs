@@ -72,7 +72,8 @@ public static class CliErrorCodes
 
 public sealed record CliRequest
 {
-    public int ProtocolVersion { get; init; } = CliEndpoint.ProtocolVersion;
+    /// <summary>The oldest one that understands the request: an app that does not refuses it instead of answering something else.</summary>
+    public int ProtocolVersion { get; init; } = 1;
 
     public string Command { get; init; } = string.Empty;
 

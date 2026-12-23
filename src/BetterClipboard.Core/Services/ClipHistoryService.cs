@@ -202,7 +202,7 @@ public sealed partial class ClipHistoryService : IAsyncDisposable
         return members;
     });
 
-    /// <returns>How many were not in the group yet.</returns>
+    /// <returns>How many were not in the group yet, or were being deleted.</returns>
     public Task<int> AddToGroupAsync(IReadOnlyList<long> clipIds, long groupId)
     {
         return EnqueueAsync(() =>

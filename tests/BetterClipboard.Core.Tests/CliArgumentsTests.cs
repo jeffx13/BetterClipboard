@@ -177,6 +177,7 @@ public sealed class CliArgumentsTests
     public void Groups_AndTitles()
     {
         Assert.Equal("Work", Parse("search", "tax", "-g", "Work").Request!.Group);
+        Assert.Equal((1, 2), (Parse("search", "tax").Request!.ProtocolVersion, Parse("search", "tax", "-g", "Work").Request!.ProtocolVersion));
         Assert.Equal(CliCommands.Groups, Parse("groups").Request!.Command);
 
         var group = Parse("group", "To read", "812", "640").Request!;

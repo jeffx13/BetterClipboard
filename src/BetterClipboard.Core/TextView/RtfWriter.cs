@@ -731,7 +731,8 @@ public static class RtfWriter
 
                 if (inline.Link is { } link)
                 {
-                    if (Links.LastOrDefault() != link)
+                    // Uri calls two places on the same page equal.
+                    if (Links.LastOrDefault()?.OriginalString != link.OriginalString)
                     {
                         Links.Add(link);
                     }

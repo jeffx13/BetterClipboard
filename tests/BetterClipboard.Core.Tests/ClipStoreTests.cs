@@ -128,6 +128,21 @@ public sealed class ClipStoreTests : IDisposable
     }
 
     [Fact]
+    public void DeleteLater_SparesWhatIsPinnedOrGroupedOnceMore()
+    {
+        long pinned = Add(TestData.Text("pinned", pin: true))!.Entry.Id, grouped = Add(TestData.Text("grouped"))!.Entry.Id;
+        long group = store.CreateGroup("Work", "\uE821", TestData.Now).Id;
+        store.AddToGroup(grouped, group, TestData.Now);
+        store.DeleteLater([pinned, grouped], batch: 1);
+        Assert.Equal(0, store.GetGroups().Single().ItemCount);
+
+        store.SetPinned(pinned, true, TestData.Now);
+        store.AddToGroup(grouped, group, TestData.Now);
+        Assert.Empty(store.DeletePending(batch: 1, TestData.Now));
+        Assert.Equal(1, store.GetGroups().Single().ItemCount);
+    }
+
+    [Fact]
     public void DeleteLater_ComesBackOrGoesABatchAtATime_AlsoAfterARestart()
     {
         long one = Add(TestData.Text("one"))!.Entry.Id, two = Add(TestData.Text("two"))!.Entry.Id, three = Add(TestData.Text("three", pin: true))!.Entry.Id;

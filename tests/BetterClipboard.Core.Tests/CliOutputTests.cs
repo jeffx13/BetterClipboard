@@ -37,7 +37,7 @@ public sealed class CliOutputTests
         Assert.Equal("7:3: ERROR: x\n7:9: ERROR: y\n", CliOutput.Render(CliCommands.Grep, grep, Now));
 
         var status = CliOutput.Render(CliCommands.Status, new CliResponse { Ok = true, Status = new CliStatus { Version = "0.2.0", Items = 3, TotalBytes = 2048 } }, Now);
-        Assert.StartsWith("BetterClipboard 0.2.0 (protocol v1)\n", status, StringComparison.Ordinal);
+        Assert.StartsWith("BetterClipboard 0.2.0 (protocol v2)\n", status, StringComparison.Ordinal);
         Assert.EndsWith("\n", status, StringComparison.Ordinal);
         Assert.DoesNotContain("Forgotten", status, StringComparison.Ordinal);
         var withForgotten = CliOutput.Render(CliCommands.Status, new CliResponse { Ok = true, Status = new CliStatus { Version = "0.2.0", Forgotten = 2 } }, Now);

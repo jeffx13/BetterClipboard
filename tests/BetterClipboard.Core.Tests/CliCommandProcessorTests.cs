@@ -182,6 +182,12 @@ public sealed class CliCommandProcessorTests : IAsyncLifetime
         await Run(new CliRequest { Command = CliCommands.Copy, Id = rich.Id, PlainText = true });
         Assert.Equal([ClipFormatNames.UnicodeText], clipboard.Last!.Select(f => f.Name));
         Assert.True(copied.Item!.UseCount >= 2);
+
+        // A use also where it does not move the item.
+        settings = settings with { MoveToTopOnPaste = false };
+        var older = await AddText("older", TestData.Now.AddMinutes(-5));
+        copied = await Run(new CliRequest { Command = CliCommands.Copy, Id = older.Id });
+        Assert.Equal((older.UseCount + 1, older.LastUsedUtc), (copied.Item!.UseCount, copied.Item.LastUsed));
     }
 
     [Fact]
@@ -345,6 +351,10 @@ public sealed class CliCommandProcessorTests : IAsyncLifetime
         Assert.Equal("Put 2 items into the group \"Work\". Not found: 999.", put.Message);
         Assert.All(put.Items!, item => Assert.Equal(["Work"], item.GroupNames!));
         Assert.Equal($"Already in the group \"Work\": {b.Id}.", (await Run(new CliRequest { Command = CliCommands.Group, Group = "Work", Recent = 1 })).Message);
+        await history.DeleteLaterAsync([b.Id], batch: 1);
+        await Run(new CliRequest { Command = CliCommands.Group, Group = "Work", Ids = [b.Id] });
+        await history.DeletePendingAsync();
+        Assert.NotNull(await history.GetEntryAsync(b.Id));
         Assert.Equal([2L, 0L, 0L], (await Run(new CliRequest { Command = CliCommands.Groups })).Groups!.Select(group => group.Items));
 
         var taken = await Run(new CliRequest { Command = CliCommands.Ungroup, Group = "Work", Ids = [a.Id] });
@@ -372,6 +382,8 @@ public sealed class CliCommandProcessorTests : IAsyncLifetime
 
         Assert.Equal(CliErrorCodes.BadRequest, (await Run(new CliRequest { Command = "format-disk" })).ErrorCode);
         Assert.Equal(CliErrorCodes.BadRequest, (await Run(new CliRequest { Command = CliCommands.List, ProtocolVersion = 99 })).ErrorCode);
+        Assert.True((await Run(new CliRequest { Command = CliCommands.List, ProtocolVersion = 1 })).Ok);
+        Assert.True((await Run(new CliRequest { Command = CliCommands.List, ProtocolVersion = 2 })).Ok);
     }
 
     [Fact]

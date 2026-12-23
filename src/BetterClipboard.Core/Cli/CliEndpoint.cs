@@ -10,9 +10,10 @@ namespace BetterClipboard.Core.Cli;
 /// </summary>
 public static class CliEndpoint
 {
-    public const int ProtocolVersion = 1;
+    /// <summary>2: lists and searches can be limited to a group.</summary>
+    public const int ProtocolVersion = 2;
 
-    /// <summary>Enough for a large picture as Base64.</summary>
+    /// <summary>The largest request the app reads. Its answers may be larger: what it stores is.</summary>
     public const int MaxMessageBytes = 64 * 1024 * 1024;
 
     public static string PipeName(string userSid, int sessionId, string? instanceScope = null)
@@ -113,7 +114,7 @@ public static class CliClient
         try
         {
             await CliWire.WriteLineAsync(pipe, CliJson.Serialize(request), exchange.Token).ConfigureAwait(false);
-            var line = await CliWire.ReadLineAsync(pipe, CliEndpoint.MaxMessageBytes, exchange.Token).ConfigureAwait(false)
+            var line = await CliWire.ReadLineAsync(pipe, int.MaxValue, exchange.Token).ConfigureAwait(false)
                 ?? throw new IOException("BetterClipboard closed the connection without answering.");
             return CliJson.DeserializeResponse(line);
         }

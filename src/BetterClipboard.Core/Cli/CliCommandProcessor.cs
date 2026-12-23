@@ -60,7 +60,7 @@ public sealed class CliCommandProcessor
 
     public async Task<CliResponse> ExecuteAsync(CliRequest request, CancellationToken cancellationToken)
     {
-        if (request.ProtocolVersion != CliEndpoint.ProtocolVersion)
+        if (request.ProtocolVersion is < 1 or > CliEndpoint.ProtocolVersion)
         {
             return CliResponse.Fail(CliErrorCodes.BadRequest,
                 $"bclip speaks protocol v{request.ProtocolVersion}, BetterClipboard {version} speaks v{CliEndpoint.ProtocolVersion}. Use the bclip that ships with the app.");
@@ -393,12 +393,8 @@ public sealed class CliCommandProcessor
         }
 
         await clipboard.WriteAsync(replay).ConfigureAwait(false);
-        if (settings().MoveToTopOnPaste)
-        {
-            await history.MarkUsedAsync(entry.Id).ConfigureAwait(false);
-            entry = await history.GetEntryAsync(entry.Id).ConfigureAwait(false) ?? entry;
-        }
-
+        await history.MarkUsedAsync(entry.Id, settings().MoveToTopOnPaste).ConfigureAwait(false);
+        entry = await history.GetEntryAsync(entry.Id).ConfigureAwait(false) ?? entry;
         return new CliResponse
         {
             Ok = true,
@@ -554,7 +550,7 @@ public sealed class CliCommandProcessor
         var asBefore = entries.Select(entry => entry.Id).Except(changing).ToList();
         if (member)
         {
-            await history.AddToGroupAsync(changing, group.Id).ConfigureAwait(false);
+            await history.AddToGroupAsync([.. entries.Select(entry => entry.Id)], group.Id).ConfigureAwait(false);
         }
         else
         {

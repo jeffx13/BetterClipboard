@@ -45,12 +45,10 @@ public sealed record CaptureRules
         };
     }
 
-    /// <summary>A picture copied in a browser comes with markup but no text: without pictures, nothing of it is left to keep.</summary>
     public bool Records(ClassifiedClip classified) => classified.Kind switch
     {
         ClipKind.Image => CaptureImages,
         ClipKind.Files => CaptureFiles,
-        ClipKind.RichText => CaptureImages || classified.PlainText is not null,
         _ => true,
     };
 

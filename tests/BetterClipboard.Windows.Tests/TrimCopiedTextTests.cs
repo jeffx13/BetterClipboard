@@ -147,7 +147,7 @@ public sealed class TrimCopiedTextTests : IAsyncLifetime
         Assert.Equal(Trimmed, await producer.ReadTextAsync());
     }
 
-    private static byte[] OnePixelDib()
+    internal static byte[] OnePixelDib()
     {
         var dib = new byte[44];
         BitConverter.GetBytes(40).CopyTo(dib, 0);

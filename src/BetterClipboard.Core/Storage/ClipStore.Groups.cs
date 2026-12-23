@@ -9,7 +9,7 @@ public sealed partial class ClipStore
         using var connection = Open();
         return connection.Read(
             """
-            SELECT g.id, g.name, g.glyph, (SELECT count(*) FROM clip_groups cg WHERE cg.group_id = g.id)
+            SELECT g.id, g.name, g.glyph, (SELECT count(*) FROM clip_groups cg WHERE cg.group_id = g.id AND cg.clip_id NOT IN (SELECT clip_id FROM pending_deletes))
             FROM groups g ORDER BY g.sort_order, g.id;
             """,
             row => new ClipGroup(row.GetInt64(0), row.GetString(1), row.GetString(2), row.GetInt64(3)));
@@ -57,7 +57,7 @@ public sealed partial class ClipStore
         return members;
     }
 
-    /// <returns>False when it is in the group already, or either is gone.</returns>
+    /// <returns>False when nothing changed: it is in the group already, or either is gone.</returns>
     public bool AddToGroup(long clipId, long groupId, DateTimeOffset now)
     {
         using var connection = Open();
@@ -65,6 +65,7 @@ public sealed partial class ClipStore
             """
             INSERT OR IGNORE INTO clip_groups (clip_id, group_id, added_utc)
             SELECT c.id, g.id, $now FROM clips c, groups g WHERE c.id = $clip AND g.id = $group;
+            DELETE FROM pending_deletes WHERE clip_id = $clip;
             """,
             ("$clip", clipId), ("$group", groupId), ("$now", now)) > 0;
     }

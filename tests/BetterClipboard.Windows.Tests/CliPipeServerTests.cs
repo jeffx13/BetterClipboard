@@ -22,6 +22,13 @@ public sealed class CliPipeServerTests
     }
 
     [Fact]
+    public async Task Answer_MayBeLargerThanARequest()
+    {
+        await using var server = StartServer((_, _) => Task.FromResult(new CliResponse { Ok = true, Message = new string('x', CliEndpoint.MaxMessageBytes) }));
+        Assert.Equal(CliEndpoint.MaxMessageBytes, (await Send(server, new CliRequest { Command = CliCommands.Get })).Message!.Length);
+    }
+
+    [Fact]
     public async Task SecondServer_IsRefused()
     {
         await using var first = StartServer((_, _) => Task.FromResult(new CliResponse { Ok = true }));

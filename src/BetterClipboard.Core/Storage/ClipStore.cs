@@ -233,6 +233,7 @@ public sealed partial class ClipStore : IDisposable
                 pinned_utc = iif($pinned, coalesce(pinned_utc, $now), NULL),
                 retain_from_utc = iif(is_pinned AND NOT $pinned, $now, retain_from_utc)
             WHERE id = $id;
+            DELETE FROM pending_deletes WHERE clip_id = $id;
             """,
             ("$pinned", pinned), ("$now", now), ("$id", id)) > 0;
     }

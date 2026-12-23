@@ -126,10 +126,6 @@ public sealed class ClipHistoryServiceTests : IAsyncLifetime
         rules = rules with { CaptureImages = false, CaptureFiles = false };
         Assert.Null(await service.AddAsync(TestData.Image(1)));
         Assert.Null(await service.AddAsync(TestData.Files(@"C:\x.txt")));
-
-        // What is left of a picture copied in a browser.
-        var markup = new ClipFormatData(ClipFormatNames.Html, "<img src='a.png'>"u8.ToArray());
-        Assert.Null(await service.AddAsync(new ClipCapture { Formats = [markup] }));
     }
 
     [Fact]

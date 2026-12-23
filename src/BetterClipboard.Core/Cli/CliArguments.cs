@@ -528,7 +528,7 @@ public static class CliArguments
                     request = request with { Since = since };
                     break;
                 case "--group":
-                    request = request with { Group = value };
+                    request = request with { Group = value, ProtocolVersion = 2 };
                     break;
                 case "--format":
                     request = request with { Format = value };

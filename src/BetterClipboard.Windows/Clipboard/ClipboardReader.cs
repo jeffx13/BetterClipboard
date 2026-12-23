@@ -86,8 +86,12 @@ internal static class ClipboardReader
         }
 
         var formats = chosen.OrderBy(c => c.Order).Select(c => c.Data).ToList();
-        bool tooLarge = leftOut && !formats.Exists(format => format.Name is ClipFormatNames.UnicodeText or ClipFormatNames.HDrop || ClipFormatNames.IsImage(format.Name));
-        return new ClipboardReadResult(tooLarge ? [] : formats, ExcludedByProducer: false, plainTextOnly, tooLarge);
+        bool onlyMarkup = !formats.Exists(format => format.Name is ClipFormatNames.UnicodeText or ClipFormatNames.HDrop || ClipFormatNames.IsImage(format.Name));
+        bool tooLarge = leftOut && onlyMarkup;
+
+        // With pictures switched off, nothing worth keeping is left of one that was copied in a browser.
+        bool picture = onlyMarkup && !options.CaptureImages && available.Exists(format => ClipFormatNames.IsImage(format.Name));
+        return new ClipboardReadResult(tooLarge || picture ? [] : formats, ExcludedByProducer: false, plainTextOnly, tooLarge);
     }
 
     private static bool IsExcludedByProducer()

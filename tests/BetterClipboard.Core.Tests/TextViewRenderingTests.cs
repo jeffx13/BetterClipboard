@@ -106,6 +106,13 @@ public sealed partial class TextViewRenderingTests
         rtf = new TextViewRendering("| [one two three](https://d.example) four |\n|---|", Token).ToRtf(SyntaxPalette.Dark, Style with { TextWidth = 60 }, links, Token);
         Assert.Equal(["one two", "three"], LinkedText().Matches(rtf).Select(match => match.Groups[2].Value));
         Assert.Single(links);
+
+        // Two places on one page: Uri calls such links equal.
+        links.Clear();
+        rtf = new TextViewRendering("[one](https://e.example/page#one)[two](https://e.example/page#two), [three](https://e.example/page#three)", Token)
+            .ToRtf(SyntaxPalette.Dark, Style, links, Token);
+        Assert.Equal([("one", "#one"), ("two", "#two"), ("three", "#three")],
+            LinkedText().Matches(rtf).Select(match => (match.Groups[2].Value, links[RtfWriter.LinkOf(Part(match, 1) / 2.0)].Fragment)));
     }
 
     [Fact]

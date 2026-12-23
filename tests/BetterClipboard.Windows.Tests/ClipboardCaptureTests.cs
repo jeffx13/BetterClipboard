@@ -224,6 +224,22 @@ public sealed class ClipboardCaptureTests : IDisposable
         Assert.Empty(captured);
     }
 
+    [Fact]
+    public async Task PicturesOff_MarkupIsKeptUnlessItBelongsToAPicture()
+    {
+        var kept = new ConcurrentQueue<string>();
+        using var monitor = new ClipboardMonitor(() => new CaptureOptions { CaptureImages = false }, new SourceAppResolver()) { IsolatedDesktop = isolation.Desktop };
+        monitor.Captured += (_, capture) => kept.Enqueue(string.Join(' ', capture.Formats.Select(format => $"{format.Name} {format.Data.Length}")));
+        monitor.Start();
+        using var producer = new ClipboardProducer(isolation);
+
+        await producer.WriteFormatsAsync((ClipFormatNames.Html, "<img src='a.png'>"u8.ToArray()), (ClipFormatNames.Dib, TrimCopiedTextTests.OnePixelDib()));
+        await WaitUntil(monitor, () => monitor.Statistics.Read == 1);
+        await producer.WriteFormatsAsync((ClipFormatNames.Html, "<b>x</b>"u8.ToArray()));
+        await WaitUntil(monitor, () => monitor.Statistics.Read == 2 && !kept.IsEmpty);
+        Assert.Equal([$"{ClipFormatNames.Html} 8"], kept);
+    }
+
     /// <summary>Remote desktops and other clipboard tools hold the clipboard for a while: a paste must wait, not get lost.</summary>
     [Fact]
     public async Task OwnWrite_WaitsForAProgramThatHoldsTheClipboard()
