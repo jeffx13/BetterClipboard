@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text;
 using BetterClipboard.Core.Cli;
 using BetterClipboard.Core.Content;
@@ -84,6 +85,60 @@ public sealed class CliProtocolTests : IDisposable
         Assert.Equal(isolated.InstanceScope, new AppPaths(temp.Path.ToUpperInvariant()).InstanceScope);
         Assert.NotEqual(isolated.InstanceScope, new AppPaths(temp.Path + "-other").InstanceScope);
         Assert.Equal($"{AppPaths.DefaultInstanceName}.{isolated.InstanceScope}", isolated.InstanceName);
+    }
+
+    [Fact]
+    public void AppPaths_DataFolderBesideTheProgram()
+    {
+        string program = temp.Path + Path.DirectorySeparatorChar, data = Path.Combine(temp.Path, "data");
+        Assert.Equal(AppPaths.DefaultDataDirectory, AppPaths.Resolve(null, program).DataDirectory);
+
+        // The installed app, wherever its data is: bclip has to find it, and a second copy must not start beside it.
+        Directory.CreateDirectory(data);
+        var portable = AppPaths.Resolve(" ", program);
+        Assert.Equal(data, portable.DataDirectory);
+        Assert.Null(portable.InstanceScope);
+        Assert.Null(AppPaths.Resolve(data.ToUpperInvariant(), program).InstanceScope);
+
+        // A test run beside the installed app's data keeps to its own.
+        var own = AppPaths.Resolve(Path.Combine(temp.Path, "own"), program);
+        Assert.Equal(Path.Combine(temp.Path, "own"), own.DataDirectory);
+        Assert.NotNull(own.InstanceScope);
+    }
+
+    [Fact]
+    public void AppPaths_KnowsTheDataFolderByEveryName()
+    {
+        // As Scoop does it: apps/current leads to apps/1.0, and its data folder to persist/data.
+        string version = Directory.CreateDirectory(Path.Combine(temp.Path, "apps", "1.0")).FullName;
+        string kept = Directory.CreateDirectory(Path.Combine(temp.Path, "persist", "data")).FullName;
+        string current = Path.Combine(temp.Path, "apps", "current");
+        Link(current, version);
+        Link(Path.Combine(version, "data"), kept);
+        try
+        {
+            Assert.Equal(Path.Combine(current, "data"), AppPaths.Resolve(null, current).DataDirectory);
+            foreach (string name in new[] { kept, Path.Combine(version, "data"), Path.Combine(current, "data") })
+            {
+                Assert.Null(AppPaths.Resolve(name, current).InstanceScope);
+            }
+
+            Assert.Equal(new AppPaths(kept).InstanceScope, new AppPaths(Path.Combine(current, "data")).InstanceScope);
+        }
+        finally
+        {
+            Directory.Delete(Path.Combine(version, "data"));
+            Directory.Delete(current);
+        }
+
+        // A junction: a symbolic link needs a right that not everybody has.
+        static void Link(string link, string target)
+        {
+            var start = new ProcessStartInfo("cmd.exe", $"/c mklink /J \"{link}\" \"{target}\"") { CreateNoWindow = true, RedirectStandardOutput = true };
+            using var mklink = Process.Start(start)!;
+            mklink.WaitForExit();
+            Assert.Equal(0, mklink.ExitCode);
+        }
     }
 
     [Fact]

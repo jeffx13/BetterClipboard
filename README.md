@@ -56,7 +56,7 @@ The other keys are in *Settings › Shortcuts*, where every one of them can be c
   another PC, export them to a file with a password.
 - What programs mark as private is not recorded, and neither is anything copied in a known password manager or in the
   programs you add. *Forget forever* keeps a text out for good.
-- Everything it stores is in `%LOCALAPPDATA%\BetterClipboard`.
+- Everything it stores is in `%LOCALAPPDATA%\BetterClipboard`, or in the folder `data` beside the program if you make one.
 
 ## From scripts and AI assistants
 
